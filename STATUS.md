@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 341
-- **Last Feature Commit:** Build 341 (`main` → `ssh-origin/main`)
+- **Live Build:** 342
+- **Last Feature Commit:** Build 342 (`main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (strict `1024px` max edge) · `4/4` ordnance sprites (`1024px`) · `3/3` terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `16` mastered orchestral soundtrack tracks (`3 Intro`, `5 4X`, `8 Battle`; `assets/music/*.mp3`)
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,19 +12,19 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 341** (on `main` & `ssh-origin/main`), working over Build 340 (`bc85a21`).
+- **Current Build & Commit:** **Build 342** (on `main` & `ssh-origin/main`), working over Build 341 (`0dad0db`).
 - **Verified / Half-Done:**
-  - **Nothing half-done from Build 341** — Build 341 is complete, verified via `tools/check_build.py`, `scripts/tests/headless_tests.gd` (`738 passed, 0 failed`), headless 6-showcase beat/ship-path smoke test, and `tools/ui_audit.gd` (`1920x1080` & `1280x720`, `overflows=0`), committed, and pushed.
-  - **Build 341 — Automated "Watch & Learn" Guided Showcase Scenarios:** Added pure `RefCounted` `ShowcaseDirector` (`scripts/scenarios/showcase_director.gd`) and zero-scrollbar `ShowcaseOverlay` (`scripts/ui/showcase_overlay.gd`), wired into `scenario_data.gd`, `main_menu_overlay.gd` (`WATCH (6)` category under Quick Battle), `strategic_bridge_ops.gd`, and `playtest.gd`. Includes 3 **System Lessons** (*Broadside Rolls, Impeller Wedges & Salvo Discipline*, *Stealth, Sensor Ghosts & Nebula Ambush*, *Pod-Layers, LAC Wings & Layered Defense*) and 3 **Famous Book Battle Spectacles** (*On Basilisk Station: HMS Fearless vs. PNS Sirius*, *The Honor of the Queen: Battle of Yeltsin's Star*, *Honor Among Enemies / Hancock Station: Pod-Layer Ambush*). Each pauses at curated tactical beats explaining **What's Happening** and **How to Pull It Off**, advances automatically on `Continue ▶` / `Space` / `Enter`, supports `1×`/`2×` speed and `Pause & Read`, and allows seamless **Take Command** at any moment.
+  - **Nothing half-done from Build 342** — Build 342 is complete, verified via `tools/check_build.py`, `scripts/tests/headless_tests.gd` (`738 passed, 0 failed`), and headless `playtest.tscn` Battle of Basilisk physics verification (`min_dist=2.05` hexes with live range-3 beam exchanges between `HMS Fearless` and unmasked `PNS Sirius (Q-Ship)`), committed, and pushed.
+  - **Build 342 — Watch & Learn Basilisk Beam-Charge & Escape Quick Skirmish Fix:** Fixed two live-playtest issues from Build 341: (1) `ShowcaseDirector.prepare_battle()` & `tick_guidance()` (`scripts/scenarios/showcase_director.gd`, `scripts/playtest.gd`) now unmask `PNS Sirius (Q-Ship)` at battle start, disable anachronistic Book-6 Wayfarer LACs, tighten starting ranges (`62` hexes for Basilisk, `110–135` hexes for other showcases), and guide `HMS Fearless` into live point-blank range-3 beam duels while protecting its forward hammerhead (`>= 35°` sidewall angle inside 12 hexes); (2) `strategic_bridge_ops._on_deploy_confirmed()` now starts `ShowcaseDirector` + `ShowcaseOverlay` when launching a Watch & Learn scenario from **Escape → Quick Skirmish**.
+  - **Build 341 (`0dad0db`) — Automated "Watch & Learn" Guided Showcase Scenarios:** Complete and pushed.
   - **Build 340 (`bc85a21`) — Asymmetric 4-Empire Identity & Doctrine Overhaul:** Complete and pushed.
-  - **Build 339 (`7190a41`) — Master & Integrate 6 New Soundtrack Tracks (16 Total) + Roman Numeral Suffixes:** Complete and pushed.
 - **Exact Next Step + Files to Touch:**
   - **Next queued milestone** (owner-locked order: #1 done → #3 done → **#2 next**):
     1. **Major Portrait Roster Expansion (`74 → 150+` Portraits)** (at least doubling the current 74-portrait library across all empires, minor polities, civilians, and pirates).
   - Optional Playtest Inbox item: **ECM / PD / CM Combat VFX Polish Pass** (`scripts/ui/light_show_ops.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/combat/countermissile_ops.gd`).
 - **Open Bugs / Decisions:**
   - **Temp raw backup:** `/tmp/hf_music_raw_backup` holds copies of the 10 original Build 337 raw MP3s plus the 6 Build 339 raw MP3s if needed before reboot.
-  - **Live Godot Verification:** Builds 340–341 ready for visual/playtest check in Godot (all builds through Build 339 confirmed live).
+  - **Live Godot Verification:** Builds 340–342 ready for visual/playtest check in Godot (all builds through Build 339 confirmed live).
 
 ---
 
@@ -63,11 +63,11 @@ Routing tags: **`[Gemini · Small]`** = incremental single-area change · **`[An
 
 *(Older build history: Builds 181–298 in `PROJECT_NOTES.md`, Builds 1–180 in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.)*
 
-- **Build 341:** Automated "Watch & Learn" Guided Showcase Scenarios — created pure `RefCounted` `ShowcaseDirector` (`scripts/scenarios/showcase_director.gd`) and zero-scrollbar `ShowcaseOverlay` (`scripts/ui/showcase_overlay.gd`), wired into `scenario_data.gd`, `main_menu_overlay.gd` (`WATCH (6)` category under Quick Battle), `strategic_bridge_ops.gd`, and `playtest.gd`. Ships 6 curated automated showcases (3 **System Lessons**: *Broadside Rolls, Impeller Wedges & Salvo Discipline*, *Stealth, Sensor Ghosts & Nebula Ambush*, *Pod-Layers, LAC Wings & Layered Defense*; 3 **Famous Book Battles**: *On Basilisk Station: HMS Fearless vs. PNS Sirius*, *The Honor of the Queen: Battle of Yeltsin's Star*, *Hancock Station: Pod-Layer Ambush*) that pause at key tactical beats with **What's Happening** & **How to Pull It Off** commentary, pilot the friendly fleet automatically between beats, advance on `Continue ▶` / `Space` / `Enter`, support `1×`/`2×` speed & `Pause & Read`, and let the player click **Take Command** at any instant (`738 passed / 0 failed`, `overflows=0`).
+- **Build 342:** Watch & Learn Basilisk Beam-Charge & Escape Quick Skirmish Fix — updated `ShowcaseDirector` (`scripts/scenarios/showcase_director.gd`) and `playtest.gd` with `prepare_battle()` (unmasking `PNS Sirius (Q-Ship)`, disabling anachronistic Book-6 Wayfarer LACs, applying initial closing velocity), calibrated starting distances (`62` hexes for Basilisk, `110–135` hexes for other showcases), and proportional `tick_guidance()` beam-range intercept with `>= 35°` sidewall protection so `HMS Fearless` closes to range-3 beam duels (`min_dist=2.05` hexes verified in headless physics); wired `strategic_bridge_ops._on_deploy_confirmed()` to start `ShowcaseDirector` + `ShowcaseOverlay` when launching Watch & Learn scenarios from **Escape → Quick Skirmish** (`738 passed / 0 failed`).
+- **Build 341 (`0dad0db`):** Automated "Watch & Learn" Guided Showcase Scenarios — created pure `RefCounted` `ShowcaseDirector` (`scripts/scenarios/showcase_director.gd`) and zero-scrollbar `ShowcaseOverlay` (`scripts/ui/showcase_overlay.gd`), wired into `scenario_data.gd`, `main_menu_overlay.gd` (`WATCH (6)` category under Quick Battle), `strategic_bridge_ops.gd`, and `playtest.gd`. Ships 6 curated automated showcases (3 **System Lessons** and 3 **Famous Book Battles**) with pause-and-read tactical beats, automated friendly fleet pilot, `1×`/`2×` speed, and one-click **Take Command** (`738 passed / 0 failed`, `overflows=0`).
 - **Build 340 (`bc85a21`):** Asymmetric 4-Empire Identity & Doctrine Overhaul — created pure `RefCounted` `EmpireIdentity` (`scripts/strategic/empire_identity.gd`) defining distinct strategic doctrines and trade-offs for all 4 playable empires wired across `diplomacy_system.gd`, `minor_polities.gd`, `bulog_system.gd`, `buships_system.gd`, `bures_system.gd`, `bupers_system.gd`, `oni_system.gd`, `conquest_system.gd`, `domestic_factions.gd`, and `strategic_state.gd`, plus signature **Hire Privateer Squadron** (BuShips) and **License Foreign Tech (+45 RP)** (BuRes) for Silesia and doctrine badges/tooltips across New Campaign, Budget, BuLog, and ONI (`738 passed / 0 failed`).
 - **Build 339 (`7190a41`):** Master & Integrate 6 New Soundtrack Tracks (16 Total) + Roman Numeral Suffixes — mastered all 6 newly added untracked MP3s to the Build 337 EBU R128 standard (`-16.0 LUFS / -1.5 dBTP`, `23.10 → 20.94 MB`) without touching the 10 committed tracks; added `--only-untracked` to `tools/prepare_music.py`; normalized ` (2)`–` (5)` suffixes to Roman numerals in `music_manager.gd` (`MUSIC_TRACKS_CHECK total=16 loaded_ok=16`, `738 passed / 0 failed`).
 - **Build 338 (`ba68f42`):** `1024px` Ordnance & Terrain Sprites, Unified Sprites vs. Vector Toggle & 4 Ship Sprite Upscales — upgraded terrain sprites to `1024×1024`, added 4 painted `1024px` ordnance sprites via `ordnance_sprite_library.gd`, gated tactical terrain sprites vs. crisp vector polygons, renamed Settings `Tactical Graphics`, and upscaled the final 4 under-1024px ship sprites to strict `1024px` max edge.
-- **Build 337 (`ddae393`):** Adaptive Orchestral Soundtrack, 4-Channel Audio Mixer & Stellaris-Style Music Manager — mastered 10 initial soundtrack tracks, added dual-deck equal-power crossfading `music_manager.gd`, 4-channel audio mixer, and 3-tab Settings modal (`MUSIC_TRACKS_CHECK total=10 loaded_ok=10`, `738 passed / 0 failed`).
 
 ---
 

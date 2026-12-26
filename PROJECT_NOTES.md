@@ -5,7 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 341 (**Build 341: Automated "Watch & Learn" Guided Showcase Scenarios**; `BUILD_LABEL` in `scripts/playtest.gd` reads `341`).
+- Latest build: 342 (**Build 342: Watch & Learn Basilisk Beam-Charge Choreography & Escape Quick Skirmish Fix**; `BUILD_LABEL` in `scripts/playtest.gd` reads `342`).
+
+### Build 342 — Watch & Learn Basilisk Beam-Charge Choreography & Escape Quick Skirmish Fix
+- Fixed launching Watch & Learn showcases from **Escape → Quick Skirmish** (`strategic_bridge_ops.gd::_on_deploy_confirmed`) so `ShowcaseDirector` + `ShowcaseOverlay` activate identically to the Intro Menu; added proportional velocity-matching beam-range intercept guidance (`ShowcaseDirector.tick_guidance` + `_compute_beam_intercept`), sidewall protection inside 12 hexes, formation anchor syncing, Q-ship unmasking (`PNS Sirius (Q-Ship)` without Book-6 LACs), and calibrated starting distances across all 6 showcases (`showcase_director.gd`, `playtest.gd`; verified `min_dist=2.05` hexes with live range-3 beam fire, `738 passed / 0 failed`).
+
 
 ### Build 341 — Automated "Watch & Learn" Guided Showcase Scenarios
 - Added pure `RefCounted` `ShowcaseDirector` (`scripts/scenarios/showcase_director.gd`) and zero-scrollbar `ShowcaseOverlay` (`scripts/ui/showcase_overlay.gd`), wired into `scenario_data.gd`, `main_menu_overlay.gd` (`WATCH (6)` category under Quick Battle), `strategic_bridge_ops.gd`, and `playtest.gd`, with 3 **System Lessons** (*Broadside Rolls, Impeller Wedges & Salvo Discipline*, *Stealth, Sensor Ghosts & Nebula Ambush*, *Pod-Layers, LAC Wings & Layered Defense*) and 3 **Famous Book Battle Spectacles** (*On Basilisk Station*, *Battle of Yeltsin's Star*, *Hancock Station Pod-Layer Ambush*), pause-and-read tactical commentary (`What's Happening` + `How to Pull It Off`), automated friendly tactical pilot, `Continue ▶`/`Space` beat advance, `1×`/`2×` speed, and one-click **Take Command** (`738 passed / 0 failed`, `overflows=0`).

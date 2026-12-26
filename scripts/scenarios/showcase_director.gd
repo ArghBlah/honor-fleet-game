@@ -5,6 +5,9 @@
 class_name ShowcaseDirector
 extends RefCounted
 
+const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
+const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
+
 const BEAT_DEFAULT_CYCLES := 2
 
 var active: bool = false
@@ -55,8 +58,8 @@ static func builtin_showcase_scenarios() -> Array:
 				],
 			},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "RMN Cruiser Division", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -25.0, "w": 45.0, "h": 50.0}},
-				{"id": "hz1", "side": "hostile", "name": "PN Cruiser Squadron", "facing_deg": 180.0, "rect": {"x": 85.0, "y": -25.0, "w": 45.0, "h": 50.0}},
+				{"id": "fz1", "side": "friendly", "name": "RMN Cruiser Division", "facing_deg": 0.0, "rect": {"x": -75.0, "y": -20.0, "w": 32.0, "h": 40.0}},
+				{"id": "hz1", "side": "hostile", "name": "PN Cruiser Squadron", "facing_deg": 180.0, "rect": {"x": 43.0, "y": -20.0, "w": 32.0, "h": 40.0}},
 			],
 			"reinforcements": [],
 			"terrain": [],
@@ -142,8 +145,8 @@ static func builtin_showcase_scenarios() -> Array:
 				],
 			},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Nebula Ambush Cover", "facing_deg": 15.0, "rect": {"x": -110.0, "y": -50.0, "w": 45.0, "h": 45.0}},
-				{"id": "hz1", "side": "hostile", "name": "Havenite Patrol Approach", "facing_deg": 180.0, "rect": {"x": 95.0, "y": -10.0, "w": 45.0, "h": 45.0}},
+				{"id": "fz1", "side": "friendly", "name": "Nebula Ambush Cover", "facing_deg": 15.0, "rect": {"x": -75.0, "y": -42.0, "w": 35.0, "h": 38.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Patrol Approach", "facing_deg": 180.0, "rect": {"x": 45.0, "y": -12.0, "w": 35.0, "h": 38.0}},
 			],
 			"reinforcements": [],
 			"terrain": [
@@ -227,8 +230,8 @@ static func builtin_showcase_scenarios() -> Array:
 				],
 			},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Eighth Fleet Task Group", "facing_deg": 0.0, "rect": {"x": -135.0, "y": -30.0, "w": 45.0, "h": 60.0}},
-				{"id": "hz1", "side": "hostile", "name": "Havenite Wall Squadron", "facing_deg": 180.0, "rect": {"x": 110.0, "y": -30.0, "w": 45.0, "h": 60.0}},
+				{"id": "fz1", "side": "friendly", "name": "Eighth Fleet Task Group", "facing_deg": 0.0, "rect": {"x": -90.0, "y": -25.0, "w": 35.0, "h": 50.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Wall Squadron", "facing_deg": 180.0, "rect": {"x": 55.0, "y": -25.0, "w": 35.0, "h": 50.0}},
 			],
 			"reinforcements": [],
 			"terrain": [],
@@ -290,7 +293,7 @@ static func builtin_showcase_scenarios() -> Array:
 			"builtin": true,
 			"stakes": "must_hold",
 			"hidden_enemies": false,
-			"friendly_fleet": ["courageous"],
+			"friendly_fleet": ["prince_consort"],
 			"hostile_fleet": ["wayfarer_q"],
 			"side_grade_presets": {
 				"friendly": {"TAC": "ELITE", "EWO": "VETERAN", "ATO": "ELITE", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "ELITE"},
@@ -301,17 +304,20 @@ static func builtin_showcase_scenarios() -> Array:
 					{"name": "HMS Fearless (CL-56)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "honor_harrington"},
 				],
 				"hostile": [
-					{"name": "PNS Sirius (Q-Ship)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Sirius (Q-Ship)", "hull_pct": 68, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
 				],
 			},
+			"unmask_hostiles": true,
+			"disable_hostile_lacs": true,
+			"initial_closing_speed": 1.3,
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "HMS Fearless Intercept", "facing_deg": 0.0, "rect": {"x": -95.0, "y": -15.0, "w": 30.0, "h": 30.0}},
-				{"id": "hz1", "side": "hostile", "name": "PNS Sirius Raider Vector", "facing_deg": 180.0, "rect": {"x": 85.0, "y": -15.0, "w": 30.0, "h": 30.0}},
+				{"id": "fz1", "side": "friendly", "name": "HMS Fearless Intercept", "facing_deg": 0.0, "rect": {"x": -38.0, "y": -8.0, "w": 14.0, "h": 16.0}},
+				{"id": "hz1", "side": "hostile", "name": "PNS Sirius Raider Vector", "facing_deg": 180.0, "rect": {"x": 24.0, "y": -8.0, "w": 14.0, "h": 16.0}},
 			],
 			"reinforcements": [],
 			"terrain": [
-				{"id": "st_bas_s", "kind": "station", "name": "Basilisk Terminus", "pos": {"x": -10.0, "y": 65.0}, "radius": 14.0},
-				{"id": "ast_bas_s", "kind": "asteroid", "name": "Outer Shoals", "shape": "ellipse", "density": "standard", "pos": {"x": 25.0, "y": -65.0}, "radius": 65.0, "radius_x": 85.0, "radius_y": 28.0, "rotation_deg": -12.0},
+				{"id": "st_bas_s", "kind": "station", "name": "Basilisk Terminus", "pos": {"x": -10.0, "y": 55.0}, "radius": 14.0},
+				{"id": "ast_bas_s", "kind": "asteroid", "name": "Outer Shoals", "shape": "ellipse", "density": "standard", "pos": {"x": 20.0, "y": -55.0}, "radius": 55.0, "radius_x": 70.0, "radius_y": 24.0, "rotation_deg": -12.0},
 			],
 			"traders": [],
 			"primary": {"kind": "defeat_enemies", "target_name": "", "turns": 0},
@@ -319,41 +325,42 @@ static func builtin_showcase_scenarios() -> Array:
 			"showcase_beats": [
 				{
 					"title": "On Basilisk Station — The Ambush Unmasked",
-					"cycles": 2,
-					"heading_mode": "close",
+					"cycles": 1,
+					"heading_mode": "beam_charge",
 					"alert": "action",
 					"overthrust": true,
 					"fire": true,
 					"what": "PNS Sirius has dropped her merchant disguise, revealing a heavily armed Havenite Q-ship with far heavier missile broadsides than Honor Harrington's stripped-down light cruiser HMS Fearless. At long range, Fearless cannot win a missile duel.",
-					"how": "When facing a heavier missile-armed opponent with weaker close-in armor or speed, commit to an aggressive high-G closing vector immediately instead of lingering in their missile kill zone.",
+					"how": "When facing a heavier missile-armed opponent with weaker close-in armor or speed, commit to a direct high-G intercept vector immediately instead of lingering in their missile kill zone.",
 				},
 				{
 					"title": "Charging Through the Storm",
-					"cycles": 2,
-					"heading_mode": "close",
+					"cycles": 1,
+					"heading_mode": "beam_charge",
 					"alert": "action",
 					"overthrust": true,
 					"fire": true,
-					"what": "Honor pushes Fearless into Overthrust, angling slightly off Sirius's bow to keep her wedge and sidewalls working while her Elite crew fights off incoming salvos with countermissiles and point defense.",
+					"what": "Honor pushes Fearless straight into Overthrust directly down Sirius's throat, letting her Elite crew fight off incoming missile salvos with countermissiles and point defense while closing rapidly toward point-blank beam range.",
 					"how": "Use Action Stations + Overthrust during the high-risk approach window so you spend as few cycles as possible inside enemy missile range before reaching energy weapons distance.",
 				},
 				{
 					"title": "Crossing Into Energy Range",
 					"cycles": 2,
-					"heading_mode": "broadside",
+					"heading_mode": "beam_slash",
 					"alert": "action",
+					"overthrust": true,
 					"fire": true,
-					"what": "Fearless closes the gap and swings her broadside across Sirius! Inside energy range, a fast warship's grasers and lasers shred a converted merchant hull far faster than long-range missiles ever could.",
-					"how": "As you cross inside ~30–40 hexes, swing ~65–80° to unmask your full energy broadside while keeping high relative velocity so you slash past the enemy's firing arc.",
+					"what": "Fearless slams inside energy range (<= 5 hexes) and swings her broadside across PNS Sirius! Up close, a fast warship's grasers and lasers shred a converted merchant hull far faster than long-range missiles ever could.",
+					"how": "Keep your bow driving straight at the target until you cross inside ~5 hexes (energy reach), then snap ~75° broadside to unleash your full laser and graser battery at point-blank range.",
 				},
 				{
 					"title": "The Killing Pass — How to Pull It Off",
 					"cycles": 3,
-					"heading_mode": "broadside",
+					"heading_mode": "beam_slash",
 					"alert": "action",
 					"fire": true,
-					"what": "HMS Fearless hammers Sirius at close quarters just as Honor did in the novel. You can sit back and watch the finish, or hit Take Command right now to fly the final pass yourself!",
-					"how": "To replicate Honor's Basilisk tactic in your own games: pick high-accel cruisers, go Action Stations + Overthrust to close fast, then snap into a broadside slash at energy range.",
+					"what": "HMS Fearless hammers Sirius at point-blank quarters just as Honor did in the novel. You can sit back and watch the finish, or hit Take Command right now to fly the final pass yourself!",
+					"how": "To replicate Honor's Basilisk tactic in your own games: pick high-accel cruisers, go Action Stations + Overthrust straight at the target to close fast, then snap into a broadside slash inside ~5 hexes.",
 				},
 			],
 		},
@@ -391,8 +398,8 @@ static func builtin_showcase_scenarios() -> Array:
 				],
 			},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Blackbird Yard Defense Line", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -40.0, "w": 45.0, "h": 80.0}},
-				{"id": "hz1", "side": "hostile", "name": "Masadan Strike Force", "facing_deg": 180.0, "rect": {"x": 105.0, "y": -40.0, "w": 45.0, "h": 80.0}},
+				{"id": "fz1", "side": "friendly", "name": "Blackbird Yard Defense Line", "facing_deg": 0.0, "rect": {"x": -78.0, "y": -35.0, "w": 34.0, "h": 70.0}},
+				{"id": "hz1", "side": "hostile", "name": "Masadan Strike Force", "facing_deg": 180.0, "rect": {"x": 44.0, "y": -35.0, "w": 34.0, "h": 70.0}},
 			],
 			"reinforcements": [],
 			"terrain": [
@@ -472,8 +479,8 @@ static func builtin_showcase_scenarios() -> Array:
 				],
 			},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "RMN Battlecruiser Squadron", "facing_deg": -20.0, "rect": {"x": -125.0, "y": 25.0, "w": 45.0, "h": 55.0}},
-				{"id": "hz1", "side": "hostile", "name": "Havenite Raiding Force", "facing_deg": 180.0, "rect": {"x": 105.0, "y": -25.0, "w": 45.0, "h": 65.0}},
+				{"id": "fz1", "side": "friendly", "name": "RMN Battlecruiser Squadron", "facing_deg": -20.0, "rect": {"x": -82.0, "y": 20.0, "w": 36.0, "h": 45.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Raiding Force", "facing_deg": 180.0, "rect": {"x": 48.0, "y": -20.0, "w": 36.0, "h": 55.0}},
 			],
 			"reinforcements": [],
 			"terrain": [],
@@ -522,6 +529,13 @@ static func builtin_showcase_scenarios() -> Array:
 	]
 
 
+var _unmask_hostiles: bool = false
+var _disable_hostile_lacs: bool = false
+var _initial_closing_speed: float = 0.0
+var _hostile_override_names: Array = []
+var _guidance_accum: float = 0.0
+
+
 func start_from_scenario(sc: Dictionary) -> bool:
 	reset()
 	var raw_beats: Array = sc.get("showcase_beats", []) as Array
@@ -533,12 +547,53 @@ func start_from_scenario(sc: Dictionary) -> bool:
 	scenario_id = str(sc.get("id", ""))
 	showcase_title = str(sc.get("name", "Watch & Learn Showcase"))
 	showcase_kind = str(sc.get("showcase_kind", "lesson"))
+	_unmask_hostiles = bool(sc.get("unmask_hostiles", false))
+	_disable_hostile_lacs = bool(sc.get("disable_hostile_lacs", false))
+	_initial_closing_speed = float(sc.get("initial_closing_speed", 0.0))
+	_hostile_override_names = []
+	var ov_h: Array = (sc.get("ship_overrides", {}) as Dictionary).get("hostile", []) as Array
+	for ov_raw in ov_h:
+		_hostile_override_names.append(str((ov_raw as Dictionary).get("name", "")))
 	beats = raw_beats.duplicate(true)
 	beat_index = 0
 	cycles_in_beat = 0
 	beat_target_cycles = maxi(1, int((beats[0] as Dictionary).get("cycles", BEAT_DEFAULT_CYCLES)))
 	_last_action_summary = ""
 	return true
+
+
+func prepare_battle(g) -> void:
+	if not is_active() or g == null:
+		return
+	if _unmask_hostiles or _disable_hostile_lacs:
+		for i in range((g.hostiles as Array).size()):
+			var h: Dictionary = g.hostiles[i]
+			if _unmask_hostiles:
+				if QShipOpsType.is_disguised(h):
+					QShipOpsType.unmask_ship(h, "scan")
+				h["q_alpha_ready"] = false
+				if i < _hostile_override_names.size() and str(_hostile_override_names[i]) != "":
+					h["name"] = str(_hostile_override_names[i])
+			if _disable_hostile_lacs:
+				h["clac_carrier"] = false
+				h["lac_embarked"] = []
+				h["lac_bays_max"] = 0
+	if _initial_closing_speed > 0.01:
+		var f_mid: Vector2 = g._centroid(g.friendlies)
+		var h_mid: Vector2 = g._centroid(g.hostiles)
+		var f_dir: Vector2 = (h_mid - f_mid).normalized() if f_mid.distance_to(h_mid) > 0.1 else Vector2.RIGHT
+		for f_raw in (g.friendlies as Array):
+			var fd: Dictionary = f_raw
+			var fcap: float = float(fd.get("max_speed", _initial_closing_speed))
+			fd["facing"] = f_dir.angle()
+			fd["plan_facing"] = f_dir.angle()
+			fd["vel"] = f_dir * minf(_initial_closing_speed, fcap * 0.85)
+		for h_raw in (g.hostiles as Array):
+			var hd: Dictionary = h_raw
+			var hcap: float = float(hd.get("max_speed", _initial_closing_speed))
+			hd["facing"] = (-f_dir).angle()
+			hd["plan_facing"] = (-f_dir).angle()
+			hd["vel"] = (-f_dir) * minf(_initial_closing_speed * 0.55, hcap * 0.55)
 
 
 func reset() -> void:
@@ -677,15 +732,23 @@ func issue_friendly_orders(g) -> void:
 
 		var spos: Vector2 = Vector2(s["pos"])
 		var tpos: Vector2 = Vector2(primary_tgt["pos"])
+		var tvel: Vector2 = Vector2(primary_tgt.get("vel", Vector2.ZERO))
 		var to_tgt: Vector2 = tpos - spos
 		var dist: float = to_tgt.length()
+		var lead_pos: Vector2 = tpos + tvel * clampf(dist / 22.0, 0.5, 4.0)
+		var lead_ang: float = (lead_pos - spos).angle() if spos.distance_to(lead_pos) > 0.01 else float(s.get("facing", 0.0))
 		var base_ang: float = to_tgt.angle() if dist > 0.01 else float(s.get("facing", 0.0))
 		var side_sign: float = 1.0 if (i % 2 == 0) else -1.0
+		var beam_r: float = maxf(2.0, float(BeamOpsType.beam_reach(s)))
 		var desired_ang: float = base_ang
 		var desired_thrust: float = 0.85
 		match h_mode:
+			"beam_charge", "beam_slash":
+				var pv: Dictionary = _compute_beam_intercept(s, primary_tgt, beam_r, side_sign)
+				desired_ang = float(pv["ang"])
+				desired_thrust = float(pv["thrust"])
 			"close":
-				desired_ang = base_ang + deg_to_rad(22.0 * side_sign)
+				desired_ang = lead_ang + deg_to_rad(12.0 * side_sign)
 				desired_thrust = 1.0
 			"broadside":
 				desired_ang = base_ang + deg_to_rad(68.0 * side_sign)
@@ -694,13 +757,23 @@ func issue_friendly_orders(g) -> void:
 				desired_ang = base_ang + deg_to_rad(105.0 * side_sign)
 				desired_thrust = 0.90
 			"flank":
-				desired_ang = base_ang + deg_to_rad(48.0)
+				desired_ang = base_ang + deg_to_rad(42.0)
 				desired_thrust = 0.85
 			_:
 				desired_ang = base_ang + deg_to_rad(65.0 * side_sign)
+		var final_thrust: float = 0.25 if want_silent else desired_thrust
 		s["plan_facing"] = desired_ang
-		s["plan_thrust"] = 0.25 if want_silent else desired_thrust
+		s["plan_thrust"] = final_thrust
 		s["coast"] = want_silent
+		# Sync formation anchor if this ship is in a formation so formation_ops doesn't overwrite our orders
+		var form: Dictionary = g._formation_of(s)
+		if not form.is_empty():
+			var anc: Dictionary = form.get("anchor", {}) as Dictionary
+			if not anc.is_empty():
+				anc["plan_facing"] = desired_ang
+				anc["plan_thrust"] = final_thrust
+				anc["coast"] = want_silent
+				anc["dest"] = null
 
 		# Queue coordinated broadside fire when enabled and within missile envelope
 		if want_fire and not want_silent and dist <= 165.0 and int(s.get("magazine", 0)) > 0:
@@ -714,3 +787,66 @@ func issue_friendly_orders(g) -> void:
 	# Keep camera smoothly framing the engagement
 	g.cam_follow = true
 	_last_action_summary = "%s · %d ship%s firing" % [h_mode.capitalize(), fired_n, "" if fired_n == 1 else "s"] if fired_n > 0 else "%s maneuver" % h_mode.capitalize()
+
+
+func _compute_beam_intercept(s: Dictionary, tgt: Dictionary, beam_r: float, side_sign: float) -> Dictionary:
+	var spos: Vector2 = Vector2(s["pos"])
+	var tpos: Vector2 = Vector2(tgt["pos"])
+	var tvel: Vector2 = Vector2(tgt.get("vel", Vector2.ZERO))
+	var top_spd: float = maxf(1.0, float(s.get("max_speed", 3.4)))
+	var to_tgt: Vector2 = tpos - spos
+	var dist: float = to_tgt.length()
+	var base_ang: float = to_tgt.angle() if dist > 0.01 else float(s.get("facing", 0.0))
+	if dist <= beam_r + 0.5:
+		# Inside point-blank energy range: hold broadside so sidewalls block enemy beams while our grasers/lasers fire
+		var hold_ang: float = base_ang + deg_to_rad(78.0 * side_sign)
+		var hold_th: float = clampf(tvel.length() / top_spd, 0.25, 0.65)
+		return {"ang": hold_ang, "thrust": hold_th}
+	# Proportional velocity-matching intercept aimed at a 2.0-hex flank offset, angled to protect the forward hammerhead
+	var dir: Vector2 = to_tgt / maxf(0.01, dist)
+	var perp: Vector2 = Vector2(-dir.y, dir.x) * side_sign
+	var aim_pt: Vector2 = tpos + perp * minf(2.0, beam_r * 0.85)
+	var to_aim: Vector2 = aim_pt - spos
+	var aim_d: float = to_aim.length()
+	var close_spd: float = clampf(aim_d * 0.22, 0.4, top_spd)
+	var desired_vel: Vector2 = (to_aim / maxf(0.01, aim_d)) * close_spd + tvel
+	var desired_spd: float = desired_vel.length()
+	var ang: float = desired_vel.angle() if desired_spd > 0.05 else base_ang
+	# Never present an unshielded forward hammerhead inside 12 hexes: keep >= 35 deg sidewall angle
+	if dist <= 12.0:
+		var rel_a: float = wrapf(ang - base_ang, -PI, PI)
+		if absf(rel_a) < deg_to_rad(35.0):
+			ang = base_ang + deg_to_rad(35.0 * side_sign)
+	var th: float = clampf(desired_spd / top_spd, 0.25, 1.0)
+	return {"ang": ang, "thrust": th}
+
+
+func tick_guidance(g, dt: float) -> void:
+	if not is_active() or paused_on_beat or g == null:
+		return
+	var b := current_beat()
+	var h_mode: String = str(b.get("heading_mode", "broadside"))
+	if h_mode != "beam_charge" and h_mode != "beam_slash":
+		return
+	_guidance_accum += dt
+	if _guidance_accum < 0.4:
+		return
+	_guidance_accum = 0.0
+	var alive_hostiles: Array = []
+	for h_raw in (g.hostiles as Array):
+		var hd: Dictionary = h_raw
+		if bool(hd.get("alive", false)):
+			alive_hostiles.append(hd)
+	if alive_hostiles.is_empty():
+		return
+	var primary_tgt: Dictionary = alive_hostiles[0] as Dictionary
+	for i in range((g.friendlies as Array).size()):
+		var s: Dictionary = g.friendlies[i]
+		if not bool(s.get("alive", false)):
+			continue
+		var side_sign: float = 1.0 if (i % 2 == 0) else -1.0
+		var beam_r: float = maxf(2.0, float(BeamOpsType.beam_reach(s)))
+		var pv: Dictionary = _compute_beam_intercept(s, primary_tgt, beam_r, side_sign)
+		s["plan_facing"] = float(pv["ang"])
+		s["plan_thrust"] = float(pv["thrust"])
+		s["coast"] = false

@@ -241,7 +241,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "341"
+const BUILD_LABEL := "342"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4327,6 +4327,8 @@ func _process(delta: float) -> void:
 	light_show_ops._fx_step(delta)
 	if vector_vfx != null:
 		vector_vfx.step(delta, state == "exec")
+	if state == "exec" and showcase_director != null and showcase_director.is_active():
+		showcase_director.tick_guidance(self, delta * sim_speed)
 	# Build 325 (Pass C): Critically damped smooth tactical wheel zoom easing
 	if _zoom_target > 0.0 and absf(_zoom_target - zoom) > 0.001:
 		var old_z_e: float = zoom
@@ -6881,6 +6883,7 @@ func _start_showcase_if_applicable(sc: Dictionary) -> void:
 	if not showcase_director.start_from_scenario(sc):
 		return
 	_on_start_battle_pressed()
+	showcase_director.prepare_battle(self)
 	cam_follow = true
 	showcase_overlay.sync(showcase_director.status(), sim_speed)
 	_update_status()
