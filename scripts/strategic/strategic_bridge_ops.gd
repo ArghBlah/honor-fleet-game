@@ -7,6 +7,7 @@ const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 const BattleAarType = preload("res://scripts/combat/battle_aar.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
 
 var g: Control
@@ -368,6 +369,8 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			g.sensor_assets_ops.spawn_persistent_minefields(pers_mfs, str(g.strategic_state.player_faction))
 	for note_line in (carryover.get("summary_notes", PackedStringArray()) as PackedStringArray):
 		g._log(str(note_line))
+	if h_faction == "pirates" and enc_kind != "pirate_base" and g.strategic_state != null and PirateOpsType.has_undiscovered_den(g.strategic_state):
+		g._log("[color=#7cf0ff]ONI CAPTURE ORDER: Board & capture at least one pirate ship intact to decrypt their nav-logs and triangulate their hidden base![/color]")
 	# Build 233 / Build 241: Symmetric 3-Tier Surprise Posture, Crossing-the-T Flanking & Enemy Ambush Handoff
 	var surprise_tier: String = str(enc.get("surprise_tier", "prepared"))
 	var is_caught: bool = bool(enc.get("caught_off_guard", false))

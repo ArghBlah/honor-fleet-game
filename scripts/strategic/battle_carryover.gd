@@ -178,9 +178,9 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 
 	if t_kind == "nebula":
 		var core_side: float = 1.0 if t_rng.randf() < 0.5 else -1.0
-		var core_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (core_side * t_rng.randf_range(6.0, 18.0)) + fwd_tac * t_rng.randf_range(-10.0, 10.0), all_zone_centers, 26.0)
-		var core_rx: float = t_rng.randf_range(46.0, 58.0)
-		var core_ry: float = t_rng.randf_range(30.0, 42.0)
+		var core_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (core_side * t_rng.randf_range(10.0, 26.0)) + fwd_tac * t_rng.randf_range(-16.0, 16.0), all_zone_centers, 28.0)
+		var core_rx: float = t_rng.randf_range(95.0, 135.0)
+		var core_ry: float = t_rng.randf_range(65.0, 95.0)
 		sc_terrain.append({
 			"id": "neb_core",
 			"kind": "nebula",
@@ -197,10 +197,10 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 		var pocket_n: int = t_rng.randi_range(1, 2)
 		for pi in range(pocket_n):
 			var p_side: float = -core_side if pi == 0 else core_side
-			var p_off: Vector2 = perp_tac * (p_side * t_rng.randf_range(28.0, 50.0)) + fwd_tac * t_rng.randf_range(-32.0, 32.0)
-			var p_pos: Vector2 = _nudge_clear_of_centers(tac_mid + p_off, all_zone_centers, 26.0)
-			var p_rx: float = t_rng.randf_range(34.0, 46.0)
-			var p_ry: float = t_rng.randf_range(22.0, 30.0)
+			var p_off: Vector2 = perp_tac * (p_side * t_rng.randf_range(55.0, 95.0)) + fwd_tac * t_rng.randf_range(-44.0, 44.0)
+			var p_pos: Vector2 = _nudge_clear_of_centers(tac_mid + p_off, all_zone_centers, 28.0)
+			var p_rx: float = t_rng.randf_range(72.0, 105.0)
+			var p_ry: float = t_rng.randf_range(48.0, 74.0)
 			var p_dens: String = "standard" if pi == 0 else "light"
 			var p_name: String = "%s Ion Pocket %s" % [sys_name, "Alpha" if pi == 0 else "Beta"]
 			sc_terrain.append({
@@ -217,9 +217,9 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 			})
 			gen_names.append(p_name)
 		if t_rng.randf() < 0.45:
-			var d_pos: Vector2 = _nudge_clear_of_centers(tac_mid - perp_tac * (core_side * t_rng.randf_range(38.0, 58.0)) + fwd_tac * t_rng.randf_range(-20.0, 20.0), all_zone_centers, 26.0)
-			var d_rx: float = t_rng.randf_range(30.0, 40.0)
-			var d_ry: float = t_rng.randf_range(16.0, 22.0)
+			var d_pos: Vector2 = _nudge_clear_of_centers(tac_mid - perp_tac * (core_side * t_rng.randf_range(62.0, 96.0)) + fwd_tac * t_rng.randf_range(-30.0, 30.0), all_zone_centers, 28.0)
+			var d_rx: float = t_rng.randf_range(68.0, 95.0)
+			var d_ry: float = t_rng.randf_range(38.0, 56.0)
 			var d_name: String = "%s Dust Shoal" % sys_name
 			sc_terrain.append({
 				"id": "ast_neb_flank",
@@ -236,9 +236,9 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 			gen_names.append(d_name)
 	elif t_kind == "asteroid":
 		var ridge_side: float = 1.0 if t_rng.randf() < 0.5 else -1.0
-		var r_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (ridge_side * t_rng.randf_range(4.0, 16.0)) + fwd_tac * t_rng.randf_range(-10.0, 10.0), all_zone_centers, 26.0)
-		var r_rx: float = t_rng.randf_range(42.0, 56.0)
-		var r_ry: float = t_rng.randf_range(20.0, 28.0)
+		var r_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (ridge_side * t_rng.randf_range(8.0, 24.0)) + fwd_tac * t_rng.randf_range(-14.0, 14.0), all_zone_centers, 28.0)
+		var r_rx: float = t_rng.randf_range(105.0, 145.0)
+		var r_ry: float = t_rng.randf_range(48.0, 70.0)
 		var r_dens: String = "dense" if t_rng.randf() < 0.55 else "standard"
 		var r_name: String = "%s Main Ridge" % sys_name
 		sc_terrain.append({
@@ -257,10 +257,10 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 		var shoal_n: int = t_rng.randi_range(1, 2)
 		for si in range(shoal_n):
 			var s_side: float = -ridge_side if si == 0 else ridge_side
-			var s_off: Vector2 = perp_tac * (s_side * t_rng.randf_range(30.0, 54.0)) + fwd_tac * t_rng.randf_range(-34.0, 34.0)
-			var s_pos: Vector2 = _nudge_clear_of_centers(tac_mid + s_off, all_zone_centers, 26.0)
-			var s_rx: float = t_rng.randf_range(28.0, 40.0)
-			var s_ry: float = t_rng.randf_range(16.0, 24.0)
+			var s_off: Vector2 = perp_tac * (s_side * t_rng.randf_range(58.0, 98.0)) + fwd_tac * t_rng.randf_range(-48.0, 48.0)
+			var s_pos: Vector2 = _nudge_clear_of_centers(tac_mid + s_off, all_zone_centers, 28.0)
+			var s_rx: float = t_rng.randf_range(68.0, 96.0)
+			var s_ry: float = t_rng.randf_range(38.0, 58.0)
 			var s_dens: String = "standard" if si == 0 else "light"
 			var s_name: String = "%s Belt Cluster %s" % [sys_name, "North" if s_side < 0.0 else "South"]
 			sc_terrain.append({
@@ -293,10 +293,10 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 				var f_side: float = 1.0 if (fi % 2 == 0) else -1.0
 				if fi == 0 and t_rng.randf() < 0.5:
 					f_side = -1.0
-				var f_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (f_side * t_rng.randf_range(26.0, 50.0)) + fwd_tac * t_rng.randf_range(-24.0, 24.0), all_zone_centers, 26.0)
+				var f_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (f_side * t_rng.randf_range(44.0, 78.0)) + fwd_tac * t_rng.randf_range(-34.0, 34.0), all_zone_centers, 28.0)
 				var is_neb_f: bool = (has_haz_neb and not has_haz_ast and not near_ringed) or (has_haz_neb and fi == 1)
-				var f_rx: float = t_rng.randf_range(30.0, 42.0)
-				var f_ry: float = t_rng.randf_range(18.0, 26.0)
+				var f_rx: float = t_rng.randf_range(72.0, 105.0)
+				var f_ry: float = t_rng.randf_range(42.0, 64.0)
 				var f_dens: String = "standard" if (fi == 0 and (has_haz_ast or has_haz_neb)) else "light"
 				var f_name: String = "Lagrangian Dust Veil" if is_neb_f else ("Ring Debris Shoal" if near_ringed else "Moonlet Cluster")
 				sc_terrain.append({
@@ -317,9 +317,9 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 			var local_ok: bool = bool(nearest_pl.get("habitable", false)) or pl_type_l in ["rocky", "ice", "arid", "terran", "ocean", "alpine"]
 			if local_ok and t_rng.randf() < 0.55:
 				var m_side: float = 1.0 if t_rng.randf() < 0.5 else -1.0
-				var m_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (m_side * t_rng.randf_range(32.0, 52.0)) + fwd_tac * t_rng.randf_range(-20.0, 20.0), all_zone_centers, 26.0)
-				var m_rx: float = t_rng.randf_range(26.0, 34.0)
-				var m_ry: float = t_rng.randf_range(16.0, 22.0)
+				var m_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (m_side * t_rng.randf_range(48.0, 76.0)) + fwd_tac * t_rng.randf_range(-28.0, 28.0), all_zone_centers, 28.0)
+				var m_rx: float = t_rng.randf_range(58.0, 82.0)
+				var m_ry: float = t_rng.randf_range(36.0, 52.0)
 				var m_name: String = "Moonlet Cluster"
 				sc_terrain.append({
 					"id": "orr_moonlet",

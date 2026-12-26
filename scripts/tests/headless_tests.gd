@@ -50,6 +50,7 @@ const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_mo
 const CivilianTrafficType = preload("res://scripts/strategic/civilian_traffic.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
@@ -1096,7 +1097,7 @@ func _test_build_108_strategic_slice1() -> void:
 	var st := StrategicStateType.new()
 	st.new_campaign("manticore", 1905)
 	_check(st.systems.size() == 30, "Build 108: galaxy generator produces 30 star systems")
-	_check(st.fleets.size() >= 15, "Build 108: all 4 empires + pirates spawn with starting patrol/guard fleets")
+	_check(st.fleets.size() >= 14, "Build 108: all 4 empires + pirates spawn with starting patrol/guard fleets")
 	var wh_leg := st.leg_travel_days("manticore", "trevors_star", "manticore")
 	_check(bool(wh_leg["wormhole"]) and float(wh_leg["days"]) <= 0.55, "Build 108: Manticore Wormhole Junction grants fast transit")
 	var path := st.shortest_path("manticore", "haven", "manticore")
@@ -1299,8 +1300,10 @@ func _test_build_110_settings_and_fleet_sync() -> void:
 	# 2. FleetSync: two fleets from different star systems coordinate simultaneous arrival at Hancock
 	var st := StrategicStateType.new()
 	st.new_campaign("manticore", 1905)
-	# Pin Hancock pirates in place so we test exact synchronized arrival into battle
-	var pir_hancock: Dictionary = st.fleets["flt_16"]
+	# Pin scarce pirate pack at Hancock so we test exact synchronized arrival into battle
+	var pir_hancock: Dictionary = st.fleets["flt_14"]
+	pir_hancock["system_id"] = "hancock"
+	pir_hancock["world_pos"] = Vector2((st.systems["hancock"] as Dictionary)["pos"])
 	pir_hancock["ai_wait"] = 999.0
 	var plan := FleetSyncType.plan_coordinated_arrival(st, ["flt_1", "flt_3"], "hancock")
 	_check(bool(plan["ok"]) and str(plan["op_id"]) != "", "Build 110 FleetSync: coordinates two fleets from different systems")
@@ -1480,8 +1483,12 @@ func _test_build_112_living_galaxy_slice4() -> void:
 	var marsh_s: Dictionary = st.systems["marsh"]
 	marsh_s["den_discovered"] = false
 	CivilianTrafficType._complete_frontier_survey(st, {"name": "SV Test"}, "marsh")
+	_check(not bool(marsh_s.get("den_discovered", false)),
+		"Build 333 Capture-for-Intel: Frontier Prospector cannot unmask hidden Pirate Base before capturing a pirate ship")
+	PirateOpsType.on_pirate_ship_captured(st, "CRS Test Prize", "marsh")
+	CivilianTrafficType._complete_frontier_survey(st, {"name": "SV Test"}, "marsh")
 	_check(bool(marsh_s.get("den_discovered", false)),
-		"Build 112 Traffic: Frontier Prospector unmasks hidden Pirate Base on Marsh Drift")
+		"Build 333 Capture-for-Intel: Frontier Prospector unmasks hidden Pirate Base once nav-log hunt is active")
 
 	# 2. Physical Military Logistics Convoy + Escort lockstep + Field Resupply
 	var target_flt: Dictionary = st.fleets["flt_2"] # Basilisk Picket @ basilisk

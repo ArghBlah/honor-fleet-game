@@ -1265,11 +1265,10 @@ func _spawn_starting_fleets() -> void:
 	_create_fleet("silesia", "Sidmore Trade Patrol", _resolve_spawn_sys("sidmore", "silesia"), "patrol", ["telmach", "wroclaw", "cheslav", "gryf"])
 	_create_fleet("silesia", "Saks Anti-Piracy Wing", _resolve_spawn_sys("saks", "silesia"), "patrol", ["wroclaw", "cheslav", "gryf"])
 
-	# Roving Pirate Raider Squadrons threatening frontier & trade routes!
+	# Scarce Day-1 Pirate Raiders (Build 333): grow organically as galactic trade lanes mature!
 	if galaxy_mode != "random":
-		_create_fleet("pirates", "Corsair Pack Alpha", "marsh", "raider", ["liberator", "gryf", "cheslav"])
-		_create_fleet("pirates", "Silesian Raiders", "talbott", "raider", ["liberator", "bastogne", "gryf"])
-		_create_fleet("pirates", "Hancock Freebooters", "hancock", "raider", ["cheslav", "gryf", "gryf"])
+		var p_alpha: Dictionary = _create_fleet("pirates", "Corsair Pack Alpha", "marsh", "raider", ["gryf", "cheslav"])
+		p_alpha["ai_wait"] = 18.0
 	else:
 		var den_sids: Array = []
 		var free_sids: Array = []
@@ -1282,16 +1281,14 @@ func _spawn_starting_fleets() -> void:
 		var pool: Array = den_sids if not den_sids.is_empty() else free_sids
 		if not pool.is_empty():
 			var pack_defs := [
-				["Corsair Pack Alpha", ["liberator", "gryf", "cheslav"]],
-				["Silesian Raiders", ["liberator", "bastogne", "gryf"]],
-				["Frontier Freebooters", ["cheslav", "gryf", "gryf"]],
-				["Outer Rim Marauders", ["liberator", "cheslav", "gryf"]],
-				["Void Reavers", ["liberator", "bastogne", "cheslav"]],
+				["Corsair Pack Alpha", ["gryf", "cheslav"]],
+				["Silesian Raiders", ["gryf", "cheslav"]],
 			]
-			var n_packs := 3 if systems.size() <= 36 else (4 if systems.size() <= 60 else 5)
+			var n_packs: int = 1 if systems.size() <= 48 else 2
 			for pi in range(mini(n_packs, pack_defs.size())):
 				var psid := str(pool[pi % pool.size()])
-				_create_fleet("pirates", str(pack_defs[pi][0]), psid, "raider", pack_defs[pi][1] as Array)
+				var p_flt: Dictionary = _create_fleet("pirates", str(pack_defs[pi][0]), psid, "raider", pack_defs[pi][1] as Array)
+				p_flt["ai_wait"] = 18.0
 
 
 func _make_ship_record(faction_id: String, cid: String) -> Dictionary:
@@ -1831,15 +1828,15 @@ func step_days(dt_days: float) -> Dictionary:
 				var arr_sys: Dictionary = systems[arrived_id]
 				var s_name := str(arr_sys["name"])
 				var flt_fac := str(flt["faction"])
+				if flt_fac == "pirates" and str(arr_sys.get("owner", "")) == "":
+					flt["raider_fading"] = false
 				if flt_fac == player_faction:
 					add_log("%s arrived in %s (%s)." % [str(flt["name"]), s_name, "Wormhole Terminus" if was_wh else "Hyper-Limit"], "move")
 					if bool(arr_sys.get("pirate_den", false)) and bool(arr_sys.get("pirate_base_alive", false)) and not bool(arr_sys.get("den_discovered", false)):
-						var s_terr: String = str(arr_sys.get("terrain", "open"))
-						if (s_terr == "nebula" or s_terr == "asteroid") and not PatrolOpsType.is_investigating(flt):
-							add_log("SENSORS: Faint anomalous emissions in %s (%s) — use 'Investigate System' to sweep for hidden bases." % [s_name, s_terr], "intel")
+						if PirateOpsType.can_unmask_den(self, arrived_id):
+							add_log("ONI TRACE MATCH: %s matches captured pirate nav-logs — use 'Investigate System' to sweep and pinpoint the hidden base!" % s_name, "intel")
 						else:
-							arr_sys["den_discovered"] = true
-							add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
+							add_log("SENSORS: Faint anomalous drive echoes in %s — capture a pirate ship to decrypt their nav-logs before sweeping for hidden dens." % s_name, "intel")
 				elif is_hostile_in_system(player_faction, flt_fac, arrived_id):
 					var player_interest := (str(arr_sys.get("owner", "")) == player_faction) or _has_faction_fleet_in_system(player_faction, arrived_id)
 					var arr_orr: Dictionary = SystemOrreryDataType.build_system_orrery(self, arrived_id) if player_interest else {}
@@ -2054,6 +2051,7 @@ func _run_monthly_tick() -> void:
 	BuResType.monthly_tick(self)
 	BuShipsType.monthly_ai_production(self)
 	FrontierOpsType.monthly_tick(self)
+	PirateOpsType.monthly_tick(self)
 	check_command_span_dispatch()
 	CivilianTrafficType.monthly_replenish(self)
 	TradeLanesType.monthly_tick(self)
@@ -2894,6 +2892,10 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		prize_note = " CAPTURED PRIZE(S): %s joined %s!" % [", ".join(p_n_list), str(dest_pf["name"])]
 		add_log("PRIZE CAPTURED: Marines seized %s — escorted into %s (+%.1f%% Gov Approval)!" % [
 			", ".join(p_n_list), str(dest_pf["name"]), float(captured_prizes.size()) * 3.5], "econ")
+		if str(enc_d.get("hostile_faction", "")) == "pirates":
+			for pr_i in captured_prizes:
+				var pr_d: Dictionary = pr_i as Dictionary
+				prize_note += PirateOpsType.on_pirate_ship_captured(self, str(pr_d.get("name", "Pirate Raider")), str(enc_d.get("system_id", "")))
 	var enc_sid: String = str(enc_d.get("system_id", ""))
 	if won:
 		for hf_id in hf_ids:

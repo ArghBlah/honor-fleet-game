@@ -1942,10 +1942,16 @@ func _get_asteroid_cluster_data(t_item: Dictionary) -> Dictionary:
 	var rot_f: float = deg_to_rad(rot_deg)
 	var ca: float = cos(rot_f)
 	var sa: float = sin(rot_f)
-	var cloud_n: int = 18 if dens == "dense" else (10 if dens == "light" else 14)
-	var hero_n: int = 12 if dens == "dense" else (5 if dens == "light" else 8)
-	var b_count: int = rng.randi_range(36, 44) if dens == "dense" else (rng.randi_range(14, 18) if dens == "light" else rng.randi_range(24, 30))
-	var shard_n: int = 125 if dens == "dense" else (55 if dens == "light" else 85)
+	var area_scale: float = clampf((rad_v.x * rad_v.y) / 1400.0, 0.85, 2.6)
+	var base_cloud_n: int = 18 if dens == "dense" else (10 if dens == "light" else 14)
+	var base_hero_n: int = 12 if dens == "dense" else (5 if dens == "light" else 8)
+	var base_b_count: int = rng.randi_range(36, 44) if dens == "dense" else (rng.randi_range(14, 18) if dens == "light" else rng.randi_range(24, 30))
+	var base_shard_n: int = 125 if dens == "dense" else (55 if dens == "light" else 85)
+	var cloud_n: int = mini(28, int(round(float(base_cloud_n) * clampf(area_scale * 0.78, 0.9, 1.8))))
+	var hero_n: int = mini(18, int(round(float(base_hero_n) * clampf(area_scale * 0.85, 0.9, 1.8))))
+	var b_count: int = mini(72, int(round(float(base_b_count) * clampf(area_scale * 0.88, 0.9, 2.0))))
+	var shard_n: int = mini(220, int(round(float(base_shard_n) * clampf(area_scale * 0.88, 0.9, 2.0))))
+	var large_belt: bool = maxf(rad_v.x, rad_v.y) >= 62.0
 	var clouds: Array = []
 	for ci in range(cloud_n):
 		var t_c: float = rng.randf_range(-0.80, 0.80)
@@ -1978,7 +1984,7 @@ func _get_asteroid_cluster_data(t_item: Dictionary) -> Dictionary:
 		var crag_b: Vector2 = verts[vc / 2] * rng.randf_range(0.15, 0.46)
 		boulders.append({
 			"off": wb,
-			"sz": rng.randf_range(12.0, 23.0) if is_hero else rng.randf_range(5.5, 11.5),
+			"sz": (rng.randf_range(15.0, 30.0) if large_belt else rng.randf_range(12.0, 23.0)) if is_hero else (rng.randf_range(6.5, 14.0) if large_belt else rng.randf_range(5.5, 11.5)),
 			"verts": verts,
 			"lit": lit_verts,
 			"crag_a": crag_a,

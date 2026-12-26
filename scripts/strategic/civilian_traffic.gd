@@ -309,6 +309,8 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 	# Raider intercepts unprotected merchant or prospector!
 	var sys_name := str((state.systems[sys_id] as Dictionary).get("name", sys_id))
 	var r_fac := str(raider_flt.get("faction", "pirates"))
+	if r_fac == "pirates":
+		raider_flt["raider_fading"] = true
 	if kind == "prospector":
 		state.add_log("[MISSING PROSPECTOR] %s last seen at %s on %s — contact lost after hostile threat!" % [
 			str(rec.get("name", "SV Prospector")), sys_name, str(state.date_string())], "alert")
@@ -449,12 +451,14 @@ static func _complete_frontier_survey(state, rec: Dictionary, sys_id: String) ->
 		return
 	var sys: Dictionary = state.systems[sys_id]
 	var sys_name := str(sys.get("name", sys_id))
-	# Unmask hidden Pirate Base first if present!
+	# Unmask hidden Pirate Base ONLY if nav-logs were captured from a pirate ship!
 	if bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", true)) and not bool(sys.get("den_discovered", false)):
-		sys["den_discovered"] = true
-		sys["surveyed"] = true
-		state.add_log("PROSPECTOR ALERT: %s unmasked a hidden Pirate Base in %s! Send a fleet to assault it." % [str(rec["name"]), sys_name], "alert")
-		return
+		if PirateOpsType.can_unmask_den(state, sys_id):
+			PirateOpsType.mark_candidate_searched(state, sys_id)
+			sys["surveyed"] = true
+			return
+		else:
+			state.add_log("PROSPECTOR REPORT: %s noted shadowy pirate transponders near %s — capture a pirate ship to triangulate their hidden den." % [str(rec["name"]), sys_name], "intel")
 	if not bool(sys.get("surveyed", false)) and str(sys.get("owner", "")) == "":
 		sys["surveyed"] = true
 		if float(state.rng.randf()) < 0.55:

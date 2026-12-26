@@ -502,13 +502,22 @@ static func _run_sensor_pirate_sweep(state, faction_id: String, sensor_lv: int) 
 			if not reachable.has(nsid):
 				reachable[nsid] = depth + 1
 				queue.append(nsid)
+	var raw_po_v: Variant = state.get("pirate_ops")
+	var hunts_d: Dictionary = ((raw_po_v as Dictionary).get("den_hunts", {}) as Dictionary) if typeof(raw_po_v) == TYPE_DICTIONARY else {}
 	for sid in state.systems.keys():
 		var s_str := str(sid)
 		var sys: Dictionary = state.systems[s_str]
 		if not bool(sys.get("pirate_den", false)) or bool(sys.get("den_discovered", false)):
 			continue
+		if not hunts_d.has(s_str):
+			continue
+		var h_entry: Dictionary = hunts_d[s_str] as Dictionary
+		if int(h_entry.get("stage", 0)) < 1:
+			continue
 		if reachable.has(s_str) and state.rng.randf() <= detect_chance:
 			sys["den_discovered"] = true
+			h_entry["unmasked"] = true
+			h_entry["stage"] = 3
 			state.add_log("BuRes GRAVITIC SWEEP: Long-range sensors unmasked a hidden Pirate Base in %s!" % str(sys["name"]), "alert")
 
 

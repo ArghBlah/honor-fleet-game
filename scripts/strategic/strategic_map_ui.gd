@@ -14,6 +14,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
@@ -6434,6 +6435,14 @@ func _draw() -> void:
 			draw_line(sp + Vector2(-pr - 3.0, 0.0), sp + Vector2(-pr + 3.0, 0.0), pcol, 1.5)
 			draw_line(sp + Vector2(pr - 3.0, 0.0), sp + Vector2(pr + 3.0, 0.0), pcol, 1.5)
 			draw_string(font, sp + Vector2(-42.0, -base_r - 12.0), "PIRATE BASE", HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), Color(1.0, 0.48, 0.92, 0.95))
+		elif PirateOpsType.is_hunt_candidate(state, str(sid)):
+			var h_pulse: float = 0.60 + 0.40 * sin(anim_t * 3.8)
+			var hr: float = base_r + 9.0 + 1.8 * sin(anim_t * 3.8)
+			var hcol := Color(1.0, 0.72, 0.24, 0.90 * h_pulse)
+			for seg_h in range(8):
+				var ha0: float = float(seg_h) * (TAU / 8.0) + anim_t * 0.45
+				draw_arc(sp, hr, ha0, ha0 + (TAU / 16.0), 4, hcol, 1.8)
+			draw_string(font, sp + Vector2(-46.0, -base_r - 13.0), "DEN SUSPECT ?", HORIZONTAL_ALIGNMENT_CENTER, 92.0, GameSettingsType.scaled_px(9), Color(1.0, 0.80, 0.36, 0.95))
 		var lbl_raw := str(s["name"])
 		if is_frontier:
 			var lbl_u := lbl_raw.to_upper()

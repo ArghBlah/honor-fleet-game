@@ -159,7 +159,7 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 				ConquestSystemType.start_siege(state, fid, cur_s)
 				flt["ai_wait"] = 14.0
 				return true
-		if bool(cur_sys.get("pirate_base_alive", false)) and our_pwr >= 165.0:
+		if bool(cur_sys.get("pirate_base_alive", false)) and our_pwr >= 165.0 and (bool(cur_sys.get("den_discovered", false)) or float(state.day_float) >= 540.0):
 			cur_sys["den_discovered"] = true
 			for sh_item in (flt.get("ships", []) as Array):
 				var sh_d: Dictionary = sh_item

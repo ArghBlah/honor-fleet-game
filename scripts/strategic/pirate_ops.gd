@@ -15,13 +15,14 @@ const RESCUE_OP_DAYS := 14.0
 const RESCUE_OP_COST_CR := 90
 const BM_LOT_EXPIRY_DAYS := 90.0
 const MAX_BM_LOTS := 12
+const INTERROGATE_COST_CR := 75
 
 const TIER_DEFS := [
 	{
 		"tier": 0,
 		"min_score": 0.0,
 		"name": "Ragtag Corsairs",
-		"hulls": ["liberator", "gryf", "cheslav"],
+		"hulls": ["gryf", "cheslav"],
 		"crew_grade": "regular",
 		"ext_share": 0.0,
 		"ew_share": 0.0,
@@ -31,7 +32,7 @@ const TIER_DEFS := [
 		"tier": 1,
 		"min_score": 20.0,
 		"name": "Funded Privateers",
-		"hulls": ["liberator", "wroclaw", "gryf", "cheslav"],
+		"hulls": ["liberator", "gryf", "cheslav"],
 		"crew_grade": "regular",
 		"ext_share": 0.16,
 		"ew_share": 0.08,
@@ -86,6 +87,14 @@ static func ensure_state(state) -> Dictionary:
 		po["rescues_succeeded"] = 0
 	if not po.has("rescues_failed"):
 		po["rescues_failed"] = 0
+	if not po.has("pirate_ships_captured"):
+		po["pirate_ships_captured"] = 0
+	if not po.has("trade_wealth_score"):
+		po["trade_wealth_score"] = 0.0
+	if not po.has("target_fleet_cap"):
+		po["target_fleet_cap"] = 1
+	if not po.has("den_hunts") or typeof(po["den_hunts"]) != TYPE_DICTIONARY:
+		po["den_hunts"] = {}
 	return po
 
 
@@ -136,8 +145,413 @@ static func add_escalation(state, delta: float, reason_note: String = "") -> voi
 
 static func spawn_tier_hulls(state) -> Array:
 	var info: Dictionary = current_tier_info(state)
-	var hulls: Array = (info.get("hulls", ["liberator", "gryf", "cheslav"]) as Array).duplicate()
+	var hulls: Array = (info.get("hulls", ["gryf", "cheslav"]) as Array).duplicate()
 	return hulls
+
+
+# --- Build 333: Galactic Trade-Wealth Index & Dynamic Pirate Escalation ---
+static func galactic_trade_wealth_index(state) -> Dictionary:
+	if state == null:
+		return {"wealth_score": 0.0, "active_lanes": 0, "rich_lanes": 0}
+	var raw_w: float = 0.0
+	var active_n: int = 0
+	var rich_n: int = 0
+	var lanes_v: Variant = state.get("trade_lanes")
+	if lanes_v is Dictionary:
+		for lane_raw in (lanes_v as Dictionary).values():
+			if typeof(lane_raw) != TYPE_DICTIONARY:
+				continue
+			var ld: Dictionary = lane_raw as Dictionary
+			var stg: int = TradeLanesType.stage_for_value(float(ld.get("value", 0.0)))
+			if stg >= 1:
+				active_n += 1
+			if stg >= 2:
+				rich_n += 1
+			match stg:
+				1:
+					raw_w += 2.5
+				2:
+					raw_w += 7.0
+				3:
+					raw_w += 13.0
+				4:
+					raw_w += 20.0
+	return {
+		"wealth_score": clampf(raw_w, 0.0, 100.0),
+		"active_lanes": active_n,
+		"rich_lanes": rich_n,
+	}
+
+
+static func target_pirate_fleet_cap(state, alive_dens: int) -> int:
+	if alive_dens <= 0:
+		return 0
+	var w: float = float(galactic_trade_wealth_index(state)["wealth_score"])
+	if w < 18.0:
+		return 1
+	if w < 42.0:
+		return mini(2, alive_dens + 1)
+	if w < 70.0:
+		return mini(3, alive_dens * 2)
+	return mini(5, alive_dens * 2 + 1)
+
+
+static func pirate_spawn_interval(state) -> float:
+	var w: float = float(galactic_trade_wealth_index(state)["wealth_score"])
+	var t: float = clampf((w - 15.0) / 65.0, 0.0, 1.0)
+	return lerpf(125.0, 55.0, t)
+
+
+static func monthly_tick(state) -> void:
+	if state == null:
+		return
+	var po: Dictionary = ensure_state(state)
+	var alive_dens: int = 0
+	for d_sid in state.systems.keys():
+		if bool((state.systems[d_sid] as Dictionary).get("pirate_base_alive", false)):
+			alive_dens += 1
+	var tw: Dictionary = galactic_trade_wealth_index(state)
+	var w_score: float = float(tw["wealth_score"])
+	po["trade_wealth_score"] = w_score
+	po["target_fleet_cap"] = target_pirate_fleet_cap(state, alive_dens)
+	if alive_dens > 0 and w_score >= 15.0:
+		var delta: float = clampf((w_score - 10.0) * 0.022 * float(maxi(1, alive_dens)), 0.35, 2.2)
+		add_escalation(state, delta, "booming trade lanes")
+
+
+# --- Build 333: Capture-for-Intel Pirate Den Hunt ---
+static func has_undiscovered_den(state) -> bool:
+	if state == null:
+		return false
+	for sid in state.systems.keys():
+		var sd: Dictionary = state.systems[sid] as Dictionary
+		if bool(sd.get("pirate_den", false)) and bool(sd.get("pirate_base_alive", false)) and not bool(sd.get("den_discovered", false)):
+			return true
+	return false
+
+
+static func can_unmask_den(state, sys_id: String) -> bool:
+	if state == null or sys_id == "":
+		return false
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	if not hunts.has(sys_id):
+		return false
+	var h: Dictionary = hunts[sys_id] as Dictionary
+	if bool(h.get("unmasked", false)):
+		return true
+	if int(h.get("stage", 0)) < 1:
+		return false
+	var cands: Array = h.get("candidates", []) as Array
+	return cands.has(sys_id)
+
+
+static func is_hunt_candidate(state, sys_id: String) -> bool:
+	if state == null or sys_id == "":
+		return false
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	for h_raw in hunts.values():
+		if typeof(h_raw) != TYPE_DICTIONARY:
+			continue
+		var h: Dictionary = h_raw as Dictionary
+		if bool(h.get("unmasked", false)) or int(h.get("stage", 0)) < 1:
+			continue
+		var den_id: String = str(h.get("den_sys_id", ""))
+		if not state.systems.has(den_id) or not bool((state.systems[den_id] as Dictionary).get("pirate_base_alive", false)):
+			continue
+		var cands: Array = h.get("candidates", []) as Array
+		if cands.has(sys_id):
+			return true
+	return false
+
+
+static func active_den_hunts(state) -> Array:
+	var out: Array = []
+	if state == null:
+		return out
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	for den_id_raw in hunts.keys():
+		var den_id: String = str(den_id_raw)
+		if not state.systems.has(den_id):
+			continue
+		var sd: Dictionary = state.systems[den_id] as Dictionary
+		if not bool(sd.get("pirate_base_alive", false)):
+			continue
+		var h: Dictionary = hunts[den_id] as Dictionary
+		out.append(h)
+	return out
+
+
+static func _candidate_names(state, cand_ids: Array) -> String:
+	var names := PackedStringArray()
+	for cid_raw in cand_ids:
+		var cid: String = str(cid_raw)
+		if state.systems.has(cid):
+			names.append(str((state.systems[cid] as Dictionary).get("name", cid)))
+		else:
+			names.append(cid)
+	return ", ".join(names)
+
+
+static func _pick_decoy_candidates(state, den_sys_id: String, count: int) -> Array:
+	var den_pos: Vector2 = Vector2((state.systems[den_sys_id] as Dictionary).get("pos", Vector2.ZERO)) if state.systems.has(den_sys_id) else Vector2.ZERO
+	var scored: Array = []
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		if sid == den_sys_id:
+			continue
+		var sd: Dictionary = state.systems[sid] as Dictionary
+		if bool(sd.get("pirate_base_alive", false)):
+			continue
+		var ow: String = str(sd.get("owner", ""))
+		var terr: String = str(sd.get("terrain", "open"))
+		var dist: float = Vector2(sd.get("pos", Vector2.ZERO)).distance_to(den_pos)
+		var score: float = -dist * 0.15
+		if ow == "":
+			score += 60.0
+		elif ow == "neutral":
+			score += 20.0
+		else:
+			continue
+		if terr == "nebula" or terr == "asteroid":
+			score += 25.0
+		scored.append({"sid": sid, "score": score})
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) > float(b["score"]))
+	var out: Array = []
+	for i in range(mini(count, scored.size())):
+		out.append(str((scored[i] as Dictionary)["sid"]))
+	# Fallback to any non-den system if galaxy has very few unclaimed worlds
+	if out.size() < count:
+		for sid_raw2 in state.systems.keys():
+			var sid2: String = str(sid_raw2)
+			if sid2 == den_sys_id or out.has(sid2):
+				continue
+			if not bool((state.systems[sid2] as Dictionary).get("pirate_base_alive", false)):
+				out.append(sid2)
+				if out.size() >= count:
+					break
+	return out
+
+
+static func _eliminate_one_decoy(state, h: Dictionary) -> String:
+	var den_id: String = str(h.get("den_sys_id", ""))
+	var cands: Array = h.get("candidates", []) as Array
+	var searched: Array = h.get("searched", []) as Array
+	for i in range(cands.size() - 1, -1, -1):
+		var cid: String = str(cands[i])
+		if cid != den_id:
+			cands.remove_at(i)
+			if not searched.has(cid):
+				searched.append(cid)
+			h["candidates"] = cands
+			h["searched"] = searched
+			return cid
+	return ""
+
+
+static func on_pirate_ship_captured(state, ship_name: String, battle_sys_id: String) -> String:
+	if state == null:
+		return ""
+	var po: Dictionary = ensure_state(state)
+	po["pirate_ships_captured"] = int(po.get("pirate_ships_captured", 0)) + 1
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+
+	# 1. Advance an existing active non-unmasked hunt first
+	for den_id_raw in hunts.keys():
+		var den_id: String = str(den_id_raw)
+		if not state.systems.has(den_id):
+			continue
+		var dsys: Dictionary = state.systems[den_id] as Dictionary
+		if not bool(dsys.get("pirate_base_alive", false)) or bool(dsys.get("den_discovered", false)):
+			continue
+		var h: Dictionary = hunts[den_id] as Dictionary
+		if int(h.get("stage", 0)) >= 1 and not bool(h.get("unmasked", false)):
+			var cands: Array = h.get("candidates", []) as Array
+			h["clues"] = int(h.get("clues", 1)) + 1
+			if cands.size() > 1:
+				var elim_id: String = _eliminate_one_decoy(state, h)
+				var elim_name: String = str((state.systems.get(elim_id, {}) as Dictionary).get("name", elim_id))
+				var rem_names: String = _candidate_names(state, h.get("candidates", []) as Array)
+				h["stage"] = 2
+				var msg2: String = "ONI CROSS-TRIANGULATION: Second nav-core from %s eliminated %s! Remaining candidate(s): %s." % [ship_name, elim_name, rem_names]
+				h["last_clue_note"] = msg2
+				state.add_log(msg2, "intel")
+				return " Nav-log from %s eliminated %s (suspects: %s)." % [ship_name, elim_name, rem_names]
+			else:
+				dsys["den_discovered"] = true
+				h["unmasked"] = true
+				h["stage"] = 3
+				var den_name: String = str(dsys.get("name", den_id))
+				var msg3: String = "ONI DEN PINPOINTED: Captured nav-core from %s locked onto the hidden Pirate Base in %s!" % [ship_name, den_name]
+				h["last_clue_note"] = msg3
+				state.add_log(msg3, "alert")
+				return " Nav-log from %s PINPOINTED Pirate Base in %s!" % [ship_name, den_name]
+
+	# 2. Start a new hunt for the nearest undiscovered living pirate den
+	var battle_pos: Vector2 = Vector2((state.systems.get(battle_sys_id, {}) as Dictionary).get("pos", Vector2.ZERO))
+	var pick_den: String = ""
+	var best_d: float = INF
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		var sd: Dictionary = state.systems[sid] as Dictionary
+		if not bool(sd.get("pirate_den", false)) or not bool(sd.get("pirate_base_alive", false)) or bool(sd.get("den_discovered", false)):
+			continue
+		if hunts.has(sid) and bool((hunts[sid] as Dictionary).get("unmasked", false)):
+			continue
+		var d: float = Vector2(sd.get("pos", Vector2.ZERO)).distance_to(battle_pos)
+		if d < best_d:
+			best_d = d
+			pick_den = sid
+	if pick_den == "":
+		var bonus_msg: String = "No active hidden Pirate Dens remain — decrypted transponder data from %s (-6 pirate escalation)." % ship_name
+		add_escalation(state, -6.0, "prize intel")
+		state.add_log("ONI PRIZE INTEL: %s" % bonus_msg, "intel")
+		return " %s" % bonus_msg
+
+	var decoys: Array = _pick_decoy_candidates(state, pick_den, 2)
+	var cand_list: Array = [pick_den]
+	for dc in decoys:
+		cand_list.append(str(dc))
+	# Deterministic shuffle so real den is not always first
+	var sh_rng := RandomNumberGenerator.new()
+	sh_rng.seed = absi(hash("%s|%d" % [pick_den, int(po["pirate_ships_captured"])]))
+	for si in range(cand_list.size() - 1, 0, -1):
+		var sj: int = sh_rng.randi_range(0, si)
+		var tmp = cand_list[si]
+		cand_list[si] = cand_list[sj]
+		cand_list[sj] = tmp
+	var c_names: String = _candidate_names(state, cand_list)
+	var clue_txt: String = "ONI NAV-LOG EXTRACTED: Seized %s's encrypted astrogation core! Triangulated hidden Pirate Den to %d candidate systems: %s. Dispatch a fleet with 'Investigate System' to sweep suspects, or interrogate prisoners in ONI!" % [
+		ship_name, cand_list.size(), c_names]
+	hunts[pick_den] = {
+		"den_sys_id": pick_den,
+		"stage": 1,
+		"candidates": cand_list,
+		"searched": [],
+		"clues": 1,
+		"unmasked": false,
+		"interrogated": false,
+		"last_clue_note": clue_txt,
+	}
+	state.add_log(clue_txt, "alert")
+	return " Encrypted nav-logs from %s triangulated Pirate Den to: %s!" % [ship_name, c_names]
+
+
+static func mark_candidate_searched(state, sys_id: String) -> Dictionary:
+	if state == null or sys_id == "":
+		return {"result": "none", "msg": ""}
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	for den_id_raw in hunts.keys():
+		var den_id: String = str(den_id_raw)
+		var h: Dictionary = hunts[den_id] as Dictionary
+		if bool(h.get("unmasked", false)) or int(h.get("stage", 0)) < 1:
+			continue
+		var cands: Array = h.get("candidates", []) as Array
+		if not cands.has(sys_id):
+			continue
+		if sys_id == den_id:
+			var dsys: Dictionary = state.systems.get(den_id, {}) as Dictionary
+			if not dsys.is_empty():
+				dsys["den_discovered"] = true
+			h["unmasked"] = true
+			h["stage"] = 3
+			var dname: String = str(dsys.get("name", den_id))
+			var um_msg: String = "SWEEP DISCOVERY: Pinpointed the hidden Pirate Base in %s!" % dname
+			h["last_clue_note"] = um_msg
+			state.add_log(um_msg, "alert")
+			return {"result": "unmasked", "den_sys_id": den_id, "msg": um_msg}
+		else:
+			cands.erase(sys_id)
+			var searched: Array = h.get("searched", []) as Array
+			if not searched.has(sys_id):
+				searched.append(sys_id)
+			h["candidates"] = cands
+			h["searched"] = searched
+			if cands.size() <= 2:
+				h["stage"] = 2
+			var cname: String = str((state.systems.get(sys_id, {}) as Dictionary).get("name", sys_id))
+			var rem_n: String = _candidate_names(state, cands)
+			var cl_msg: String = "SWEEP CLEAR: %s is clean — no pirate base present. Remaining suspect(s): %s." % [cname, rem_n]
+			h["last_clue_note"] = cl_msg
+			state.add_log(cl_msg, "intel")
+			return {"result": "cleared", "remaining": cands.duplicate(), "msg": cl_msg}
+	return {"result": "none", "msg": ""}
+
+
+static func interrogate_pirate_crew(state, faction_id: String, den_sys_id: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid empire."}
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	if not hunts.has(den_sys_id):
+		return {"ok": false, "msg": "No active pirate den hunt found."}
+	var h: Dictionary = hunts[den_sys_id] as Dictionary
+	if bool(h.get("unmasked", false)) or int(h.get("stage", 0)) < 1:
+		return {"ok": false, "msg": "Pirate base is already located or no prisoners are available."}
+	if bool(h.get("interrogated", false)):
+		return {"ok": false, "msg": "Captured pirate crew has already been interrogated for this hunt."}
+	var cands: Array = h.get("candidates", []) as Array
+	if cands.size() <= 1:
+		return {"ok": false, "msg": "Only one suspect system remains — send a fleet to sweep it!"}
+	var emp: Dictionary = state.empires[faction_id] as Dictionary
+	if float(emp.get("treasury", 0.0)) < float(INTERROGATE_COST_CR):
+		return {"ok": false, "msg": "Need %d Cr to fund ONI interrogation." % INTERROGATE_COST_CR}
+	emp["treasury"] = float(emp["treasury"]) - float(INTERROGATE_COST_CR)
+	h["interrogated"] = true
+	var elim_id: String = _eliminate_one_decoy(state, h)
+	h["stage"] = 2
+	var elim_name: String = str((state.systems.get(elim_id, {}) as Dictionary).get("name", elim_id))
+	var rem_names: String = _candidate_names(state, h.get("candidates", []) as Array)
+	var msg: String = "ONI INTERROGATION: Captured pirate crew broke under questioning — eliminated %s. Remaining suspect(s): %s!" % [elim_name, rem_names]
+	h["last_clue_note"] = msg
+	state.add_log(msg, "intel")
+	return {"ok": true, "eliminated": elim_id, "msg": msg}
+
+
+static func eliminate_decoy_or_unmask(state) -> Dictionary:
+	if state == null:
+		return {"ok": false, "msg": ""}
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	for den_id_raw in hunts.keys():
+		var den_id: String = str(den_id_raw)
+		if not state.systems.has(den_id):
+			continue
+		var dsys: Dictionary = state.systems[den_id] as Dictionary
+		if not bool(dsys.get("pirate_base_alive", false)) or bool(dsys.get("den_discovered", false)):
+			continue
+		var h: Dictionary = hunts[den_id] as Dictionary
+		if int(h.get("stage", 0)) < 1 or bool(h.get("unmasked", false)):
+			continue
+		var cands: Array = h.get("candidates", []) as Array
+		if cands.size() > 1:
+			var elim_id: String = _eliminate_one_decoy(state, h)
+			h["stage"] = 2
+			var elim_name: String = str((state.systems.get(elim_id, {}) as Dictionary).get("name", elim_id))
+			var rem_names: String = _candidate_names(state, h.get("candidates", []) as Array)
+			var msg: String = "ONI Syndicate Sweep eliminated false lead %s! Remaining suspect(s): %s." % [elim_name, rem_names]
+			h["last_clue_note"] = msg
+			return {"ok": true, "result": "eliminated", "msg": msg}
+		dsys["den_discovered"] = true
+		h["unmasked"] = true
+		h["stage"] = 3
+		var dname: String = str(dsys.get("name", den_id))
+		var um_msg: String = "ONI Syndicate Sweep unmasked the hidden Pirate Base in %s!" % dname
+		h["last_clue_note"] = um_msg
+		return {"ok": true, "result": "unmasked", "den_sys_id": den_id, "msg": um_msg}
+	return {"ok": false, "msg": ""}
+
+
+static func on_pirate_base_destroyed(state, sys_id: String) -> void:
+	if state == null or sys_id == "":
+		return
+	var po: Dictionary = ensure_state(state)
+	var hunts: Dictionary = po["den_hunts"] as Dictionary
+	if hunts.has(sys_id):
+		hunts.erase(sys_id)
 
 
 static func apply_escalation_to_fleet(state, flt: Dictionary) -> void:
@@ -215,18 +629,31 @@ static func pick_pirate_target(state, flt: Dictionary, nbs: Array) -> String:
 			if str(pfd.get("system_id", "")) == tid or str(pfd.get("transit_to", "")) == tid:
 				score -= 28.0
 				break
-		if enemy_pwr > pir_pwr * 1.10:
-			score -= 45.0
-		elif weak_naval_present and enemy_pwr <= pir_pwr * 0.80:
-			score += 24.0
+		if enemy_pwr > pir_pwr * 0.72:
+			score -= 85.0
+		elif weak_naval_present and enemy_pwr <= pir_pwr * 0.65:
+			score += 22.0
+
+		# Hit-and-fade: after raiding, pirates duck back toward frontier nebula/asteroid dens
+		var is_fading: bool = bool(flt.get("raider_fading", false))
+		if is_fading:
+			var t_terr: String = str(ts.get("terrain", "open"))
+			if towner == "":
+				score += 48.0
+				if t_terr == "nebula" or t_terr == "asteroid":
+					score += 22.0
+				if bool(ts.get("pirate_base_alive", false)):
+					score += 28.0
+			else:
+				score -= 80.0
 
 		# Hunt rich Stage 2+ trade lanes
 		var tb: Dictionary = TradeLanesType.system_trade_bonus(state, tid, "")
 		var best_stg: int = int(tb.get("best_stage", 0))
 		if best_stg >= 2:
-			score += 12.0 * float(best_stg)
+			score += 18.0 * float(best_stg)
 		elif best_stg == 1:
-			score += 5.0
+			score += 6.0
 
 		# Opportunistic ambush of logistics convoys, PAX shuttles & Build 139 Colony Convoys
 		for cid in state.convoys.keys():
@@ -616,7 +1043,41 @@ static func sanitize_dict(state, raw_dict: Dictionary) -> Dictionary:
 		"total_ransoms_paid": maxi(0, int(raw_dict.get("total_ransoms_paid", 0))),
 		"rescues_succeeded": maxi(0, int(raw_dict.get("rescues_succeeded", 0))),
 		"rescues_failed": maxi(0, int(raw_dict.get("rescues_failed", 0))),
+		"pirate_ships_captured": maxi(0, int(raw_dict.get("pirate_ships_captured", 0))),
+		"trade_wealth_score": clampf(float(raw_dict.get("trade_wealth_score", 0.0)), 0.0, 100.0),
+		"target_fleet_cap": clampi(int(raw_dict.get("target_fleet_cap", 1)), 0, 8),
+		"den_hunts": {},
 	}
+	var raw_h = raw_dict.get("den_hunts", {})
+	if typeof(raw_h) == TYPE_DICTIONARY:
+		for hk_raw in (raw_h as Dictionary).keys():
+			var hk: String = str(hk_raw)
+			if not state.systems.has(hk):
+				continue
+			var hv: Variant = (raw_h as Dictionary)[hk_raw]
+			if typeof(hv) != TYPE_DICTIONARY:
+				continue
+			var hd: Dictionary = hv as Dictionary
+			var clean_cands: Array = []
+			for c_raw in (hd.get("candidates", []) as Array):
+				var cs: String = str(c_raw)
+				if state.systems.has(cs) and not clean_cands.has(cs):
+					clean_cands.append(cs)
+			var clean_srch: Array = []
+			for s_raw in (hd.get("searched", []) as Array):
+				var ss: String = str(s_raw)
+				if state.systems.has(ss) and not clean_srch.has(ss):
+					clean_srch.append(ss)
+			(out["den_hunts"] as Dictionary)[hk] = {
+				"den_sys_id": hk,
+				"stage": clampi(int(hd.get("stage", 0)), 0, 3),
+				"candidates": clean_cands,
+				"searched": clean_srch,
+				"clues": maxi(0, int(hd.get("clues", 0))),
+				"unmasked": bool(hd.get("unmasked", false)),
+				"interrogated": bool(hd.get("interrogated", false)),
+				"last_clue_note": str(hd.get("last_clue_note", "")),
+			}
 	out["escalation_tier"] = tier_for_score(float(out["escalation_score"]))
 	var raw_r = raw_dict.get("ransoms", [])
 	if typeof(raw_r) == TYPE_ARRAY:

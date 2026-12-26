@@ -52,7 +52,7 @@ static func init_frontier(state) -> void:
 			if not s.has("pirate_base_alive"):
 				s["pirate_base_alive"] = true
 			if not s.has("pirate_spawn_timer"):
-				s["pirate_spawn_timer"] = float(state.rng.randf_range(40.0, PIRATE_SPAWN_INTERVAL_DAYS))
+				s["pirate_spawn_timer"] = float(state.rng.randf_range(90.0, 135.0))
 		else:
 			s["pirate_base_alive"] = false
 
@@ -111,8 +111,12 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 			destroyed = raw_dmg
 		s["raid_msl_months"] = RAID_PENALTY_MONTHS
 		s["raid_msl_days"] = float(RAID_PENALTY_MONTHS) * RAID_REPAIR_DAYS_PER_MONTH
-		if faction_id == "pirates" and destroyed > 0:
-			PirateOpsType.record_pirate_booty(state, "missiles", roundi(float(destroyed) * 0.65), "Raided from %s munitions depot" % sys_name)
+		if faction_id == "pirates":
+			if destroyed > 0:
+				PirateOpsType.record_pirate_booty(state, "missiles", roundi(float(destroyed) * 0.65), "Raided from %s munitions depot" % sys_name)
+			for pf_r in state.fleets_in_system(sys_id):
+				if str((pf_r as Dictionary).get("faction", "")) == "pirates":
+					(pf_r as Dictionary)["raider_fading"] = true
 		if not a_emp.is_empty():
 			a_emp["approval"] = clampf(float(a_emp["approval"]) + 1.5, 5.0, 100.0)
 		if faction_id == str(state.player_faction):
@@ -131,8 +135,12 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 			destroyed = raw_spr
 		s["raid_spr_months"] = RAID_PENALTY_MONTHS
 		s["raid_spr_days"] = float(RAID_PENALTY_MONTHS) * RAID_REPAIR_DAYS_PER_MONTH
-		if faction_id == "pirates" and destroyed > 0:
-			PirateOpsType.record_pirate_booty(state, "spares", roundi(float(destroyed) * 0.65), "Raided from %s spares depot" % sys_name)
+		if faction_id == "pirates":
+			if destroyed > 0:
+				PirateOpsType.record_pirate_booty(state, "spares", roundi(float(destroyed) * 0.65), "Raided from %s spares depot" % sys_name)
+			for pf_r2 in state.fleets_in_system(sys_id):
+				if str((pf_r2 as Dictionary).get("faction", "")) == "pirates":
+					(pf_r2 as Dictionary)["raider_fading"] = true
 		if not a_emp.is_empty():
 			a_emp["approval"] = clampf(float(a_emp["approval"]) + 1.5, 5.0, 100.0)
 		if faction_id == str(state.player_faction):
@@ -290,6 +298,7 @@ static func resolve_pirate_base_destroyed(state, sys_id: String, victor_faction:
 	s["pirate_den"] = false
 	s["pirate_base_alive"] = false
 	s["den_discovered"] = false
+	PirateOpsType.on_pirate_base_destroyed(state, sys_id)
 	if state.empires.has(victor_faction):
 		var emp: Dictionary = state.empires[victor_faction]
 		emp["treasury"] = float(emp["treasury"]) + float(PIRATE_BASE_LOOT_CR)
@@ -382,15 +391,16 @@ static func step_days(state, dt_days: float) -> void:
 	for d_sid in state.systems.keys():
 		if bool((state.systems[d_sid] as Dictionary).get("pirate_base_alive", false)):
 			alive_dens += 1
-	var dyn_pirate_cap: int = clampi(alive_dens * 2, 0, MAX_ACTIVE_PIRATE_FLEETS)
+	var dyn_pirate_cap: int = PirateOpsType.target_pirate_fleet_cap(state, alive_dens)
 	if pirate_count < dyn_pirate_cap:
+		var spawn_iv: float = PirateOpsType.pirate_spawn_interval(state)
 		for sid in state.systems.keys():
 			var s: Dictionary = state.systems[sid]
 			if not bool(s.get("pirate_base_alive", false)):
 				continue
-			s["pirate_spawn_timer"] = float(s.get("pirate_spawn_timer", PIRATE_SPAWN_INTERVAL_DAYS)) - dt_days
+			s["pirate_spawn_timer"] = float(s.get("pirate_spawn_timer", spawn_iv)) - dt_days
 			if float(s["pirate_spawn_timer"]) <= 0.0 and pirate_count < dyn_pirate_cap:
-				s["pirate_spawn_timer"] = PIRATE_SPAWN_INTERVAL_DAYS + float(state.rng.randf_range(-10.0, 20.0))
+				s["pirate_spawn_timer"] = spawn_iv + float(state.rng.randf_range(-12.0, 22.0))
 				var pack_n := "Corsair Pack %d" % int(state.next_fleet_id)
 				var p_hulls: Array = PirateOpsType.spawn_tier_hulls(state)
 				var new_flt: Dictionary = state._create_fleet("pirates", pack_n, str(sid), "raider", p_hulls)

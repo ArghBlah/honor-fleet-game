@@ -576,13 +576,22 @@ static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: floa
 	var days_tot: float = maxf(1.0, float(inv.get("days_total", INVESTIGATE_BASE_DAYS)))
 	var findings: Array = inv["findings"] as Array
 
-	# 1. Flush hidden Pirate Base
-	if bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", false)) and not bool(sys.get("den_discovered", false)):
-		var pb_pos: Vector2 = _hidden_pirate_base_pos(tgt_sid, orr)
-		if days_done >= days_tot * 0.45 or cur_pos.distance_to(pb_pos) <= sens_r:
-			sys["den_discovered"] = true
-			findings.append("Hidden Pirate Base")
-			state.add_log("SWEEP DISCOVERY: %s pinpointed a concealed Pirate Base in %s!" % [fname, sname], "alert")
+	# 1. Flush hidden Pirate Base / Search Capture-for-Intel Candidate
+	if PirateOpsType.is_hunt_candidate(state, tgt_sid):
+		var pb_pos_c: Vector2 = _hidden_pirate_base_pos(tgt_sid, orr)
+		if days_done >= days_tot * 0.45 or cur_pos.distance_to(pb_pos_c) <= sens_r:
+			var sr_res: Dictionary = PirateOpsType.mark_candidate_searched(state, tgt_sid)
+			var sr_kind: String = str(sr_res.get("result", "none"))
+			if sr_kind == "unmasked":
+				if not findings.has("Hidden Pirate Base"):
+					findings.append("Hidden Pirate Base")
+			elif sr_kind == "cleared":
+				if not findings.has("Lead Cleared"):
+					findings.append("Lead Cleared")
+	elif bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", false)) and not bool(sys.get("den_discovered", false)):
+		if days_done >= days_tot * 0.45 and not bool(inv.get("inconclusive_logged", false)):
+			inv["inconclusive_logged"] = true
+			state.add_log("SWEEP INCONCLUSIVE: Stealth baffles masked faint echoes in %s — capture a pirate vessel to obtain nav-log vectors first." % sname, "intel")
 
 	# 2. Unmask disguised Q-ships & skirting raiders in-system
 	for oflt_item in state.fleets_in_system(tgt_sid):
@@ -1031,11 +1040,28 @@ static func _score_raider_target(state, flt: Dictionary, tid: String, hops: int)
 	elif fac != "pirates" and towner != "" and not bool(state.is_hostile(fac, towner)):
 		score -= 40.0
 
+	# Hit-and-fade pirates duck back to unclaimed frontier nebulae/asteroids after raiding
+	if fac == "pirates":
+		if enemy_pwr > raider_pwr * 0.72:
+			score -= 85.0
+		if bool(flt.get("raider_fading", false)):
+			var f_terr: String = str(ts.get("terrain", "open"))
+			if towner == "":
+				score += 48.0
+				if f_terr == "nebula" or f_terr == "asteroid":
+					score += 22.0
+				if bool(ts.get("pirate_base_alive", false)):
+					score += 28.0
+			else:
+				score -= 80.0
+
 	# Backline trade lanes & convoys
 	var tb: Dictionary = TradeLanesType.system_trade_bonus(state, tid, "")
 	var best_stg: int = int(tb.get("best_stage", 0))
-	if best_stg >= 1:
-		score += 14.0 * float(best_stg)
+	if best_stg >= 2:
+		score += 18.0 * float(best_stg)
+	elif best_stg == 1:
+		score += 10.0
 
 	for cid in state.convoys.keys():
 		var cnv: Dictionary = state.convoys[cid]
@@ -1185,7 +1211,8 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, dt_days:
 			continue
 		var op: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd, orr_cache)
 		var fp: float = float(state.fleet_power(ofd))
-		if fp > raider_pwr * 0.85:
+		var evade_mult: float = 0.68 if fac == "pirates" else 0.85
+		if fp > raider_pwr * evade_mult:
 			strong_threats.append({"pos": op, "r": SKIRT_THREAT_RADIUS})
 			var d_s: float = cur_p.distance_to(op)
 			if d_s < closest_strong_d:
@@ -1412,15 +1439,14 @@ static func step_days(state, dt_days: float) -> void:
 				var psid: String = str(flt.get("system_id", ""))
 				if state.systems.has(psid):
 					var psys: Dictionary = state.systems[psid]
-					if bool(psys.get("pirate_den", false)) and bool(psys.get("pirate_base_alive", false)) and not bool(psys.get("den_discovered", false)):
+					if bool(psys.get("pirate_den", false)) and bool(psys.get("pirate_base_alive", false)) and not bool(psys.get("den_discovered", false)) and PirateOpsType.can_unmask_den(state, psid):
 						if not orr_cache.has(psid):
 							orr_cache[psid] = SystemOrreryDataType.build_system_orrery(state, psid)
 						var porr: Dictionary = orr_cache[psid] as Dictionary
 						var ppos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
 						var pb_p: Vector2 = _hidden_pirate_base_pos(psid, porr)
 						if ppos.distance_to(pb_p) <= FogOfWarType.fleet_sensor_radius(state, flt) * 0.65:
-							psys["den_discovered"] = true
-							state.add_log("SCOUTING ALERT: %s sensors located a hidden Pirate Base in %s!" % [str(flt.get("name", fid)), str(psys.get("name", psid))], "alert")
+							PirateOpsType.mark_candidate_searched(state, psid)
 		else:
 			if str(flt.get("transit_to", "")) == "":
 				var esid: String = str(flt.get("system_id", ""))

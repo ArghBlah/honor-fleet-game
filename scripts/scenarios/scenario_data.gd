@@ -103,8 +103,8 @@ static func builtin_scenarios() -> Array:
 			"reinforcements": [],
 			"terrain": [
 				{"id": "st_bas", "kind": "station", "name": "Basilisk Terminus", "pos": {"x": 0.0, "y": 5.0}, "radius": 16.0},
-				{"id": "ast_n", "kind": "asteroid", "name": "North Belt", "shape": "ellipse", "density": "standard", "pos": {"x": 55.0, "y": -75.0}, "radius": 52.0, "radius_x": 70.0, "radius_y": 20.0, "rotation_deg": -20.0},
-				{"id": "ast_s", "kind": "asteroid", "name": "Outer Shoals", "shape": "ellipse", "density": "standard", "pos": {"x": 95.0, "y": 65.0}, "radius": 48.0, "radius_x": 62.0, "radius_y": 20.0, "rotation_deg": 25.0},
+				{"id": "ast_n", "kind": "asteroid", "name": "North Belt", "shape": "ellipse", "density": "standard", "pos": {"x": 62.0, "y": -92.0}, "radius": 88.0, "radius_x": 122.0, "radius_y": 38.0, "rotation_deg": -20.0},
+				{"id": "ast_s", "kind": "asteroid", "name": "Outer Shoals", "shape": "ellipse", "density": "standard", "pos": {"x": 108.0, "y": 82.0}, "radius": 82.0, "radius_x": 110.0, "radius_y": 38.0, "rotation_deg": 25.0},
 			],
 			"traders": [
 				{
@@ -261,7 +261,7 @@ static func builtin_scenarios() -> Array:
 			],
 			"reinforcements": [],
 			"terrain": [
-				{"id": "neb1", "kind": "nebula", "name": "The Veil Nebula", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": -25.0}, "radius": 68.0, "radius_x": 92.0, "radius_y": 36.0, "rotation_deg": 0.0},
+				{"id": "neb1", "kind": "nebula", "name": "The Veil Nebula", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": -25.0}, "radius": 118.0, "radius_x": 158.0, "radius_y": 68.0, "rotation_deg": 0.0},
 				{"id": "st1", "kind": "station", "name": "Listening Post Nine", "pos": {"x": -110.0, "y": -20.0}, "radius": 14.0},
 			],
 			"traders": [],
@@ -297,7 +297,7 @@ static func builtin_scenarios() -> Array:
 			],
 			"reinforcements": [],
 			"terrain": [
-				{"id": "neb_wall", "kind": "nebula", "name": "The Great Dust Divide", "shape": "ellipse", "density": "dense", "pos": {"x": 20.0, "y": 0.0}, "radius": 92.0, "radius_x": 50.0, "radius_y": 155.0, "rotation_deg": 0.0},
+				{"id": "neb_wall", "kind": "nebula", "name": "The Great Dust Divide", "shape": "ellipse", "density": "dense", "pos": {"x": 20.0, "y": 0.0}, "radius": 148.0, "radius_x": 86.0, "radius_y": 225.0, "rotation_deg": 0.0},
 			],
 			"traders": [],
 			"crippled_ships": [],
@@ -1136,8 +1136,8 @@ static func builtin_scenarios() -> Array:
 			],
 			"terrain": [
 				{"id": "st_cerb_f", "kind": "station", "infra_kind": "fort", "owner_side": "hostile", "tier": 1, "name": "Hades Orbital Lockup", "pos": {"x": -142.0, "y": 42.0}, "radius": 16.0, "sensor_range": 105.0},
-				{"id": "neb_cerb1", "kind": "nebula", "name": "Cerberus Dust Shroud", "shape": "ellipse", "density": "standard", "pos": {"x": 15.0, "y": -42.0}, "radius": 38.0, "radius_x": 52.0, "radius_y": 24.0, "rotation_deg": -18.0},
-				{"id": "ast_cerb1", "kind": "asteroid", "name": "Styx Asteroid Ridge", "shape": "ellipse", "density": "standard", "pos": {"x": 32.0, "y": 62.0}, "radius": 36.0, "radius_x": 50.0, "radius_y": 20.0, "rotation_deg": 16.0},
+				{"id": "neb_cerb1", "kind": "nebula", "name": "Cerberus Dust Shroud", "shape": "ellipse", "density": "standard", "pos": {"x": 15.0, "y": -56.0}, "radius": 72.0, "radius_x": 96.0, "radius_y": 46.0, "rotation_deg": -18.0},
+				{"id": "ast_cerb1", "kind": "asteroid", "name": "Styx Asteroid Ridge", "shape": "ellipse", "density": "standard", "pos": {"x": 36.0, "y": 78.0}, "radius": 68.0, "radius_x": 94.0, "radius_y": 38.0, "rotation_deg": 16.0},
 			],
 			"traders": [],
 			"crippled_ships": [
@@ -1194,8 +1194,8 @@ static func builtin_scenarios() -> Array:
 			"terrain": [
 				{"id": "st_sid_hl", "kind": "station", "infra_kind": "station", "owner_side": "friendly", "name": "Sidemore Hyper-Limit Extraction", "pos": {"x": -162.0, "y": -95.0}, "radius": 18.0, "sensor_range": 110.0},
 				{"id": "st_sid_st", "kind": "station", "infra_kind": "fort", "owner_side": "friendly", "tier": 1, "name": "Sidemore Station", "pos": {"x": 45.0, "y": 78.0}, "radius": 16.0, "sensor_range": 125.0},
-				{"id": "neb_sid1", "kind": "nebula", "name": "Sidemore Dust Veil", "shape": "ellipse", "density": "standard", "pos": {"x": -35.0, "y": -15.0}, "radius": 38.0, "radius_x": 54.0, "radius_y": 24.0, "rotation_deg": -28.0},
-				{"id": "ast_sid1", "kind": "asteroid", "name": "Marsh Outer Shoal", "shape": "ellipse", "density": "light", "pos": {"x": 15.0, "y": -72.0}, "radius": 34.0, "radius_x": 48.0, "radius_y": 18.0, "rotation_deg": 18.0},
+				{"id": "neb_sid1", "kind": "nebula", "name": "Sidemore Dust Veil", "shape": "ellipse", "density": "standard", "pos": {"x": -40.0, "y": -20.0}, "radius": 72.0, "radius_x": 98.0, "radius_y": 46.0, "rotation_deg": -28.0},
+				{"id": "ast_sid1", "kind": "asteroid", "name": "Marsh Outer Shoal", "shape": "ellipse", "density": "light", "pos": {"x": 18.0, "y": -90.0}, "radius": 64.0, "radius_x": 88.0, "radius_y": 36.0, "rotation_deg": 18.0},
 			],
 			"traders": [
 				{
@@ -1485,8 +1485,8 @@ static func builtin_scenarios() -> Array:
 			],
 			"reinforcements": [],
 			"terrain": [
-				{"id": "neb_d3", "kind": "nebula", "name": "Ion Veil", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": -4.0}, "radius": 44.0, "radius_x": 42.0, "radius_y": 55.0, "rotation_deg": 0.0},
-				{"id": "ast_d3", "kind": "asteroid", "name": "Ambush Shoals", "shape": "ellipse", "density": "dense", "pos": {"x": -16.0, "y": 46.0}, "radius": 32.0, "radius_x": 46.0, "radius_y": 22.0, "rotation_deg": -15.0},
+				{"id": "neb_d3", "kind": "nebula", "name": "Ion Veil", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": -4.0}, "radius": 112.0, "radius_x": 96.0, "radius_y": 124.0, "rotation_deg": 0.0},
+				{"id": "ast_d3", "kind": "asteroid", "name": "Ambush Shoals", "shape": "ellipse", "density": "dense", "pos": {"x": -14.0, "y": 64.0}, "radius": 95.0, "radius_x": 108.0, "radius_y": 52.0, "rotation_deg": -15.0},
 			],
 			"traders": [],
 			"crippled_ships": [],

@@ -40,6 +40,9 @@ var pir_root: VBoxContainer
 var pir_tier_lbl: Label
 var pir_tier_pb: ProgressBar
 var pir_nem_pf: PortraitFrameType
+var pir_hunt_lbl: Label
+var pir_interrogate_btn: Button
+var _pir_active_hunt_den: String = ""
 var ransom_pager: CicPagedListType
 var ransom_box: VBoxContainer
 var bm_pager: CicPagedListType
@@ -436,6 +439,31 @@ func _build_ui() -> void:
 	pir_tier_pb.show_percentage = false
 	pir_tier_pb.custom_minimum_size = Vector2(0.0, 8.0)
 	tier_vb.add_child(pir_tier_pb)
+
+	# Build 333: Compact Capture-for-Intel Pirate Den Hunt strip (no scrollbars)
+	var hunt_p := PanelContainer.new()
+	hunt_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(1.0, 0.72, 0.28, 0.85), 0.0, 3, 10.0, 5.0))
+	pir_root.add_child(hunt_p)
+	var hunt_hb := HBoxContainer.new()
+	hunt_hb.add_theme_constant_override("separation", 8)
+	hunt_p.add_child(hunt_hb)
+	pir_hunt_lbl = Label.new()
+	pir_hunt_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pir_hunt_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pir_hunt_lbl.add_theme_font_size_override("font_size", 11)
+	pir_hunt_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.62))
+	hunt_hb.add_child(pir_hunt_lbl)
+	pir_interrogate_btn = Button.new()
+	pir_interrogate_btn.text = "Interrogate Crew (%d Cr · Cut 1 Decoy)" % PirateOpsType.INTERROGATE_COST_CR
+	pir_interrogate_btn.visible = false
+	CicThemeType.apply_bold(pir_interrogate_btn)
+	pir_interrogate_btn.pressed.connect(func() -> void:
+		if state == null or _pir_active_hunt_den == "":
+			return
+		var res := PirateOpsType.interrogate_pirate_crew(state, str(state.player_faction), _pir_active_hunt_den)
+		changed.emit(str(res.get("msg", "")))
+	)
+	hunt_hb.add_child(pir_interrogate_btn)
 
 	var p_cols := HBoxContainer.new()
 	p_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1510,9 +1538,56 @@ func _refresh_pirate_ops(pf: String) -> void:
 	var tinfo: Dictionary = PirateOpsType.current_tier_info(state)
 	var tier_i: int = int(tinfo.get("tier", 0))
 	var score_f: float = float(tinfo.get("score", 0.0))
-	pir_tier_lbl.text = "SYNDICATE ESCALATION: Tier %d — %s (%.0f / 100)  ·  Crews: %s  ·  Black Market Spent: %d Cr  ·  Rescues: %d OK / %d Failed" % [
-		tier_i, str(tinfo.get("name", "Corsairs")), score_f, str(tinfo.get("crew_grade", "regular")).capitalize(),
-		int(po.get("total_bm_spent", 0)), int(po.get("rescues_succeeded", 0)), int(po.get("rescues_failed", 0))]
+	var tw_info: Dictionary = PirateOpsType.galactic_trade_wealth_index(state)
+	var alive_dens_p: int = 0
+	for dsid_p in state.systems.keys():
+		if bool((state.systems[dsid_p] as Dictionary).get("pirate_base_alive", false)):
+			alive_dens_p += 1
+	var pir_cnt_p: int = 0
+	for pfid_p in state.fleets.keys():
+		if str((state.fleets[pfid_p] as Dictionary).get("faction", "")) == "pirates":
+			pir_cnt_p += 1
+	var pir_cap_p: int = PirateOpsType.target_pirate_fleet_cap(state, alive_dens_p)
+	pir_tier_lbl.text = "SYNDICATE ESCALATION: Tier %d — %s (%.0f / 100)  ·  Trade Lure: %.0f  ·  Active Raiders: %d/%d  ·  Crews: %s  ·  BM: %d Cr" % [
+		tier_i, str(tinfo.get("name", "Corsairs")), score_f, float(tw_info["wealth_score"]), pir_cnt_p, pir_cap_p,
+		str(tinfo.get("crew_grade", "regular")).capitalize(), int(po.get("total_bm_spent", 0))]
+	if pir_hunt_lbl != null and pir_interrogate_btn != null:
+		var cap_cnt_p: int = int(po.get("pirate_ships_captured", 0))
+		var h_list: Array = PirateOpsType.active_den_hunts(state)
+		var emp_hp: Dictionary = state.empires.get(pf, {})
+		var treas_hp: float = float(emp_hp.get("treasury", 0.0))
+		_pir_active_hunt_den = ""
+		pir_interrogate_btn.visible = false
+		var shown_hunt := false
+		for h_raw in h_list:
+			var hd: Dictionary = h_raw as Dictionary
+			if not bool(hd.get("unmasked", false)) and int(hd.get("stage", 0)) >= 1:
+				var cands_h: Array = hd.get("candidates", []) as Array
+				var c_names_h: String = PirateOpsType._candidate_names(state, cands_h)
+				pir_hunt_lbl.text = "ACTIVE DEN HUNT (%d captured): Triangulated suspects — %s. Dispatch a fleet with 'Investigate System' to sweep candidates." % [cap_cnt_p, c_names_h]
+				pir_hunt_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+				if not bool(hd.get("interrogated", false)) and cands_h.size() > 1:
+					_pir_active_hunt_den = str(hd.get("den_sys_id", ""))
+					pir_interrogate_btn.visible = true
+					pir_interrogate_btn.disabled = treas_hp < float(PirateOpsType.INTERROGATE_COST_CR)
+				shown_hunt = true
+				break
+		if not shown_hunt:
+			var unm_names := PackedStringArray()
+			for sid_u in state.systems.keys():
+				var s_u: Dictionary = state.systems[sid_u] as Dictionary
+				if bool(s_u.get("pirate_base_alive", false)) and bool(s_u.get("den_discovered", false)):
+					unm_names.append(str(s_u.get("name", sid_u)))
+			if not unm_names.is_empty():
+				var first_u: String = str(unm_names[0])
+				pir_hunt_lbl.text = "PIRATE BASE UNMASKED: %s — send a fleet into %s orbit to assault the Schronienie station!" % [", ".join(unm_names), first_u]
+				pir_hunt_lbl.add_theme_color_override("font_color", Color(1.0, 0.52, 0.90))
+			elif PirateOpsType.has_undiscovered_den(state):
+				pir_hunt_lbl.text = "DEN HUNT (%d captured): Board & capture a pirate ship in battle to decrypt nav-logs and triangulate hidden pirate bases." % cap_cnt_p
+				pir_hunt_lbl.add_theme_color_override("font_color", Color(0.76, 0.90, 1.0))
+			else:
+				pir_hunt_lbl.text = "SECTOR CLEAR: All known pirate bases in this sector have been eradicated."
+				pir_hunt_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.78))
 	if pir_nem_pf != null:
 		pir_nem_pf.configure("pirates/nemesis_01", "pirates", "Syndicate", Color(1.0, 0.56, 0.24, 0.92), Vector2(56.0, 70.0), tier_i >= 2, tier_i >= 3, false, "pirate_syndicate")
 		pir_nem_pf.set_ribbon("TIER %d" % tier_i, Color(1.0, 0.80, 0.42))

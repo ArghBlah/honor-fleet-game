@@ -11,6 +11,7 @@ const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
@@ -1143,15 +1144,16 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			var tf_p := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
 			outcome_txt = "SUCCESS: ONI leaked defense procurement scandals in %s (-12%% enemy domestic coalition, +5%% our Gov Approval)!" % tf_p
 		elif kind == "syndicate_sweep":
-			var found_name := ""
-			for sid in state.systems.keys():
-				var s: Dictionary = state.systems[sid]
-				if bool(s.get("pirate_base_alive", false)) and not bool(s.get("den_discovered", false)):
-					s["den_discovered"] = true
-					found_name = str(s["name"])
-					break
-			if found_name != "":
-				outcome_txt = "SUCCESS: ONI Syndicate Sweep unmasked a hidden Pirate Base in %s!" % found_name
+			var sw_res: Dictionary = PirateOpsType.eliminate_decoy_or_unmask(state)
+			if bool(sw_res.get("ok", false)):
+				outcome_txt = "SUCCESS: %s" % str(sw_res.get("msg", ""))
+			elif PirateOpsType.has_undiscovered_den(state):
+				PirateOpsType.add_escalation(state, -6.0, "ONI syndicate sweep")
+				for pf_k in state.fleets.keys():
+					var pfd: Dictionary = state.fleets[pf_k] as Dictionary
+					if str(pfd.get("faction", "")) == "pirates":
+						pfd["spotted_until_day"] = maxf(float(pfd.get("spotted_until_day", -1.0)), float(state.day_float) + 30.0)
+				outcome_txt = "SUCCESS: ONI disrupted pirate logistics (-6 escalation & tracked roving raiders 30d). Capture a pirate vessel in battle to decrypt nav-logs before unmasking hidden dens."
 			else:
 				var p_emp3: Dictionary = state.empires[pf]
 				p_emp3["approval"] = clampf(float(p_emp3["approval"]) + 3.0, 5.0, 100.0)

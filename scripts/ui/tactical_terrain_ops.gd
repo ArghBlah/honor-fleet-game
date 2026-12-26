@@ -118,12 +118,14 @@ func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> vo
 						if (tkind == "asteroid" or tkind == "asteroids") and rx >= 20.0:
 							# Populate density-scaled rock occluders inside the scenario's asteroid belt ellipse
 							var tdens: String = str(td.get("density", "standard")).to_lower()
-							var rock_n: int = 5 if tdens == "dense" else (3 if tdens == "light" else 4)
+							var is_large_belt: bool = rx >= 65.0
+							var rock_n: int = (7 if tdens == "dense" else (4 if tdens == "light" else 5)) if is_large_belt else (5 if tdens == "dense" else (3 if tdens == "light" else 4))
 							var placed_local: Array[Vector2] = []
 							for oi in range(rock_n):
 								var frac_x: float = 0.0 if rock_n == 1 else lerpf(-0.62, 0.62, float(oi) / float(rock_n - 1))
 								var w_p: Vector2 = Vector2.INF
-								var r_rock: float = clampf(minf(ry * 0.46, 12.5) * rng.randf_range(0.75, 1.15), 5.0, 13.0)
+								var max_rock_r: float = 16.5 if is_large_belt else 12.5
+								var r_rock: float = clampf(minf(ry * 0.46, max_rock_r) * rng.randf_range(0.75, 1.15), 5.0, 16.5 if is_large_belt else 13.0)
 								for _try_r in range(10):
 									var local_p := Vector2(rx * (frac_x + rng.randf_range(-0.14, 0.14)), rng.randf_range(-ry * 0.44, ry * 0.44))
 									var cand_p: Vector2 = tpos + local_p.rotated(rot_rad)
