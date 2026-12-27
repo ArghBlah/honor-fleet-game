@@ -661,7 +661,6 @@ func _place_fleet_groups_in_zones(ships: Array, ship_fleet_idx: Array, side_zone
 
 func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "", q_disg_flags: Array = []) -> void:
 	var emp: Dictionary = g.strategic_state.empires.get(faction_id, {}) if g.strategic_state != null else {}
-	var tmods = g.BuResType.tactical_mods(emp)
 	var mp_boons: Dictionary = g.MinorPolitiesType.boons_for(g.strategic_state, faction_id) if g.strategic_state != null and faction_id != "" else {}
 	var sw_boon_mult := float(mp_boons.get("tactical_sidewall_mult", 1.0))
 	var accel_boon_mult := float(mp_boons.get("tactical_accel_mult", 1.0))
@@ -778,13 +777,14 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				ts["magazine"] = assigned_mm
 		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
-		ts["strategic_tech"] = tmods.duplicate()
+		var ship_tmods: Dictionary = g.BuResType.tactical_mods_for_ship(ss, emp)
+		ts["strategic_tech"] = ship_tmods.duplicate()
 		# Build 329: Enable Bow/Stern Wall aspect hardening for Defenses Lv 1+ or Grayson hulls.
-		var bw_cap: bool = bool(tmods.get("bow_wall", false)) or faction_id == "grayson"
+		var bw_cap: bool = bool(ship_tmods.get("bow_wall", false)) or faction_id == "grayson"
 		ts["bow_wall_capable"] = bw_cap
 		ts["bow_wall"] = bw_cap
 		ts["stern_wall"] = false
-		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0)) * accel_boon_mult
+		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(ship_tmods.get("accel_mult", 1.0)) * accel_boon_mult
 		ts["statesec_commissar"] = statesec_active
 		# Build 206: Mild combat teething penalties for unseasoned [SHAKEDOWN] ships
 		var is_shakedown: bool = not bool(ss.get("shakedown_done", true))

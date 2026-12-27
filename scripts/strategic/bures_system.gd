@@ -9,6 +9,7 @@ const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
+const SHIP_TECH_FIELDS := ["propulsion", "missiles", "energy", "defenses", "sensors"]
 const MAX_LEVEL := 5
 const MIN_RD_BUDGET_PCT := 0.0
 const MAX_RD_BUDGET_PCT := 35.0
@@ -466,7 +467,8 @@ static func monthly_tick(state) -> void:
 						discoveries.resize(30)
 					if fid == state.player_faction:
 						var flbl := str((FIELD_DEFS[f] as Dictionary)["short"])
-						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"])], "alert")
+						var refit_hint := " (Dock ships at a Shipyard or Depot for quick tech refit)" if SHIP_TECH_FIELDS.has(f) else ""
+						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!%s" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"]), refit_hint], "alert")
 						state.pending_breakthrough_pause = true
 		# Passive Sensors & Comms sweep can uncover hidden Pirate Bases near owned systems/fleets
 		var sensor_lv := int(levels.get("sensors", 0))
@@ -644,6 +646,113 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"apollo": apollo_unlocked(emp),
 		"clac": clac_unlocked(emp),
 		"gravitic_pulse": gravitic_pulse_unlocked(emp),
+		"bow_wall": def_lv >= 1,
+	}
+
+
+# Build 353: Per-ship BuRes tech snapshot & refit tracking (ships adopt new breakthroughs via quick Shipyard/Depot refit).
+static func empire_ship_tech_snapshot(emp: Dictionary) -> Dictionary:
+	var snap := {}
+	for f in SHIP_TECH_FIELDS:
+		snap[f] = field_level(emp, f)
+	return snap
+
+
+static func ensure_ship_tech_levels(ship: Dictionary, emp: Dictionary) -> Dictionary:
+	if not ship.has("tech_levels") or typeof(ship["tech_levels"]) != TYPE_DICTIONARY:
+		ship["tech_levels"] = empire_ship_tech_snapshot(emp)
+		return ship["tech_levels"]
+	var tl: Dictionary = ship["tech_levels"]
+	for f in SHIP_TECH_FIELDS:
+		if not tl.has(f):
+			tl[f] = field_level(emp, f)
+		else:
+			tl[f] = clampi(int(tl[f]), 0, MAX_LEVEL)
+	return tl
+
+
+static func ship_field_level(ship: Dictionary, emp: Dictionary, field: String) -> int:
+	if ship.has("tech_levels") and typeof(ship["tech_levels"]) == TYPE_DICTIONARY:
+		var tl: Dictionary = ship["tech_levels"]
+		if tl.has(field):
+			return clampi(int(tl[field]), 0, MAX_LEVEL)
+	return field_level(emp, field)
+
+
+static func ship_pending_tech_upgrades(ship: Dictionary, emp: Dictionary) -> Dictionary:
+	var short_tags := {"propulsion": "Prop", "missiles": "Msl", "energy": "Eng", "defenses": "Def", "sensors": "Sen"}
+	var pending_fields: Array = []
+	var details: Array = []
+	var parts := PackedStringArray()
+	var pending_levels := 0
+	for f in SHIP_TECH_FIELDS:
+		var e_lv: int = field_level(emp, f)
+		var s_lv: int = ship_field_level(ship, emp, f)
+		if e_lv > s_lv:
+			var diff: int = e_lv - s_lv
+			pending_levels += diff
+			pending_fields.append(f)
+			var tag: String = str(short_tags.get(f, f.capitalize()))
+			var entry: String = "%s %d->%d" % [tag, s_lv, e_lv]
+			details.append({"field": f, "from": s_lv, "to": e_lv, "label": entry})
+			parts.append(entry)
+	return {
+		"needs_refit": pending_levels > 0,
+		"pending_fields": pending_fields,
+		"pending_levels": pending_levels,
+		"summary": ", ".join(parts),
+		"details": details,
+	}
+
+
+static func ship_combat_mult(ship: Dictionary, emp: Dictionary) -> float:
+	var m := ship_field_level(ship, emp, "missiles")
+	var e := ship_field_level(ship, emp, "energy")
+	var d := ship_field_level(ship, emp, "defenses")
+	return 1.0 + 0.05 * float(m) + 0.04 * float(e) + 0.05 * float(d)
+
+
+static func ship_transit_speed_mult(ship: Dictionary, emp: Dictionary) -> float:
+	return 1.0 + 0.04 * float(ship_field_level(ship, emp, "propulsion"))
+
+
+static func fleet_transit_speed_mult(flt: Dictionary, emp: Dictionary) -> float:
+	var ships: Array = flt.get("ships", []) as Array
+	var min_spd: float = 99.0
+	var found := false
+	for sh in ships:
+		var sd: Dictionary = sh
+		if bool(sd.get("mothballed", false)):
+			continue
+		min_spd = minf(min_spd, ship_transit_speed_mult(sd, emp))
+		found = true
+	return min_spd if found else transit_speed_mult(emp)
+
+
+static func tactical_mods_for_ship(ship: Dictionary, emp: Dictionary) -> Dictionary:
+	var prop_lv := ship_field_level(ship, emp, "propulsion")
+	var msl_lv := ship_field_level(ship, emp, "missiles")
+	var eng_lv := ship_field_level(ship, emp, "energy")
+	var def_lv := ship_field_level(ship, emp, "defenses")
+	var sen_lv := ship_field_level(ship, emp, "sensors")
+	var accel_bonus := 1.0 + (0.05 if prop_lv >= 2 else 0.0) + (0.05 if prop_lv >= 4 else 0.0)
+	var mql_mod := -1 if msl_lv >= 3 else 0
+	var endurance_mult := 1.10 if msl_lv >= 5 else 1.0
+	var beam_bonus := (1 if eng_lv >= 2 else 0) + (1 if eng_lv >= 4 else 0)
+	var ecm_mod := 1 if def_lv >= 2 else 0
+	var pd_mod := 0.5 if def_lv >= 4 else 0.0
+	var sensor_mult := 1.0 + 0.10 * float(sen_lv)
+	return {
+		"accel_mult": accel_bonus,
+		"mql_mod": mql_mod,
+		"endurance_mult": endurance_mult,
+		"beam_bonus": beam_bonus,
+		"ecm_mod": ecm_mod,
+		"pd_mod": pd_mod,
+		"sensor_mult": sensor_mult,
+		"apollo": sen_lv >= 4 and msl_lv >= 3,
+		"clac": clac_unlocked(emp),
+		"gravitic_pulse": sen_lv >= 2,
 		"bow_wall": def_lv >= 1,
 	}
 

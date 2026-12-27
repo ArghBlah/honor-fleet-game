@@ -7,6 +7,7 @@ const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
@@ -42,6 +43,7 @@ var lac_list_box: VBoxContainer
 var lac_embark_row: HBoxContainer
 var lac_pool_opt: OptionButton
 var lac_embark_btn: Button
+var tech_refit_btn: Button
 var refit_row: HBoxContainer
 var refit_opt: OptionButton
 var refit_btn: Button
@@ -291,6 +293,13 @@ func _build_ui() -> void:
 
 	root.add_child(HSeparator.new())
 
+	# Build 353: Quick BuRes Tech Upgrade Refit button (available at Shipyard or Supply Depot)
+	tech_refit_btn = Button.new()
+	tech_refit_btn.text = "BuRes Tech Refit"
+	tech_refit_btn.visible = false
+	tech_refit_btn.pressed.connect(_on_tech_refit_pressed)
+	root.add_child(tech_refit_btn)
+
 	# Bottom: Drydock Refit Bar
 	refit_row = HBoxContainer.new()
 	refit_row.add_theme_constant_override("separation", 8)
@@ -502,6 +511,11 @@ func refresh() -> void:
 	tech_lines.append("[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
 		int(prof["sidewall_start"]), int(prof["core_armor"]), int(prof["pd_count"]), int(prof["cm_count"]), int(prof["ecm"])])
 	tech_lines.append("[b]Propulsion:[/b] Max Thrust %d" % int(prof["max_thrust"]))
+	var pend_tech: Dictionary = BuResType.ship_pending_tech_upgrades(ship, emp)
+	if bool(pend_tech.get("needs_refit", false)):
+		tech_lines.append("[color=#60f0ff][b]BuRes Refit Available:[/b] %s (dock at Shipyard or Depot)[/color]" % str(pend_tech.get("summary", "")))
+	else:
+		tech_lines.append("[color=#70e8a8][b]BuRes Tech:[/b] Current[/color]")
 	tech_box.text = "\n".join(tech_lines)
 	grid_preview.set_rows(prof["rows"] as Array)
 
@@ -596,9 +610,26 @@ func refresh() -> void:
 
 	_refresh_lac_roster(ship, flt, prof, emp, at_friendly)
 
+	# Build 353: Quick BuRes Tech Upgrade Refit availability (Shipyard OR Supply Depot)
+	var sys: Dictionary = state.systems.get(str(flt["system_id"]), {})
+	var at_tech_fac: bool = (str(flt.get("transit_to", "")) == "" and BuShipsType.is_tech_refit_facility(sys, state.player_faction))
+	if tech_refit_btn != null:
+		var tprev: Dictionary = BuShipsType.tech_refit_preview(state, state.player_faction, ship, sys)
+		var show_tref: bool = bool(tprev.get("needs_refit", false)) and not bool(ship.get("refitting", false)) and not bool(ship.get("mothballed", false)) and not bool(ship.get("prize", false))
+		tech_refit_btn.visible = show_tref
+		if show_tref:
+			tech_refit_btn.disabled = (not at_tech_fac) or (not bool(tprev.get("can_refit", false)))
+			tech_refit_btn.modulate = Color(0.42, 0.96, 1.0) if at_tech_fac else Color(0.76, 0.82, 0.88)
+			if at_tech_fac:
+				tech_refit_btn.text = "BuRes Tech Refit (%s · %d Cr, %d Spr, ~%dd)" % [
+					str(tprev["summary"]), int(tprev["cost_cr"]), int(tprev["cost_spares"]), roundi(float(tprev["refit_days"]))]
+				tech_refit_btn.tooltip_text = "Install newly researched BuRes performance upgrades at this %s." % ("Shipyard" if bool(sys.get("shipyard", false)) else "Supply Depot")
+			else:
+				tech_refit_btn.text = "BuRes Tech Refit Available (%s) — Dock at Shipyard or Depot" % str(tprev["summary"])
+				tech_refit_btn.tooltip_text = "Move this fleet to a friendly Shipyard or Supply Depot to install newly researched BuRes tech upgrades."
+
 	# Drydock refit availability
 	refit_opt.clear()
-	var sys: Dictionary = state.systems.get(str(flt["system_id"]), {})
 	var at_yard := (str(flt.get("transit_to", "")) == "" and str(sys.get("owner", "")) == state.player_faction and bool(sys.get("shipyard", false)))
 	var compat_cnt := 0
 	if at_yard and not bool(ship.get("refitting", false)):
@@ -745,6 +776,20 @@ func _on_embark_lac_pressed() -> void:
 	if state == null or ship_uid == "" or lac_pool_opt.item_count == 0:
 		return
 	var res := BuShipsType.embark_lac_from_pool(state, state.player_faction, ship_uid, lac_pool_opt.selected)
+	refresh()
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+	state_changed.emit(str(res.get("msg", "")))
+
+
+func _on_tech_refit_pressed() -> void:
+	if state == null or ship_uid == "":
+		return
+	_scrap_confirm_uid = ""
+	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
+	if loc.is_empty():
+		return
+	var flt: Dictionary = loc["fleet"]
+	var res := BuShipsType.queue_tech_refit(state, state.player_faction, str(flt["system_id"]), str(flt["id"]), ship_uid)
 	refresh()
 	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
 	state_changed.emit(str(res.get("msg", "")))

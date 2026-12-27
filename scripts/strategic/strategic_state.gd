@@ -700,6 +700,7 @@ func _init_slice2_systems() -> void:
 			var sh_d: Dictionary = sh_i
 			if bool(sh_d.get("mothballed", false)):
 				sh_d["crew_pct"] = 0.0
+			BuResType.ensure_ship_tech_levels(sh_d, empires.get(flt_fac, {}) as Dictionary)
 			BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
 			BuShipsType.ensure_clac_wings(self, sh_d, flt_fac)
 	BuShipsType.cleanup_orphaned_jobs(self)
@@ -1319,6 +1320,7 @@ func _make_ship_record(faction_id: String, cid: String) -> Dictionary:
 		"cm_pct": 100.0,
 		"impeller_damage": 0,
 		"kills": 0,
+		"tech_levels": BuResType.empire_ship_tech_snapshot(emp),
 	}
 	if BuShipsType.is_clac_class(self, cid, faction_id):
 		rec["lac_wings"] = []
@@ -1418,7 +1420,6 @@ func fleet_power(flt: Dictionary) -> float:
 	var fdef: Dictionary = FACTION_DEFS.get(fid, FACTION_DEFS["neutral"])
 	var emp: Dictionary = empires.get(fid, {})
 	var crew_m := float(fdef.get("crew_bonus", 1.0))
-	var tech_m := BuResType.fleet_combat_mult(emp)
 	var total := 0.0
 	for sh in (flt.get("ships", []) as Array):
 		var sh_d: Dictionary = sh
@@ -1437,6 +1438,7 @@ func fleet_power(flt: Dictionary) -> float:
 		var hp_m := clampf(float(sh_d.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
+		var tech_m := BuResType.ship_combat_mult(sh_d, emp)
 		var shake_m: float = 0.90 if not bool(sh_d.get("shakedown_done", true)) else 1.0
 		var fat_p: float = clampf(float(sh_d.get("fatigue_pct", 0.0)), 0.0, 100.0)
 		var fat_m: float = 1.0 - maxf(0.0, (fat_p - 40.0) / 60.0) * 0.12
@@ -1722,7 +1724,10 @@ func _begin_next_leg(flt: Dictionary) -> void:
 		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 		var fsl_t: float = float(HighCommandType.fsl_bonuses(self, str(flt["faction"])).get("transit_mult", 1.0))
 		var cls_spd: float = InSystemMovementType.fleet_class_speed_mult(flt)
-		var t_mult := maxf(0.45, float(adm_b.get("transit_mult", 1.0)) * fsl_t * cls_spd)
+		var leg_emp: Dictionary = empires.get(str(flt["faction"]), {}) as Dictionary
+		var emp_spd: float = maxf(0.01, BuResType.transit_speed_mult(leg_emp))
+		var flt_spd: float = BuResType.fleet_transit_speed_mult(flt, leg_emp)
+		var t_mult := maxf(0.45, float(adm_b.get("transit_mult", 1.0)) * fsl_t * cls_spd * (flt_spd / emp_spd))
 		if absf(t_mult - 1.0) > 0.001:
 			leg_days = maxf(1.8, leg_days / t_mult)
 		if route.is_empty():
@@ -2839,6 +2844,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 							"orig_faction": str(enc_d.get("hostile_faction", "haven")),
 						}
 						next_ship_uid += 1
+						if sh.has("tech_levels") and typeof(sh["tech_levels"]) == TYPE_DICTIONARY:
+							prize_rec["tech_levels"] = (sh["tech_levels"] as Dictionary).duplicate(true)
 						if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
 							var cap_pr := BuLogType.ship_magazine_capacity(self, prize_rec)
 							prize_rec["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_pr)

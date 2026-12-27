@@ -11,6 +11,7 @@ const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.g
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
@@ -234,6 +235,7 @@ var fleet_doctrine_row: HBoxContainer
 var fleet_doctrine_option: OptionButton
 var fleet_convoy_btn: Button
 var fleet_turnaround_btn: Button
+var fleet_tech_refit_btn: Button
 var fleet_reorg_btn: Button
 var fleet_qship_btn: Button
 var fleet_mission_box: VBoxContainer
@@ -1401,6 +1403,18 @@ func _build_hud() -> void:
 	)
 	fleet_turnaround_btn.visible = false
 	fleet_detail_box.add_child(fleet_turnaround_btn)
+	fleet_tech_refit_btn = Button.new()
+	fleet_tech_refit_btn.text = "BuRes Tech Refit"
+	fleet_tech_refit_btn.tooltip_text = "Queue quick BuRes tech upgrade refits for outdated ships in this fleet at a friendly Shipyard or Depot."
+	fleet_tech_refit_btn.pressed.connect(func() -> void:
+		if state != null and selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+			var flt_tr: Dictionary = state.fleets[selected_fleet_id]
+			var res_tr: Dictionary = BuShipsType.queue_fleet_tech_refit(state, state.player_faction, str(flt_tr.get("system_id", "")), selected_fleet_id)
+			_show_toast(str(res_tr.get("msg", "")))
+			_refresh_all(true)
+	)
+	fleet_tech_refit_btn.visible = false
+	fleet_detail_box.add_child(fleet_tech_refit_btn)
 
 	var flt_btn_row := HBoxContainer.new()
 	flt_btn_row.add_theme_constant_override("separation", 6)
@@ -2830,6 +2844,15 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 			map_context_menu.add_item("Inspect %s" % sname, 3)
 			if owner_id == state.player_faction and bool(s.get("shipyard", false)):
 				map_context_menu.add_item("Open BuShips (%s)" % str(s.get("yard_name", "Shipyard")), 4)
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and BuShipsType.is_tech_refit_facility(s, state.player_faction):
+				var ctx_flt_tr: Dictionary = state.fleets[selected_fleet_id]
+				if str(ctx_flt_tr.get("faction", "")) == state.player_faction and str(ctx_flt_tr.get("transit_to", "")) == "" and str(ctx_flt_tr.get("system_id", "")) == sys_id:
+					var tr_need_cnt := 0
+					for sh_ctx in (ctx_flt_tr.get("ships", []) as Array):
+						if bool(BuShipsType.tech_refit_preview(state, state.player_faction, sh_ctx as Dictionary, s).get("can_refit", false)):
+							tr_need_cnt += 1
+					if tr_need_cnt > 0:
+						map_context_menu.add_item("BuRes Tech Refit Fleet (%d ship%s)" % [tr_need_cnt, "" if tr_need_cnt == 1 else "s"], 49)
 			if owner_id == state.player_faction and str(s.get("sensor_hacked_by", "")) != "" and bool(s.get("sensor_hack_detected", false)):
 				map_ctx_specops_menu.add_item("Purge Sensor Net Hack (%d Cr)" % SensorNetSystemType.HACK_PURGE_CR, 34)
 	if sys_id != "" and flt_id != "":
@@ -3115,6 +3138,12 @@ func _on_context_menu_id_pressed(id: int) -> void:
 				_invalidate_hover_route_cache()
 				_refresh_all(true)
 				queue_redraw()
+		49:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var tr_res: Dictionary = BuShipsType.queue_fleet_tech_refit(state, state.player_faction, sid_ctx, selected_fleet_id)
+				_show_toast(str(tr_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
 		10:
 			if state.fleets.has(fid_ctx):
 				selected_fleet_id = fid_ctx
@@ -3209,6 +3238,9 @@ func refresh_cic_theme() -> void:
 	if fleet_turnaround_btn != null:
 		fleet_turnaround_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
 		fleet_turnaround_btn.add_theme_color_override("font_color", Color(1.0, 0.80, 0.36))
+	if fleet_tech_refit_btn != null:
+		fleet_tech_refit_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+		fleet_tech_refit_btn.add_theme_color_override("font_color", Color(0.38, 0.94, 1.0))
 	if grid_toggle_btn != null:
 		grid_toggle_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", show_cic_grid))
 		grid_toggle_btn.add_theme_color_override("font_color", prim if show_cic_grid else muted)
@@ -5028,6 +5060,8 @@ func _refresh_inspector() -> void:
 		fleet_convoy_btn.visible = false
 	if fleet_turnaround_btn != null:
 		fleet_turnaround_btn.visible = false
+	if fleet_tech_refit_btn != null:
+		fleet_tech_refit_btn.visible = false
 	if fleet_mission_box != null:
 		fleet_mission_box.visible = false
 	if inspector_ships_box != null:
@@ -5234,6 +5268,31 @@ func _refresh_inspector() -> void:
 				if show_rush:
 					var r_on: bool = bool(refit_b.get("emergency_turnaround", false))
 					fleet_turnaround_btn.text = "Cancel Emergency Turnaround (RUSH ON)" if r_on else "Emergency Turnaround (Rush Refit)"
+			var flt_emp_tr: Dictionary = state.empires.get(flt_fac, {}) as Dictionary
+			var flt_sys_tr: Dictionary = state.systems.get(str(flt.get("system_id", "")), {}) as Dictionary
+			var at_tech_fac: bool = (str(flt.get("transit_to", "")) == "") and BuShipsType.is_tech_refit_facility(flt_sys_tr, flt_fac)
+			var tech_refit_ships_cnt := 0
+			var tech_refit_cr_tot := 0
+			var tech_refit_sp_tot := 0
+			for sh_tchk in ships_arr:
+				var prev_tchk: Dictionary = BuShipsType.tech_refit_preview(state, flt_fac, sh_tchk as Dictionary, flt_sys_tr)
+				if bool(prev_tchk.get("can_refit", false)):
+					tech_refit_ships_cnt += 1
+					tech_refit_cr_tot += int(prev_tchk.get("cost_cr", 0))
+					tech_refit_sp_tot += int(prev_tchk.get("cost_spares", 0))
+			if fleet_tech_refit_btn != null:
+				fleet_tech_refit_btn.visible = (tech_refit_ships_cnt > 0)
+				if tech_refit_ships_cnt > 0:
+					fleet_tech_refit_btn.disabled = not at_tech_fac
+					if at_tech_fac:
+						fleet_tech_refit_btn.text = "BuRes Tech Refit (%d ship%s · %dCr/%dSpr)" % [
+							tech_refit_ships_cnt, "" if tech_refit_ships_cnt == 1 else "s", tech_refit_cr_tot, tech_refit_sp_tot]
+						fleet_tech_refit_btn.tooltip_text = "Queue quick BuRes tech upgrade refits for %d outdated ship(s) at this %s." % [
+							tech_refit_ships_cnt, "Shipyard" if bool(flt_sys_tr.get("shipyard", false)) else "Supply Depot"]
+					else:
+						fleet_tech_refit_btn.text = "BuRes Tech Refit (%d ship%s · Dock at Yard/Depot)" % [
+							tech_refit_ships_cnt, "" if tech_refit_ships_cnt == 1 else "s"]
+						fleet_tech_refit_btn.tooltip_text = "Move this fleet to a friendly Shipyard or Supply Depot to install newly researched BuRes tech upgrades."
 			if fleet_reorg_btn != null:
 				fleet_reorg_btn.visible = (str(flt["transit_to"]) == "")
 			if fleet_qship_btn != null and StrategicStateType.is_qship_fleet(flt):
@@ -5262,6 +5321,12 @@ func _refresh_inspector() -> void:
 					if bool(scs_r.get("undercrewed", false)):
 						st_tags += " " + str(scs_r.get("tag", ""))
 					var warn_col_r := (scs_r.get("color", Color(1.0, 0.78, 0.30)) as Color) if bool(scs_r.get("undercrewed", false)) else Color(0.0, 0.0, 0.0, 0.0)
+					var pend_r: Dictionary = BuResType.ship_pending_tech_upgrades(sd, flt_emp_tr)
+					var show_tech_badge: bool = bool(pend_r.get("needs_refit", false)) and not bool(sd.get("refitting", false)) and not bool(sd.get("mothballed", false)) and not bool(sd.get("prize", false))
+					if show_tech_badge:
+						st_tags += " [TECH ↑%d]" % int(pend_r.get("pending_levels", 1))
+						if warn_col_r.a <= 0.05:
+							warn_col_r = Color(0.38, 0.94, 1.0)
 					var srow := FleetShipRowType.new(
 						sd,
 						flt_fac,
@@ -5270,6 +5335,8 @@ func _refresh_inspector() -> void:
 						StrategicStateType.faction_color(flt_fac),
 						warn_col_r
 					)
+					if show_tech_badge:
+						srow.tooltip_text += "\nBuRes Tech Refit Available: %s (Dock at friendly Shipyard or Depot)" % str(pend_r.get("summary", ""))
 					var cap_uid := str(sd["uid"])
 					srow.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
 					inspector_ships_box.add_child(srow)

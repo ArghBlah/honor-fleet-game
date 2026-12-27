@@ -108,10 +108,31 @@ static func class_spec_for_state(state, class_id: String, faction_id: String = "
 	return class_spec(class_id)
 
 
+static func is_tech_refit_facility(sys: Dictionary, faction_id: String) -> bool:
+	return str(sys.get("owner", "")) == faction_id and (bool(sys.get("shipyard", false)) or int(sys.get("depot_level", 0)) > 0)
+
+
 static func init_shipyards(state) -> void:
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		if not bool(s.get("shipyard", false)):
+			if int(s.get("depot_level", 0)) > 0:
+				if not s.has("refit_queue") or typeof(s["refit_queue"]) != TYPE_ARRAY:
+					s["refit_queue"] = []
+				else:
+					var clean_dq: Array = []
+					for d_item in (s["refit_queue"] as Array):
+						if typeof(d_item) != TYPE_DICTIONARY:
+							continue
+						var dj: Dictionary = d_item
+						dj["cost_cr"] = maxf(0.0, float(dj.get("cost_cr", 0.0)))
+						dj["cost_spares"] = maxi(0, int(dj.get("cost_spares", 0)))
+						dj["days_done"] = maxf(0.0, float(dj.get("days_done", 0.0)))
+						dj["days_total"] = maxf(1.0, float(dj.get("days_total", 12.0)))
+						clean_dq.append(dj)
+					s["refit_queue"] = clean_dq
+				if not s.has("next_job_id"):
+					s["next_job_id"] = 1
 			continue
 		if not s.has("yard_tier"):
 			# Secondary yards start Tier 1 (Cruiser Yard); major capital yards start Tier 2 (Capital Yard)
@@ -528,6 +549,132 @@ static func queue_refit(state, faction_id: String, sys_id: String, fleet_id: Str
 		state.add_log("BuShips REFIT: %s entered drydock at %s for modernization to %s (%d Cr, %d spares)." % [
 			str(ship["name"]), str(s["yard_name"]), state.class_label_for(target_design_id), roundi(cr_c), sp_c], "econ")
 	return {"ok": true, "job": job, "msg": "%s entered drydock for refit to %s." % [str(ship["name"]), state.class_label_for(target_design_id)]}
+
+
+# Build 353: Quick BuRes Tech Upgrade Refits (Shipyards AND Supply Depots)
+static func tech_refit_preview(state, faction_id: String, ship: Dictionary, sys: Dictionary = {}) -> Dictionary:
+	var emp: Dictionary = state.empires.get(faction_id, {}) if state != null else {}
+	var pend: Dictionary = BuResType.ship_pending_tech_upgrades(ship, emp)
+	var needs_r: bool = bool(pend.get("needs_refit", false))
+	var pend_lv: int = int(pend.get("pending_levels", 0))
+	var summary: String = str(pend.get("summary", ""))
+	if not needs_r or bool(ship.get("refitting", false)) or bool(ship.get("mothballed", false)) or bool(ship.get("prize", false)):
+		return {
+			"can_refit": false,
+			"needs_refit": needs_r,
+			"pending_levels": pend_lv,
+			"summary": summary,
+			"cost_cr": 0,
+			"cost_spares": 0,
+			"refit_days": 0.0,
+		}
+	var spec: Dictionary = class_spec_for_state(state, str(ship.get("class_id", "")), faction_id)
+	var cost_cr: int = maxi(15, roundi((15.0 + float(spec.get("cost_cr", 200.0)) * 0.03) * float(pend_lv)))
+	var cost_spares: int = maxi(4, roundi((4.0 + float(spec.get("cost_spares", 40)) * 0.04) * float(pend_lv)))
+	var refit_days: float = clampf(5.0 + 3.0 * float(pend_lv), 8.0, 22.0)
+	var is_depot_only: bool = (not sys.is_empty()) and (not bool(sys.get("shipyard", false))) and int(sys.get("depot_level", 0)) > 0
+	if is_depot_only:
+		refit_days *= 1.25
+	return {
+		"can_refit": true,
+		"needs_refit": true,
+		"pending_levels": pend_lv,
+		"summary": summary,
+		"cost_cr": cost_cr,
+		"cost_spares": cost_spares,
+		"refit_days": refit_days,
+		"is_depot_only": is_depot_only,
+	}
+
+
+static func queue_tech_refit(state, faction_id: String, sys_id: String, fleet_id: String, ship_uid: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id) or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Invalid facility or fleet."}
+	var s: Dictionary = state.systems[sys_id]
+	if not is_tech_refit_facility(s, faction_id):
+		return {"ok": false, "msg": "Requires a friendly Shipyard or Supply Depot for BuRes tech refit."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "" or str(flt.get("system_id", "")) != sys_id:
+		return {"ok": false, "msg": "Fleet must be stationed in this system to begin BuRes tech refit."}
+	var ship: Dictionary = {}
+	for sh in (flt.get("ships", []) as Array):
+		if str((sh as Dictionary).get("uid", "")) == ship_uid:
+			ship = sh
+			break
+	if ship.is_empty():
+		return {"ok": false, "msg": "Ship not found in fleet."}
+	var prev: Dictionary = tech_refit_preview(state, faction_id, ship, s)
+	if not bool(prev.get("can_refit", false)):
+		return {"ok": false, "msg": "No eligible BuRes tech upgrades pending for %s." % str(ship.get("name", "Warship"))}
+	var emp: Dictionary = state.empires[faction_id]
+	var cr_c: float = float(prev["cost_cr"])
+	var sp_c: int = int(prev["cost_spares"])
+	if float(emp.get("treasury", 0.0)) < cr_c:
+		return {"ok": false, "msg": "Need %d Cr for BuRes tech refit." % roundi(cr_c)}
+	if int(emp.get("spares", 0)) < sp_c:
+		return {"ok": false, "msg": "Need %d Spares for BuRes tech refit." % sp_c}
+	emp["treasury"] = float(emp["treasury"]) - cr_c
+	emp["spares"] = int(emp["spares"]) - sp_c
+	ship["refitting"] = true
+	if not s.has("refit_queue") or typeof(s["refit_queue"]) != TYPE_ARRAY:
+		s["refit_queue"] = []
+	var jn := int(s.get("next_job_id", 1))
+	s["next_job_id"] = jn + 1
+	var job_id := "techrefit_%s_%d" % [sys_id, jn]
+	var job := {
+		"id": job_id,
+		"kind": "tech_refit",
+		"fleet_id": fleet_id,
+		"ship_uid": ship_uid,
+		"ship_name": str(ship["name"]),
+		"from_class": str(ship["class_id"]),
+		"target_class": str(ship["class_id"]),
+		"pending_summary": str(prev["summary"]),
+		"cost_cr": cr_c,
+		"cost_spares": sp_c,
+		"days_done": 0.0,
+		"days_total": float(prev["refit_days"]),
+	}
+	(s["refit_queue"] as Array).append(job)
+	var fac_name: String = str(s.get("yard_name", "")) if bool(s.get("shipyard", false)) else ("%s Depot" % str(s.get("name", "System")))
+	if fac_name == "":
+		fac_name = "%s Shipyard" % str(s.get("name", "System"))
+	if faction_id == str(state.player_faction):
+		state.add_log("BuShips TECH REFIT: %s docked at %s for BuRes upgrades (%s · %d Cr, %d Spr, ~%dd)." % [
+			str(ship["name"]), fac_name, str(prev["summary"]), roundi(cr_c), sp_c, roundi(float(prev["refit_days"]))], "econ")
+	return {"ok": true, "msg": "Queued BuRes tech refit for %s at %s (%s)." % [str(ship["name"]), fac_name, str(prev["summary"])], "job": job}
+
+
+static func queue_fleet_tech_refit(state, faction_id: String, sys_id: String, fleet_id: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id) or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Invalid facility or fleet.", "queued": 0}
+	var s: Dictionary = state.systems[sys_id]
+	if not is_tech_refit_facility(s, faction_id):
+		return {"ok": false, "msg": "Station this fleet at a friendly Shipyard or Supply Depot for BuRes tech refits.", "queued": 0}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "" or str(flt.get("system_id", "")) != sys_id:
+		return {"ok": false, "msg": "Fleet must be stationed in this system to queue BuRes tech refits.", "queued": 0}
+	var queued := 0
+	var skipped_funds := 0
+	for sh in (flt.get("ships", []) as Array):
+		var sd: Dictionary = sh
+		var prev: Dictionary = tech_refit_preview(state, faction_id, sd, s)
+		if not bool(prev.get("can_refit", false)):
+			continue
+		var res: Dictionary = queue_tech_refit(state, faction_id, sys_id, fleet_id, str(sd.get("uid", "")))
+		if bool(res.get("ok", false)):
+			queued += 1
+		else:
+			skipped_funds += 1
+	if queued <= 0:
+		if skipped_funds > 0:
+			return {"ok": false, "msg": "Insufficient Treasury or Spares for BuRes tech refits.", "queued": 0}
+		return {"ok": false, "msg": "All ships in %s are already up to date with current BuRes tech." % str(flt.get("name", "Fleet")), "queued": 0}
+	var fac_name: String = str(s.get("yard_name", "")) if bool(s.get("shipyard", false)) else ("%s Depot" % str(s.get("name", "System")))
+	if fac_name == "":
+		fac_name = "%s Shipyard" % str(s.get("name", "System"))
+	var extra := " (%d skipped: low funds/spares)" % skipped_funds if skipped_funds > 0 else ""
+	return {"ok": true, "msg": "Queued BuRes tech refit for %d ship(s) in %s at %s%s." % [queued, str(flt.get("name", "Fleet")), fac_name, extra], "queued": queued}
 
 
 # Build 244: Service Life Extension Program (SLEP) — direct BuRes tech modernization for veteran hulls.
@@ -1109,50 +1256,54 @@ static func step_days(state, dt_days: float) -> void:
 						state.add_log("%s completed reserve reactivation and is combat-ready!" % str(sr_d.get("name", "Warship")), "info")
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
-		if not bool(s.get("shipyard", false)):
+		var is_yard: bool = bool(s.get("shipyard", false))
+		var is_depot: bool = int(s.get("depot_level", 0)) > 0
+		if not is_yard and not is_depot:
 			continue
 		var owner_id := str(s.get("owner", ""))
 		if owner_id == "" or not state.empires.has(owner_id):
 			continue
 		var emp: Dictionary = state.empires[owner_id]
-		# Build 282: Tick Private Yard Charter duration
-		var ch_rem: float = float(s.get("charter_days_left", 0.0))
-		if ch_rem > 0.0:
-			var ch_next: float = maxf(0.0, ch_rem - dt_days)
-			s["charter_days_left"] = ch_next
-			if ch_next <= 0.001:
-				s["charter_days_left"] = 0.0
-				if owner_id == str(state.player_faction):
-					state.add_log("BuShips CHARTER EXPIRED: %s contract at %s ended (-1 bonus slipway)." % [private_charter_name(owner_id), str(s.get("yard_name", s.get("name", "Shipyard")))], "econ")
-		var spd := yard_speed_mult(state, s, owner_id)
-		# 1. Advance concurrent slipway jobs up to effective slip capacity
-		var q: Array = s.get("build_queue", [])
-		if not q.is_empty():
-			var max_slips := effective_slip_capacity(s)
-			var used_slips := 0
-			var completed_indices: Array = []
-			for i in range(q.size()):
-				var job: Dictionary = q[i]
-				var w := clampi(int(job.get("slip_weight", 1)), 1, 2)
-				# Always allow the very first job in queue to build even if slip_weight > remaining
-				if used_slips > 0 and used_slips + w > max_slips:
-					continue
-				used_slips += w
-				job["days_done"] = float(job.get("days_done", 0.0)) + dt_days * spd
-				if float(job["days_done"]) >= float(job.get("days_total", 90.0)):
-					completed_indices.append(i)
-				if used_slips >= max_slips:
-					break
-			# Commission finished hulls (iterate backwards so removal indices stay valid)
-			for k in range(completed_indices.size() - 1, -1, -1):
-				var ci := int(completed_indices[k])
-				var done_job: Dictionary = q[ci]
-				q.remove_at(ci)
-				_commission_ship(state, owner_id, str(sid), done_job)
-		# 1b. Advance concurrent drydock refit bays (Tier 1 = 1 bay, Tier 2 Capital Yard = 2 bays)
+		var spd := yard_speed_mult(state, s, owner_id) if is_yard else (0.80 * BuLogType.system_yard_mult(s))
+		if is_yard:
+			# Build 282: Tick Private Yard Charter duration
+			var ch_rem: float = float(s.get("charter_days_left", 0.0))
+			if ch_rem > 0.0:
+				var ch_next: float = maxf(0.0, ch_rem - dt_days)
+				s["charter_days_left"] = ch_next
+				if ch_next <= 0.001:
+					s["charter_days_left"] = 0.0
+					if owner_id == str(state.player_faction):
+						state.add_log("BuShips CHARTER EXPIRED: %s contract at %s ended (-1 bonus slipway)." % [private_charter_name(owner_id), str(s.get("yard_name", s.get("name", "Shipyard")))], "econ")
+			# 1. Advance concurrent slipway jobs up to effective slip capacity
+			var q: Array = s.get("build_queue", [])
+			if not q.is_empty():
+				var max_slips := effective_slip_capacity(s)
+				var used_slips := 0
+				var completed_indices: Array = []
+				for i in range(q.size()):
+					var job: Dictionary = q[i]
+					var w := clampi(int(job.get("slip_weight", 1)), 1, 2)
+					# Always allow the very first job in queue to build even if slip_weight > remaining
+					if used_slips > 0 and used_slips + w > max_slips:
+						continue
+					used_slips += w
+					job["days_done"] = float(job.get("days_done", 0.0)) + dt_days * spd
+					if float(job["days_done"]) >= float(job.get("days_total", 90.0)):
+						completed_indices.append(i)
+					if used_slips >= max_slips:
+						break
+				# Commission finished hulls (iterate backwards so removal indices stay valid)
+				for k in range(completed_indices.size() - 1, -1, -1):
+					var ci := int(completed_indices[k])
+					var done_job: Dictionary = q[ci]
+					q.remove_at(ci)
+					_commission_ship(state, owner_id, str(sid), done_job)
+		# 1b. Advance concurrent refit bays (Shipyard: Tier 1 = 1 bay, Tier 2 = 2 bays; Depot: 1 bay)
 		var rq: Array = s.get("refit_queue", [])
 		if not rq.is_empty():
-			var active_bays: int = mini(refit_bays_max(s), rq.size())
+			var max_bays: int = refit_bays_max(s) if is_yard else 1
+			var active_bays: int = mini(max_bays, rq.size())
 			var done_refits: Array = []
 			for ri in range(active_bays):
 				var rjob: Dictionary = rq[ri] as Dictionary
@@ -1164,6 +1315,8 @@ static func step_days(state, dt_days: float) -> void:
 				var fin_job: Dictionary = rq[r_idx] as Dictionary
 				rq.remove_at(r_idx)
 				_complete_refit(state, owner_id, str(sid), fin_job)
+		if not is_yard:
+			continue
 		# 2. Smooth daily drydock hull repairs for friendly fleets stationed at this shipyard
 		var prio: Array = s.get("repair_priority_uids", [])
 		for flt in state.fleets_in_system(str(sid)):
@@ -1576,8 +1729,25 @@ static func _complete_refit(state, faction_id: String, sys_id: String, job: Dict
 	if loc.is_empty():
 		return
 	var ship: Dictionary = loc["ship"]
-	var is_slep: bool = str(job.get("kind", "")) == "slep"
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	var job_kind: String = str(job.get("kind", ""))
+	var is_tech_refit: bool = (job_kind == "tech_refit")
+	var is_slep: bool = (job_kind == "slep")
 	var tgt_cid := str(job.get("target_class", ""))
+	# Build 353: Every completed refit (quick tech refit, SLEP, or class modernization) brings ship to current BuRes tech.
+	if not emp.is_empty():
+		ship["tech_levels"] = BuResType.empire_ship_tech_snapshot(emp)
+	if is_tech_refit:
+		ship["refitting"] = false
+		if faction_id == state.player_faction:
+			var s_d: Dictionary = state.systems.get(sys_id, {}) as Dictionary
+			var fac_name: String = str(s_d.get("yard_name", "")) if bool(s_d.get("shipyard", false)) else ("%s Depot" % str(s_d.get("name", "System")))
+			if fac_name == "":
+				fac_name = "%s Shipyard" % str(s_d.get("name", "System"))
+			var psum: String = str(job.get("pending_summary", "BuRes tech"))
+			state.add_log("BuShips TECH REFIT COMPLETE: %s at %s upgraded to current BuRes tech (%s)!" % [
+				str(ship["name"]), fac_name, psum], "info")
+		return
 	if is_slep:
 		ship["slep_mark"] = clampi(int(job.get("target_slep_mark", 2)), 1, 5)
 	elif tgt_cid != "":
@@ -1585,7 +1755,6 @@ static func _complete_refit(state, faction_id: String, sys_id: String, job: Dict
 	ship["hull_pct"] = 100.0
 	ship["refitting"] = false
 	var new_cap := BuLogType.ship_magazine_capacity(state, ship)
-	var emp: Dictionary = state.empires.get(faction_id, {})
 	if ship.has("ordnance") and typeof(ship["ordnance"]) == TYPE_DICTIONARY and not (ship["ordnance"] as Dictionary).is_empty():
 		var cur_ord: Dictionary = ship["ordnance"]
 		var cur_tot := MissileTypesType.total_stocks(cur_ord)
@@ -1671,6 +1840,28 @@ static func monthly_ai_production(state) -> void:
 		if float(emp.get("debt_cr", 0.0)) > 0.01:
 			continue
 		var ai_pod_id: String = _ensure_ai_pod_design(state, fid, emp)
+		# Build 353: AI docked fleets at friendly Shipyards/Depots automatically undergo quick BuRes tech refits.
+		if float(emp.get("treasury", 0.0)) >= 600.0 and int(emp.get("spares", 0)) >= 120:
+			for flt_tr_id in state.fleets.keys():
+				var flt_tr: Dictionary = state.fleets[flt_tr_id]
+				if str(flt_tr.get("faction", "")) != fid or str(flt_tr.get("transit_to", "")) != "":
+					continue
+				var tr_sid: String = str(flt_tr.get("system_id", ""))
+				if not state.systems.has(tr_sid):
+					continue
+				var tr_sys: Dictionary = state.systems[tr_sid] as Dictionary
+				if not is_tech_refit_facility(tr_sys, fid):
+					continue
+				var max_b_tr: int = refit_bays_max(tr_sys) if bool(tr_sys.get("shipyard", false)) else 1
+				if (tr_sys.get("refit_queue", []) as Array).size() >= max_b_tr:
+					continue
+				for sh_tr_raw in (flt_tr.get("ships", []) as Array):
+					var sh_tr: Dictionary = sh_tr_raw as Dictionary
+					var prev_tr: Dictionary = tech_refit_preview(state, fid, sh_tr, tr_sys)
+					if bool(prev_tr.get("can_refit", false)):
+						queue_tech_refit(state, fid, tr_sid, str(flt_tr_id), str(sh_tr.get("uid", "")))
+						if (tr_sys.get("refit_queue", []) as Array).size() >= max_b_tr:
+							break
 		if float(emp.get("treasury", 0.0)) < 1000.0 or int(emp.get("spares", 0)) < 220:
 			continue
 
