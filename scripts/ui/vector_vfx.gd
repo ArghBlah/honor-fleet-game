@@ -959,7 +959,8 @@ func draw_wreck_chunks(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vecto
 			closed.append(screen_pts[0])
 			canvas.draw_polyline(closed, Color(0.16, 0.18, 0.22, 0.55), 1.0)
 			var label_name: String = str(ch.get("name", ""))
-			if label_name != "":
+			var show_w_lbl: bool = (g.map_overlay == null) or (not bool(g.map_overlay.names_hover_only)) or (Vector2(g.map_hover).distance_to(cs) <= maxf(24.0, half_len + 12.0))
+			if label_name != "" and show_w_lbl:
 				canvas.draw_string(font, cs + Vector2(maxf(12.0, half_len * 0.5), 4.0), "%s (wreck)" % label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.72, 0.78))
 	if wreck_chunks.is_empty():
 		return
@@ -977,7 +978,8 @@ func draw_wreck_chunks(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vecto
 		closed_leg.append(placed[0])
 		canvas.draw_polyline(closed_leg, Color(0.55, 0.58, 0.65, 0.55), 1.0)
 		var lbl_leg: String = str(ch_leg.get("name", ""))
-		if lbl_leg != "":
+		var show_leg_lbl: bool = (g.map_overlay == null) or (not bool(g.map_overlay.names_hover_only)) or (Vector2(g.map_hover).distance_to(cs_leg) <= maxf(24.0, hl_leg + 12.0))
+		if lbl_leg != "" and show_leg_lbl:
 			canvas.draw_string(font, cs_leg + Vector2(maxf(12.0, hl_leg * 0.5), 4.0), "%s (wreck)" % lbl_leg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.72, 0.78))
 
 
@@ -1148,7 +1150,7 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	if not msl_pts.is_empty():
 		canvas.draw_multiline_colors(msl_pts, msl_cols, 3.0)
 
-	# Overthrust glowing impeller flare on boosting ships
+	# Build 352: Subtle engine & impeller-emitter anchored overthrust VFX (never overwhelms hull artwork)
 	for s in g.fleet:
 		if not bool(s["alive"]) or not bool(s.get("overthrust", false)):
 			continue
@@ -1158,10 +1160,32 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		if not view.has_point(sc):
 			continue
 		var hl: float = float(g._ship_screen_half_length(s, px))
-		var pulse := 0.8 + 0.2 * sin(float(g.game_time) * 18.0)
-		var ot_col := Color(1.8 * hdr_boost, 1.15 * hdr_boost, 0.35 * hdr_boost, 0.42 * pulse)
-		var ot_w := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(int(g._ship_tons(s))), sc, float(s["facing"]), hl * 1.18)
-		canvas.draw_colored_polygon(ot_w, ot_col)
+		var fac_ot: float = float(s["facing"])
+		var fwd_ot := Vector2(cos(fac_ot), sin(fac_ot))
+		var rgt_ot := Vector2(-fwd_ot.y, fwd_ot.x)
+		var pulse := 0.86 + 0.14 * sin(float(g.game_time) * 14.0)
+		var aft_base: Vector2 = sc - fwd_ot * (hl * 0.90)
+		var plume_len: float = clampf(hl * 0.40, 5.5, 22.0) * pulse
+		var side_off: float = clampf(hl * 0.14, 1.5, 5.5)
+		var core_r: float = clampf(hl * 0.08, 1.3, 3.2)
+		var glow_col := Color(1.35 * hdr_boost, 0.88 * hdr_boost, 0.38 * hdr_boost, 0.24 * pulse)
+		var core_col := Color(1.55 * hdr_boost, 1.28 * hdr_boost, 0.78 * hdr_boost, 0.52 * pulse)
+		var ring_col := Color(1.25 * hdr_boost, 0.95 * hdr_boost, 0.48 * hdr_boost, 0.22 * pulse)
+		# Twin aft thruster exhaust streaks + slim centerline core strictly behind the stern
+		for sgn in [-1.0, 1.0]:
+			var p0: Vector2 = aft_base + rgt_ot * (side_off * float(sgn))
+			var p1: Vector2 = p0 - fwd_ot * (plume_len * 0.82)
+			canvas.draw_line(p0, p1, glow_col, clampf(hl * 0.11, 1.8, 4.2), true)
+			canvas.draw_line(p0, p0 - fwd_ot * (plume_len * 0.48), core_col, clampf(hl * 0.055, 1.0, 2.0), true)
+			canvas.draw_circle(p0, core_r * 0.72, core_col)
+		canvas.draw_line(aft_base, aft_base - fwd_ot * plume_len, glow_col, clampf(hl * 0.09, 1.5, 3.4), true)
+		canvas.draw_line(aft_base, aft_base - fwd_ot * (plume_len * 0.58), core_col, clampf(hl * 0.045, 0.9, 1.8), true)
+		canvas.draw_circle(aft_base, core_r, core_col)
+		# Subtle fore & aft impeller-ring emitter node accents
+		var tick_w: float = clampf(hl * 0.22, 2.2, 7.2)
+		for end_s in [-0.74, 0.74]:
+			var ec: Vector2 = sc + fwd_ot * (hl * float(end_s))
+			canvas.draw_line(ec - rgt_ot * tick_w, ec + rgt_ot * tick_w, ring_col, clampf(hl * 0.04, 1.0, 1.8), true)
 
 	# C. Additive HDR Light Show Rings & Sparks (true Geometry Wars neon!)
 	if not (g.fx_rings as Array).is_empty() or not (g.fx_sparks as Array).is_empty():

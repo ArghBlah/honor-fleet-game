@@ -2240,14 +2240,18 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		var hulk_ring: float = maxf(14.0, hulk_len + 4.0)
 		if sel_ship == str(s["id"]):
 			g.draw_arc(sc, hulk_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
-		var tag: String = "captured" if bool(s.get("captured", false)) else "struck"
-		g.draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)%s" % [g._shown_name(s), tag, lag_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
+		var hulk_hov: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, hulk_ring + 8.0)
+		if bool(g.map_overlay.show_ship_label(sel_ship == str(s["id"]), hulk_hov)):
+			var tag: String = "captured" if bool(s.get("captured", false)) else "struck"
+			g.draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)%s" % [g._shown_name(s), tag, lag_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
 		return
 	if not bool(s["alive"]):
 		if g.vector_vfx != null and bool(g.vector_vfx.has_wreck(str(s["id"]))):
 			return
 		g.draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
-		g.draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % g._shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
+		var dead_hov: bool = Vector2(g.map_hover).distance_to(sc) <= 24.0
+		if bool(g.map_overlay.show_ship_label(sel_ship == str(s["id"]), dead_hov)):
+			g.draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % g._shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
 	var ship_scale: float = float(g._ship_scale(l_px))
 	var ship_key: String = str(s["id"])
@@ -2266,7 +2270,9 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			g.draw_arc(sc, mark_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 		if ship_key in lg:
 			g.draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-		g.draw_string(font, sc + Vector2(maxf(14.0, mark_ring + 8.0), 4), str(g._shown_name(s)) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		var mark_hov: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, mark_ring + 8.0)
+		if bool(g.map_overlay.show_ship_label(sel_ship == ship_key or (ship_key in lg), mark_hov)):
+			g.draw_string(font, sc + Vector2(maxf(14.0, mark_ring + 8.0), 4), str(g._shown_name(s)) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 		return
 	var tons: int = int(g._ship_tons(s))
 	var half_len: float = float(g._ship_half_length(tons, ship_scale))
@@ -2356,8 +2362,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			var is_ot: bool = bool(s.get("overthrust", false))
 			var is_roll: bool = float(s.get("wedge_roll_left", 0.0)) > 0.0
 			var spd_frac: float = clampf(Vector2(s.get("vel", Vector2.ZERO)).length() / 6.0, 0.0, 1.0)
-			var thrust_i: float = (1.35 if is_ot else clampf(0.35 + wedge_val * 0.45 + spd_frac * 0.25, 0.25, 1.0))
-			var w_col := Color(1.0, 0.72, 0.28, 0.55) if is_ot else (Color(1.0, 0.50, 0.26, 0.36) if is_host else Color(0.38, 0.88, 1.0, 0.38))
+			var thrust_i: float = (1.02 if is_ot else clampf(0.35 + wedge_val * 0.45 + spd_frac * 0.25, 0.25, 1.0))
+			var w_col := Color(1.0, 0.76, 0.36, 0.34) if is_ot else (Color(1.0, 0.50, 0.26, 0.36) if is_host else Color(0.38, 0.88, 1.0, 0.38))
 			var w_phase: float = float(g.game_time) + float(ship_key.hash() & 63) * 0.21
 			var w_hdr: float = 1.55 if (g.vector_vfx != null and bool(g.vector_vfx.bloom_enabled)) else 1.05
 			g.titanic_vfx_layer.add_impeller_wedge(sc, use_facing, half_len, w_col, thrust_i, w_phase, 1.0 if is_roll else 0.0, w_hdr)

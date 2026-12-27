@@ -78,6 +78,7 @@ const LAYER_KEYS: Array[String] = [
 
 var preset: String = "clean"
 var overrides: Dictionary = {}
+var names_hover_only: bool = false
 
 
 func _init(initial_preset: String = "clean") -> void:
@@ -159,6 +160,8 @@ func show_formation_station(on_station: bool) -> bool:
 
 
 func show_ship_label(is_selected: bool, is_hovered: bool) -> bool:
+	if names_hover_only:
+		return is_hovered
 	if is_selected or is_hovered:
 		return true
 	return layer_enabled("ship_labels")

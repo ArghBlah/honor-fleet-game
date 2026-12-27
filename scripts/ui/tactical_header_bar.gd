@@ -8,6 +8,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal cycle_view_pressed()
+signal toggle_names_pressed()
 signal toggle_arcs_pressed()
 signal toggle_clear_view_pressed()
 signal menu_pressed()
@@ -21,6 +22,7 @@ var _pods_lbl: Label
 var _brand_lbl: Label
 var _center_pill: PanelContainer
 var _view_btn: Button
+var _names_btn: Button
 var _arcs_btn: Button
 var _clear_btn: Button
 var _menu_btn: Button
@@ -110,6 +112,11 @@ func _build_ui() -> void:
 	_view_btn.pressed.connect(func() -> void: cycle_view_pressed.emit())
 	row.add_child(_view_btn)
 
+	_names_btn = _make_toggle_btn("NAMES: ALL", "Toggle ship name labels: All visible (default) vs Hover-Only to reduce fleet clutter.")
+	_names_btn.toggle_mode = true
+	_names_btn.pressed.connect(func() -> void: toggle_names_pressed.emit())
+	row.add_child(_names_btn)
+
 	_arcs_btn = _make_toggle_btn("[R] ARCS", "Toggle firing arcs & range rings overlay (or hold R to peek).")
 	_arcs_btn.toggle_mode = true
 	_arcs_btn.pressed.connect(func() -> void: toggle_arcs_pressed.emit())
@@ -165,6 +172,7 @@ func update_state(snap: Dictionary) -> void:
 	var incoming: int = int(snap.get("incoming", 0))
 	var pods: int = int(snap.get("pods", 0))
 	var preset: String = str(snap.get("preset", "clean")).to_upper()
+	var names_hover: bool = bool(snap.get("names_hover_only", false))
 	var arcs_on: bool = bool(snap.get("arcs_on", false))
 	var clear_on: bool = bool(snap.get("clear_on", false))
 	var date_str: String = str(snap.get("date_str", "1905 PD")).strip_edges()
@@ -224,6 +232,11 @@ func update_state(snap: Dictionary) -> void:
 	if _view_btn != null:
 		_view_btn.text = "[%s] %s" % [v_key, preset]
 		_view_btn.tooltip_text = "Cycle tactical map overlay preset: Clean / Minimal / Full (hotkey %s)." % v_key
+	if _names_btn != null:
+		_names_btn.text = "NAMES: HOVER" if names_hover else "NAMES: ALL"
+		_names_btn.tooltip_text = "Ship names: Hover-Only (click to show all ship names)." if names_hover else "Ship names: All visible (click to hide all except hovered ship)."
+		_names_btn.set_pressed_no_signal(names_hover)
+		_names_btn.add_theme_color_override("font_color", c_sec if names_hover else c_text)
 	if _arcs_btn != null:
 		_arcs_btn.text = "[%s] ARCS" % r_key
 		_arcs_btn.tooltip_text = "Toggle firing arcs & range rings overlay (or hold %s to peek)." % r_key
@@ -266,7 +279,7 @@ func refresh_cic_theme() -> void:
 	var btn_hov: StyleBoxFlat = CicThemeType.make_button_style("hover")
 	var btn_prs: StyleBoxFlat = CicThemeType.make_button_style("pressed")
 	var c_text: Color = pal.get("text_main", Color(0.92, 0.96, 1.0))
-	for b in [_view_btn, _arcs_btn, _clear_btn, _menu_btn]:
+	for b in [_view_btn, _names_btn, _arcs_btn, _clear_btn, _menu_btn]:
 		if b == null:
 			continue
 		b.add_theme_stylebox_override("normal", btn_sb)

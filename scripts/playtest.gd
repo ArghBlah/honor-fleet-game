@@ -12,7 +12,6 @@ const DeploymentZoneType = preload("res://scripts/combat/deployment_zone.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
-const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
 const TacticalRadarType = preload("res://scripts/ui/tactical_radar.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
@@ -241,7 +240,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "351"
+const BUILD_LABEL := "352"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -610,7 +609,6 @@ var replay_dragging := false
 var replay_reset_camera_btn: Button
 
 var fleet_roster: FleetRosterType
-var fleet_silhouette_dock: FleetSilhouetteDockType
 var tactical_radar: TacticalRadarType
 var orders_drawer_panel: PanelContainer
 var show_intel_overlay: bool = true
@@ -2713,8 +2711,6 @@ func _over_cmd_panel(p: Vector2) -> bool:
 		return true
 	if copy_btn != null and copy_btn.is_visible_in_tree() and copy_btn.get_global_rect().has_point(global_p):
 		return true
-	if fleet_silhouette_dock != null and fleet_silhouette_dock.is_visible_in_tree() and fleet_silhouette_dock.get_global_rect().has_point(global_p):
-		return true
 	if tactical_radar != null and tactical_radar.is_visible_in_tree() and tactical_radar.get_global_rect().has_point(global_p):
 		return true
 	if intel_briefing_panel != null and intel_briefing_panel.is_visible_in_tree() and intel_briefing_panel.get_global_rect().has_point(global_p):
@@ -3715,42 +3711,6 @@ func _refresh_roster() -> void:
 		last_roster_rows = rows
 		last_roster_footer = footer_text
 		fleet_roster.set_data(rows, footer_text)
-	_refresh_fleet_silhouette_dock()
-
-
-func _refresh_fleet_silhouette_dock() -> void:
-	if fleet_silhouette_dock == null:
-		return
-	var prev_dock_sz: Vector2 = fleet_silhouette_dock.custom_minimum_size
-	var entries: Array = []
-	for ship in friendlies:
-		var key := str(ship["id"])
-		var d: Dictionary = ship.get("data", {}) as Dictionary
-		var cls_str := str(d.get("type", ""))
-		var tons_v: int = int(ship.get("tons", d.get("tons", 100000)))
-		var h_max: float = maxf(1.0, float(ship.get("hull_max", 1)))
-		var h_frac: float = clampf(float(ship.get("hull", 0)) / h_max, 0.0, 1.0)
-		entries.append({
-			"id": key,
-			"name": str(ship.get("name", "Ship")),
-			"cls": cls_str,
-			"tons": tons_v,
-			"alive": bool(ship.get("alive", true)),
-			"struck": bool(ship.get("struck", false)),
-			"withdrawn": bool(ship.get("withdrawn", false)),
-			"hull_frac": h_frac,
-			"selected": selected_ship == key,
-			"in_group": key in launch_group,
-			"is_lac": bool(d.get("is_lac_squadron", false)),
-			"is_clac": bool(d.get("clac_carrier", false)),
-			"is_pod": bool(d.get("pod_layer", false)),
-			"is_merchant": bool(d.get("is_merchant", false)) or bool(d.get("qship_disguised", false)),
-		})
-	var af: Dictionary = _active_friendly()
-	var vel_val: float = float(Vector2(af.get("vel", Vector2.ZERO)).length()) if not af.is_empty() else 0.0
-	fleet_silhouette_dock.update_fleet(entries, "VEL: %.2f hx/s" % vel_val)
-	if fleet_silhouette_dock.custom_minimum_size != prev_dock_sz and tactical_hud_ops != null:
-		tactical_hud_ops._layout_tactical_hud()
 	_refresh_tactical_radar()
 
 
@@ -9182,6 +9142,7 @@ func _refresh_tactical_header() -> void:
 		"incoming": incoming_n,
 		"pods": pods_n,
 		"preset": map_overlay.preset if map_overlay != null else "clean",
+		"names_hover_only": map_overlay != null and bool(map_overlay.names_hover_only),
 		"arcs_on": arcs_pinned or (map_overlay != null and map_overlay.layer_enabled("firing_arcs")),
 		"clear_on": clear_view_active,
 		"system_title": sys_title_s,
@@ -9214,6 +9175,14 @@ func _cycle_map_preset() -> void:
 	_sync_map_overlay_ui()
 	_refresh_tactical_header()
 	_log("[color=#9fd8ff]Battle Map View: %s (press V to cycle Clean / Minimal / Full; hold R to peek range rings & arcs; press H for Clear View).[/color]" % MapOverlayConfigType.label_for(next_p))
+	queue_redraw()
+
+
+func _toggle_ship_names_mode() -> void:
+	if map_overlay == null:
+		return
+	map_overlay.names_hover_only = not bool(map_overlay.names_hover_only)
+	_refresh_tactical_header()
 	queue_redraw()
 
 

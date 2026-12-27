@@ -19,7 +19,6 @@ const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
-const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
 const TacticalRadarType = preload("res://scripts/ui/tactical_radar.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
@@ -302,6 +301,7 @@ func _build_ui() -> void:
 	g.tactical_header.offset_top = 0.0
 	g.tactical_header.offset_bottom = 30.0
 	g.tactical_header.cycle_view_pressed.connect(g._cycle_map_preset)
+	g.tactical_header.toggle_names_pressed.connect(g._toggle_ship_names_mode)
 	g.tactical_header.toggle_arcs_pressed.connect(func() -> void:
 		var currently_on: bool = bool(g.arcs_pinned) or (g.map_overlay != null and bool(g.map_overlay.layer_enabled("firing_arcs")))
 		var next_on: bool = not currently_on
@@ -1756,12 +1756,6 @@ func _build_panel_frames() -> void:
 	g.tactical_radar = TacticalRadarType.new()
 	g.tactical_radar.pan_requested.connect(g._pan_camera_to_world)
 	g.add_child(g.tactical_radar)
-	g.fleet_silhouette_dock = FleetSilhouetteDockType.new()
-	g.fleet_silhouette_dock.ship_selected.connect(func(sid: String, shift_held: bool) -> void:
-		g._on_roster_picked_ex(sid, shift_held, false, false)
-	)
-	g.fleet_silhouette_dock.ship_double_clicked.connect(g._focus_on_ship_id)
-	g.add_child(g.fleet_silhouette_dock)
 	_build_orders_drawer()
 	_build_intel_briefing_panel()
 	var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
@@ -1960,22 +1954,12 @@ func _layout_tactical_hud() -> void:
 			if g.comms_frame.position.y + g.comms_frame.size.y > view.y - bottom_bar_h - 6.0:
 				g.comms_frame.position.y = maxf(54.0, view.y - bottom_bar_h - g.comms_frame.size.y - 8.0)
 			comms_top_y = g.comms_frame.position.y
-	# Build 324: Place radar & silhouette dock neatly BESIDE Bridge Comms so left rail never collides
-	var right_edge_limit: float = (g.card_frame.position.x - 10.0) if (g.card_frame != null and g.card_frame.visible) else (view.x - 16.0)
+	# Build 324/352: Place radar neatly BESIDE Bridge Comms (redundant fleet silhouette dock removed)
 	var aux_x: float = (g.comms_frame.position.x + g.comms_frame.size.x + 10.0) if (g.comms_frame != null and g.comms_frame.visible) else 12.0
 	if g.tactical_radar != null:
 		var radar_h: float = maxf(88.0, g.tactical_radar.custom_minimum_size.y)
-		var radar_w: float = maxf(88.0, g.tactical_radar.custom_minimum_size.x)
 		var radar_top: float = maxf(60.0, view.y - bottom_bar_h - radar_h - 10.0)
 		g.tactical_radar.position = Vector2(aux_x, radar_top)
-		if aux_x + radar_w <= right_edge_limit:
-			aux_x += radar_w + 8.0
-	if g.fleet_silhouette_dock != null:
-		var dock_h: float = maxf(62.0, g.fleet_silhouette_dock.custom_minimum_size.y)
-		var dock_w: float = g.fleet_silhouette_dock.custom_minimum_size.x
-		var dock_top: float = maxf(60.0, view.y - bottom_bar_h - dock_h - 10.0)
-		g.fleet_silhouette_dock.position = Vector2(aux_x, dock_top)
-		g.fleet_silhouette_dock.visible = (aux_x + minf(dock_w, 160.0) <= right_edge_limit)
 	# Cap FLEET height so SCENARIO objectives card always has clean breathing room above BRIDGE COMMS
 	if g.roster_frame != null:
 		var avail_left_h: float = maxf(140.0, comms_top_y - 38.0 - 10.0)
