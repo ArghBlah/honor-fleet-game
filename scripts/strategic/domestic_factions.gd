@@ -52,20 +52,31 @@ const BLOC_PORTRAITS := {
 	"public": "civilians/parliament_01",
 }
 
-# Build 283 (Phase C2): Faction-specific canon Domestic Bloc portraits.
+# Build 283 (Phase C2) / Build 344: Faction-specific canon & expanded Domestic Bloc portraits.
 const EMPIRE_BLOC_PORTRAITS := {
 	"manticore": {
 		"merchants": "civilians/klaus_hauptman",
 		"nobility": "civilians/high_ridge",
 		"admiralty": "manticore/queen_elizabeth",
+		"public": "civilians/parliament_01",
 	},
 	"haven": {
+		"merchants": "civilians/merchants_02",
 		"nobility": "haven/oscar_saint_just",
 		"admiralty": "haven/thomas_theisman",
 		"public": "haven/eloise_pritchart",
 	},
 	"andermani": {
+		"merchants": "civilians/merchants_03",
+		"nobility": "civilians/nobility_02",
 		"admiralty": "andermani/chien_lu_anderman",
+		"public": "civilians/parliament_02",
+	},
+	"silesia": {
+		"merchants": "civilians/merchants_01",
+		"nobility": "civilians/nobility_03",
+		"admiralty": "civilians/admiralty_02",
+		"public": "civilians/parliament_01",
 	},
 }
 

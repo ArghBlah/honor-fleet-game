@@ -265,6 +265,49 @@ static func _existing_names_map(state, faction_id: String) -> Dictionary:
 	return out
 
 
+static func _existing_portraits_map(state, faction_id: String) -> Dictionary:
+	var out: Dictionary = {}
+	if state == null:
+		return out
+	var bp := ensure_empire_bupers(state, faction_id)
+	for bucket_k in ["officer_pool", "candidate_pool"]:
+		var arr: Array = bp.get(bucket_k, []) as Array
+		for raw_o in arr:
+			if typeof(raw_o) == TYPE_DICTIONARY:
+				var pid := str((raw_o as Dictionary).get("portrait_id", "")).strip_edges()
+				if not pid.is_empty():
+					out[pid] = true
+	for raw_f in state.fleets.values():
+		if typeof(raw_f) != TYPE_DICTIONARY:
+			continue
+		var flt: Dictionary = raw_f
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		var fadm = flt.get("admiral", {})
+		if typeof(fadm) == TYPE_DICTIONARY:
+			var apid := str((fadm as Dictionary).get("portrait_id", "")).strip_edges()
+			if not apid.is_empty():
+				out[apid] = true
+		for raw_s in flt.get("ships", []):
+			if typeof(raw_s) != TYPE_DICTIONARY:
+				continue
+			var sh: Dictionary = raw_s
+			var cap = sh.get("captain", {})
+			if typeof(cap) == TYPE_DICTIONARY:
+				var cpid := str((cap as Dictionary).get("portrait_id", "")).strip_edges()
+				if not cpid.is_empty():
+					out[cpid] = true
+			var offs = sh.get("officers", {})
+			if typeof(offs) == TYPE_DICTIONARY:
+				for rk in (offs as Dictionary).keys():
+					var ro = (offs as Dictionary)[rk]
+					if typeof(ro) == TYPE_DICTIONARY:
+						var rpid := str((ro as Dictionary).get("portrait_id", "")).strip_edges()
+						if not rpid.is_empty():
+							out[rpid] = true
+	return out
+
+
 static func _roll_name(rng: RandomNumberGenerator, faction_id: String = "", used_names: Dictionary = {}) -> String:
 	return CharacterNamesType.roll_name(faction_id, rng, used_names)
 
@@ -400,6 +443,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 	var rolled: Dictionary = CharacterNamesType.roll_name_with_gender(faction_id, state.rng, used_map)
 	var o_name := str(rolled.get("name", "Alys Abernethy"))
 	var o_gender := str(rolled.get("gender", "f"))
+	var used_pids: Dictionary = _existing_portraits_map(state, faction_id)
 	return {
 		"id": oid,
 		"name": o_name,
@@ -409,7 +453,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		"personality": pers,
 		"alignment": o_align,
 		"character_id": "",
-		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid, {}, o_gender),
+		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid, used_pids, o_gender),
 		"rarity": "Standard",
 		"perk": "",
 		"drawback": "",
@@ -1319,6 +1363,7 @@ static func recall_custom_veteran(state, faction_id: String, role: String, grade
 	var tr_arr: Array = [clean_trait] if clean_trait != "" else []
 	var prior_battles: int = 1 if grade == "AVG" else (3 if grade == "VETERAN" else 6)
 	var prior_xp: int = 0 if grade == "AVG" else (2 if grade == "VETERAN" else 4)
+	var used_pids: Dictionary = _existing_portraits_map(state, faction_id)
 	var vet_off: Dictionary = {
 		"id": oid,
 		"name": o_name,
@@ -1328,7 +1373,7 @@ static func recall_custom_veteran(state, faction_id: String, role: String, grade
 		"personality": o_pers,
 		"alignment": o_align,
 		"character_id": "",
-		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid, {}, o_gender),
+		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid, used_pids, o_gender),
 		"rarity": "Recalled Veteran",
 		"recalled_veteran": true,
 		"perk": "",
