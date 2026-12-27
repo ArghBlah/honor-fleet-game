@@ -25,7 +25,7 @@ const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const DEFAULT_UI_PALETTE := "frontier"
 const DEFAULT_SHIP_CAD := true
 const DEFAULT_SHIP_RENDER_MODE := "sprite"
-const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "legacy"]
+const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "roll3d", "legacy"]
 const DEFAULT_BACKDROP_INTENSITY := "standard"
 const VALID_BACKDROP_INTENSITIES := ["subtle", "standard", "vivid"]
 const BASE_THEME_FONT_SIZE := 14
@@ -468,6 +468,11 @@ static func ship_render_mode() -> String:
 	if not _loaded:
 		load_settings()
 	return _ship_render_mode
+
+
+static func uses_sprite_assets() -> bool:
+	var m: String = ship_render_mode()
+	return m == "sprite" or m == "roll3d"
 
 
 static func set_ship_render_mode(mode: String, persist: bool = true) -> String:

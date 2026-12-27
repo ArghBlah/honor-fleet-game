@@ -92,7 +92,8 @@ func add_ship(
 	hull_frac: float,
 	hit_flash: float,
 	dmg_seed: float,
-	half_len: float
+	half_len: float,
+	region_rect: Rect2 = Rect2()
 ) -> void:
 	if tex == null or draw_dims.x <= 0.5 or draw_dims.y <= 0.5:
 		return
@@ -104,7 +105,10 @@ func add_ship(
 	if idx >= _hull_sprites.size():
 		_ensure_capacity(maxi(_hull_sprites.size() * 2, idx + 8))
 
-	var sp_scale := Vector2(draw_dims.x / tw, draw_dims.y / th)
+	var use_region: bool = region_rect.size.x > 0.0 and region_rect.size.y > 0.0
+	var src_w: float = region_rect.size.x if use_region else tw
+	var src_h: float = region_rect.size.y if use_region else th
+	var sp_scale := Vector2(draw_dims.x / src_w, draw_dims.y / src_h)
 	var shadow_off := Vector2(-clampf(half_len * 0.10, 1.2, 4.5), clampf(half_len * 0.12, 1.5, 5.2))
 	var alpha_c: float = clampf(tint_col.a, 0.25, 1.0)
 	var hf_c: float = clampf(hull_frac, 0.0, 1.0)
@@ -113,6 +117,9 @@ func add_ship(
 
 	var sh: Sprite2D = _shadow_sprites[idx]
 	sh.texture = tex
+	sh.region_enabled = use_region
+	if use_region:
+		sh.region_rect = region_rect
 	sh.position = center + shadow_off
 	sh.rotation = facing
 	sh.scale = sp_scale
@@ -121,6 +128,9 @@ func add_ship(
 
 	var sp: Sprite2D = _hull_sprites[idx]
 	sp.texture = tex
+	sp.region_enabled = use_region
+	if use_region:
+		sp.region_rect = region_rect
 	sp.position = center
 	sp.rotation = facing
 	sp.scale = sp_scale

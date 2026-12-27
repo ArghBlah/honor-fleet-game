@@ -1063,7 +1063,7 @@ func draw_pods(canvas: CanvasItem) -> void:
 	_line_pts.clear()
 	_line_cols.clear()
 
-	var use_pod_sprites: bool = (GameSettingsType.ship_render_mode() == "sprite")
+	var use_pod_sprites: bool = GameSettingsType.uses_sprite_assets()
 	var pod_r: float = clampf(px * 0.26, 3.0, 8.0)
 	var v_base: int = 0
 

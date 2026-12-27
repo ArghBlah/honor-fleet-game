@@ -39,6 +39,10 @@ var _frame_beams_by_ship: Dictionary = {}
 var _frame_pds_by_ship: Dictionary = {}
 var _frame_launch_puffs: int = 0
 var _leaker_cache: Dictionary = {}
+# Build 345: smoothed longitudinal roll angles (degrees) for 3D Roll-Sprite rendering.
+var _ship_roll_deg: Dictionary = {}
+var _last_roll_tick_us: int = 0
+var _frame_roll_dt: float = 0.016
 
 
 func _init(host: Control) -> void:
@@ -53,6 +57,8 @@ func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
 
 func draw_map() -> void:
 	var draw_start_us: int = Time.get_ticks_usec()
+	_frame_roll_dt = clampf(float(draw_start_us - _last_roll_tick_us) / 1000000.0, 0.0, 0.05) if _last_roll_tick_us > 0 else 0.016
+	_last_roll_tick_us = draw_start_us
 	_frame_beams_by_ship.clear()
 	_frame_pds_by_ship.clear()
 	_frame_launch_puffs = 0
@@ -240,8 +246,8 @@ func draw_map() -> void:
 	if not ship_trail_pts.is_empty():
 		g.draw_multiline_colors(ship_trail_pts, ship_trail_cols, 1.5)
 
-	var use_realistic_missiles: bool = (GameSettingsType.ship_render_mode() == "sprite") and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
-	var use_ordnance_sprites: bool = (GameSettingsType.ship_render_mode() == "sprite")
+	var use_realistic_missiles: bool = GameSettingsType.uses_sprite_assets() and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
+	var use_ordnance_sprites: bool = GameSettingsType.uses_sprite_assets()
 	var msl_bloom: bool = g.vector_vfx != null and bool(g.vector_vfx.bloom_enabled)
 	var cms_arr: Array = g.cms
 	var tri_pts: PackedVector2Array = g._batch_tri_pts
@@ -1166,6 +1172,30 @@ func _draw_probes_clustered(mid_world: Vector2, mid_screen: Vector2, px: float, 
 			g.draw_string(font, Vector2(t_rect.position.x + 9.0, t_rect.position.y + 16.0 + float(li) * 14.5), lines[li], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, lcol_t)
 
 
+func _ship_visual_roll_deg(s: Dictionary) -> float:
+	var sid: String = str(s.get("id", ""))
+	var rolling: bool = float(s.get("wedge_roll_left", 0.0)) > 0.0
+	var wside: String = str(s.get("wedge_target", "")) if rolling else str(s.get("wedge_side", ""))
+	var target_deg: float = 0.0
+	var rate_dps: float = 65.0
+	if wside == "starboard":
+		target_deg = 90.0
+		rate_dps = 110.0
+	elif wside == "port":
+		target_deg = -90.0
+		rate_dps = 110.0
+	else:
+		var cur_f: float = float(s.get("facing", 0.0))
+		var plan_f: float = float(s.get("plan_facing", cur_f))
+		var turn_diff: float = wrapf(plan_f - cur_f, -PI, PI)
+		if absf(turn_diff) > 0.04:
+			target_deg = clampf(rad_to_deg(turn_diff) * 0.65, -24.0, 24.0)
+	var cur_deg: float = float(_ship_roll_deg.get(sid, target_deg))
+	var next_deg: float = move_toward(cur_deg, target_deg, rate_dps * _frame_roll_dt)
+	_ship_roll_deg[sid] = next_deg
+	return next_deg
+
+
 func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, half_len: float, tint_col: Color, fac_str: String, is_disguised_qship: bool, wedge_frac: float, hit_flash: float, hull_frac: float) -> bool:
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null and bool(g.vector_vfx.ship_sprite_layer.visible):
 		var fac: String = ShipSpriteLibraryType.resolve_faction(s, fac_str)
@@ -1173,10 +1203,18 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 		var data_raw: Variant = s.get("data", {})
 		var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
 		var cid: String = str(data_d.get("id", s.get("class_id", "")))
+		var dmg_seed: float = float(str(s.get("id", "")).hash() & 1023) * 0.13
+		if GameSettingsType.ship_render_mode() == "roll3d":
+			var roll_tex: Texture2D = ShipSpriteLibraryType.load_roll3d_sheet(fac, tier, cid)
+			if roll_tex != null:
+				var r_deg: float = _ship_visual_roll_deg(s)
+				var r_rect: Rect2 = ShipSpriteLibraryType.roll3d_region_rect(roll_tex, r_deg)
+				var r_dims: Vector2 = ShipSpriteLibraryType.roll3d_draw_dims(tier, r_rect.size, half_len)
+				g.vector_vfx.ship_sprite_layer.add_ship(roll_tex, sc, facing, r_dims, tint_col, hull_frac, hit_flash, dmg_seed, half_len, r_rect)
+				return true
 		var tex: Texture2D = ShipSpriteLibraryType.load_sprite(fac, tier, cid)
 		if tex != null:
 			var dims: Vector2 = ShipSpriteLibraryType.sprite_draw_dims(tier, tex, half_len)
-			var dmg_seed: float = float(str(s.get("id", "")).hash() & 1023) * 0.13
 			g.vector_vfx.ship_sprite_layer.add_ship(tex, sc, facing, dims, tint_col, hull_frac, hit_flash, dmg_seed, half_len)
 			return true
 	return ShipSpriteLibraryType.draw_ship(g, s, tons, sc, facing, half_len, tint_col, fac_str, is_disguised_qship, wedge_frac, hit_flash, hull_frac)
@@ -2177,7 +2215,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var lag_note: String = " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
 	var ship_mode: String = GameSettingsType.ship_render_mode()
 	var use_cad: bool = (ship_mode == "cad")
-	var use_sprite: bool = (ship_mode == "sprite")
+	var use_sprite: bool = GameSettingsType.uses_sprite_assets()
 	var cad_flash: float = clampf(float(int(s.get("cad_hit_until_ms", 0)) - Time.get_ticks_msec()) / 360.0, 0.0, 1.0)
 	var cad_hull_frac: float = float(g._health_fraction(s))
 	var l_px: float = float(g.last_px)

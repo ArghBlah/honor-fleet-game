@@ -6,13 +6,19 @@ extends RefCounted
 
 const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
 const SPRITE_ROOT := "res://assets/ship_sprites/"
+const ROLL3D_ROOT := "res://assets/ship_sprites_3d/"
+const ROLL3D_COLS := 6
+const ROLL3D_ROWS := 6
+const ROLL3D_FRAMES := 36
 const EXTENSIONS := [".webp", ".png"]
 
 static var _tex_cache: Dictionary = {}
+static var _roll3d_cache: Dictionary = {}
 
 
 static func clear_cache() -> void:
 	_tex_cache.clear()
+	_roll3d_cache.clear()
 
 
 static func sanitize_token(raw: String) -> String:
@@ -191,6 +197,91 @@ static func sprite_draw_dims(tier: String, tex: Texture2D, half_len: float) -> V
 		draw_w = lac_side
 		draw_h = lac_side * (th / tw)
 	return Vector2(draw_w, draw_h)
+
+
+static func _try_load_roll3d(rel_id: String) -> Texture2D:
+	return TextureCacheLoaderType.try_load_cached(_roll3d_cache, ROLL3D_ROOT, rel_id, EXTENSIONS)
+
+
+# Build 345: Load 36-frame (6x6) 3D longitudinal roll atlas if built for this faction/class;
+# returns null for unmodeled factions so they cleanly fall back to their own 2D sprites.
+static func load_roll3d_sheet(faction_id: String, tier_id: String, class_id: String = "") -> Texture2D:
+	var fac: String = _normalize_navy_key(faction_id.strip_edges().to_lower())
+	if fac == "":
+		fac = "manticore"
+	var tier: String = sanitize_token(tier_id)
+	var cid: String = sanitize_token(class_id)
+	if cid != "":
+		var exact_tex: Texture2D = _try_load_roll3d("%s/%s" % [fac, cid])
+		if exact_tex != null:
+			return exact_tex
+	var ft_tex: Texture2D = _try_load_roll3d("%s/%s" % [fac, tier])
+	if ft_tex != null:
+		return ft_tex
+	if tier == "merchant" or tier == "platform":
+		var shared_tex: Texture2D = _try_load_roll3d("misc/%s" % tier)
+		if shared_tex != null:
+			return shared_tex
+	if tier == "station":
+		var st_tex: Texture2D = _try_load_roll3d("pirates/station")
+		if st_tex != null:
+			return st_tex
+	var fallbacks: Array = []
+	match tier:
+		"podnought":
+			fallbacks = ["waller", "battlecruiser", "cruiser", "escort"]
+		"waller":
+			fallbacks = ["battlecruiser", "cruiser", "escort"]
+		"battlecruiser":
+			fallbacks = ["cruiser", "escort"]
+		"cruiser":
+			fallbacks = ["escort"]
+		"clac":
+			fallbacks = ["waller", "battlecruiser", "cruiser"]
+		"lac":
+			fallbacks = []
+	for fb_item in fallbacks:
+		var fb_tex: Texture2D = _try_load_roll3d("%s/%s" % [fac, str(fb_item)])
+		if fb_tex != null:
+			return fb_tex
+	if fac == "grayson":
+		if cid != "":
+			var g_cid: Texture2D = _try_load_roll3d("manticore/%s" % cid)
+			if g_cid != null:
+				return g_cid
+		var g_ft: Texture2D = _try_load_roll3d("manticore/%s" % tier)
+		if g_ft != null:
+			return g_ft
+	return null
+
+
+static func roll3d_region_rect(tex: Texture2D, roll_deg: float) -> Rect2:
+	if tex == null:
+		return Rect2()
+	var tw: float = float(tex.get_width())
+	var th: float = float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return Rect2()
+	var cw: float = tw / float(ROLL3D_COLS)
+	var ch: float = th / float(ROLL3D_ROWS)
+	var ang: float = fposmod(roll_deg, 360.0)
+	var idx: int = int(round(ang / 10.0)) % ROLL3D_FRAMES
+	var col: int = idx % ROLL3D_COLS
+	var row: int = int(idx / ROLL3D_COLS)
+	return Rect2(float(col) * cw, float(row) * ch, cw, ch)
+
+
+static func roll3d_draw_dims(tier: String, region_size: Vector2, half_len: float) -> Vector2:
+	if region_size.x <= 0.0 or region_size.y <= 0.0:
+		return Vector2.ZERO
+	var draw_w: float = half_len * 2.55
+	if tier == "station":
+		draw_w = half_len * 3.35
+	elif tier == "platform":
+		draw_w = half_len * 2.15
+	elif tier == "lac":
+		draw_w = half_len * 2.25
+	return Vector2(draw_w, draw_w * (region_size.y / region_size.x))
 
 
 static func draw_ship(

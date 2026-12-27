@@ -245,7 +245,7 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 	# 2. Draw realistic starkly lit terrain sprites on top of the sensor shadow base so rock limbs
 	# cleanly anchor the tangent rays.
 	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
-	var use_sprite_terrain: bool = (GameSettingsType.ship_render_mode() == "sprite")
+	var use_sprite_terrain: bool = GameSettingsType.uses_sprite_assets()
 	var hover_pt: Vector2 = Vector2(g.map_hover)
 	for occ_v in _occluders:
 		var occ: Dictionary = occ_v as Dictionary

@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 344 (**Build 344: Major Portrait Roster Expansion (74 → 154 Portraits)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `344`).
+- Latest build: 345 (**Build 345: 3D Roll-Sprite Pipeline (Wave 0) & RMN 7-Hull 3D Roll Roster (Wave 1)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `345`).
+
+### Build 345 — 3D Roll-Sprite Pipeline (Wave 0) & RMN 7-Hull 3D Roll Roster (Wave 1)
+- Built the headless Blender Cycles CPU 3D roll-sprite pipeline (`tools/blender_ships/rmn_wave1_builder.py`, `tools/blender_ships/pack_wave1.py`), rendered and packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Royal Manticoran Navy hull classes (`assets/ship_sprites_3d/manticore/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `7/52` complete) using concept-art-faithful weathered ivory-stone/emerald-slate/gold/cerulean shaders, and integrated the new `"roll3d"` (**3D Roll**) Tactical Graphics mode alongside **Sprites**, **Vector (CAD)**, and **Legacy** (`scripts/ui/{game_settings,settings_overlay,ship_sprite_library,ship_sprite_layer,tactical_map_draw_ops,tactical_terrain_ops}.gd`, `scripts/combat/pod_ops.gd`) with smooth continuous wedge-roll and turn-banking animation plus automatic 2D sprite fallback for factions awaiting future waves.
 
 ### Build 344 — Major Portrait Roster Expansion (74 → 154 Portraits)
 - Generated and integrated 80 new `320×400` RGB chiaroscuro oil-on-linen `.webp` portraits (`74 → 154` total on disk across `manticore` +14, `haven` +14, `andermani` +12, `silesia` +12, `solarian` +8, `polities` +8, `civilians` +6, `pirates` +6), registered all 153 base keys with verified `"m"`/`"f"` gender in `scripts/ui/portrait_library.gd`, added anti-repeat portrait tracking (`_existing_portraits_map()`) in `scripts/strategic/bupers_system.gd` for officer generation and veteran recall, expanded `NEMESIS_POOLS` in `scripts/strategic/spotlight_chronicle.gd` so every nemesis uses a distinct gender-matched portrait, and wired faction-specific civilian bloc portraits in `scripts/strategic/domestic_factions.gd`.
