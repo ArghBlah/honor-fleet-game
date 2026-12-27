@@ -5,6 +5,7 @@ class_name ShipSpriteLibrary
 extends RefCounted
 
 const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SPRITE_ROOT := "res://assets/ship_sprites/"
 const ROLL3D_ROOT := "res://assets/ship_sprites_3d/"
 const ROLL3D_COLS := 6
@@ -396,6 +397,25 @@ static func station_draw_dims(infra_kind: String, radius_px: float) -> Vector2:
 	return Vector2(max_side * (tw / max_dim), max_side * (th / max_dim))
 
 
+static func load_station_roll3d(infra_kind: String) -> Texture2D:
+	var key: String = "station"
+	match infra_kind.strip_edges().to_lower():
+		"fort":
+			key = "fort"
+		"shipyard":
+			key = "shipyard"
+		"depot":
+			key = "depot"
+		_:
+			key = "station"
+	var tex: Texture2D = _try_load_roll3d("stations/%s" % key)
+	if tex != null:
+		return tex
+	if key != "station":
+		return _try_load_roll3d("stations/station")
+	return null
+
+
 static func draw_station(
 	canvas: CanvasItem,
 	infra_kind: String,
@@ -406,11 +426,23 @@ static func draw_station(
 ) -> bool:
 	if canvas == null or radius_px <= 0.5:
 		return false
-	var tex: Texture2D = load_station_sprite(infra_kind)
-	if tex == null:
-		return false
-	var tw: float = float(tex.get_width())
-	var th: float = float(tex.get_height())
+	var use_roll3d: bool = (GameSettingsType.ship_render_mode() == "roll3d")
+	var roll_tex: Texture2D = load_station_roll3d(infra_kind) if use_roll3d else null
+	var src_rect := Rect2()
+	var tw: float = 0.0
+	var th: float = 0.0
+	var tex: Texture2D = null
+	if roll_tex != null:
+		tex = roll_tex
+		src_rect = roll3d_region_rect(roll_tex, 0.0)
+		tw = src_rect.size.x
+		th = src_rect.size.y
+	else:
+		tex = load_station_sprite(infra_kind)
+		if tex == null:
+			return false
+		tw = float(tex.get_width())
+		th = float(tex.get_height())
 	if tw <= 0.0 or th <= 0.0:
 		return false
 	var max_dim: float = maxf(tw, th)
@@ -426,9 +458,15 @@ static func draw_station(
 	var dest := Rect2(Vector2(-draw_w * 0.5, -draw_h * 0.5), Vector2(draw_w, draw_h))
 	var shadow_off := Vector2(-clampf(radius_px * 0.08, 2.0, 12.0), clampf(radius_px * 0.10, 2.5, 14.0))
 	canvas.draw_set_transform(center + shadow_off, rot_rad, Vector2.ONE)
-	canvas.draw_texture_rect(tex, dest, false, Color(0.0, 0.012, 0.022, 0.44 * mod.a))
+	if roll_tex != null:
+		canvas.draw_texture_rect_region(tex, dest, src_rect, Color(0.0, 0.012, 0.022, 0.44 * mod.a))
+	else:
+		canvas.draw_texture_rect(tex, dest, false, Color(0.0, 0.012, 0.022, 0.44 * mod.a))
 	canvas.draw_set_transform(center, rot_rad, Vector2.ONE)
-	canvas.draw_texture_rect(tex, dest, false, mod)
+	if roll_tex != null:
+		canvas.draw_texture_rect_region(tex, dest, src_rect, mod)
+	else:
+		canvas.draw_texture_rect(tex, dest, false, mod)
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	return true
 

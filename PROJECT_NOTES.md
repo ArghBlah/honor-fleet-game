@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 350 (**Build 350: Wave 6 Solarian League Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `350`).
+- Latest build: 351 (**Build 351: Wave 7 Final — Pirates, Merchants, Platforms & Orbital Stations 3D Roll Roster (`52/52` Complete)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `351`).
+
+### Build 351 — Wave 7 (Final): Pirates, Merchants, Platforms & Orbital Stations (`52/52` Complete)
+- Completed the 3D Roll-Sprite Roadmap (`52/52` — 100% coverage across all factions, merchants, platforms, and stations) via headless Blender Cycles builder and packer (`tools/blender_ships/wave7_pirates_stations_builder.py`, `tools/blender_ships/pack_wave7.py`), rendering and packing the final 10 36-frame (`6×6`, 10° step) `.webp` atlases: `pirates/{escort,cruiser,battlecruiser,station}`, `misc/{merchant,platform}`, and `stations/{depot,fort,shipyard,station}` grounded in their 2D reference sprites; added `ShipSpriteLibrary.load_station_roll3d()` and wired `draw_station()` (`scripts/ui/ship_sprite_library.gd`) so orbital depots, forts, shipyards, and command stations also render their 3D Cycles atlases in **`3D Roll`** mode.
 
 ### Build 350 — Wave 6 Solarian League Navy 7-Hull 3D Roll-Sprite Roster
 - Built the headless Blender Cycles CPU builder and atlas packer for the Solarian League Navy (`tools/blender_ships/solarian_wave6_builder.py`, `tools/blender_ships/pack_wave6.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Solarian League Navy hull classes (`assets/ship_sprites_3d/solarian/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `42/52` complete) using brushed platinum-silver titanium armor, ceremonial royal cobalt-navy blue racing stripes, burnished bronze-gold trim, curved crescent cruiser bow, 2×10 podnought bays, pearlescent white-silver & champagne-gold CLAC with twin glowing cyan impeller neck rings and open central through-deck flight trench, and a 3-ship swept-diamond *Valkyrie* LAC squadron grounded in Solarian 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"solarian"` / `"sln"` factions by `ShipSpriteLibrary`.
