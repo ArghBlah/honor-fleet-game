@@ -39,6 +39,9 @@ static func sanitize_token(raw: String) -> String:
 
 
 static func resolve_faction(ship: Dictionary, fallback_faction: String = "manticore") -> String:
+	var ov_fac: String = _normalize_navy_key(str(ship.get("faction_override", "")).strip_edges().to_lower())
+	if ov_fac != "":
+		return ov_fac
 	var data_raw = ship.get("data", {})
 	var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
 	var raw_navy: String = str(data_d.get("navy", ship.get("faction", ""))).strip_edges().to_lower()
@@ -74,6 +77,9 @@ static func _normalize_navy_key(raw: String) -> String:
 static func resolve_tier(ship: Dictionary, tons: int, is_disguised_qship: bool = false) -> String:
 	if is_disguised_qship:
 		return "merchant"
+	var ov_tier: String = sanitize_token(str(ship.get("tier_override", "")))
+	if ov_tier != "":
+		return ov_tier
 	if bool(ship.get("is_lac_squadron", false)):
 		return "lac"
 	if bool(ship.get("clac_carrier", false)):

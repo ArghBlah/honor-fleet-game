@@ -2,7 +2,7 @@
   "class_id": "astra",
   "name": "Astra",
   "navy": "PN",
-  "type": "AMC",
+  "type": "SD",
   "source": "Ship Book 1 p.29 SSD, 1905 PD",
   "point_value": 254,
   "hull_boxes": 473,

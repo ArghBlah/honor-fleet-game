@@ -96,7 +96,59 @@ func _initialize() -> void:
 	assert(absf(r_plan_hold - r_exec1) < 0.001, "Expected mid-roll angle to hold in plan, got %.2f vs %.2f" % [r_plan_hold, r_exec1])
 	mock_g.free()
 
-	print("[test_ship_3d_layer] PASS: All 52/52 .glb models loaded + planning/mouseover roll-freeze verified.")
+	# Build 357 regression checks:
+	# 1) Haven Astra SD must resolve to haven/waller.glb (not misc/merchant.glb)
+	var astra_f := FileAccess.open("res://data/pn/astra_pilot.json", FileAccess.READ)
+	assert(astra_f != null, "Missing res://data/pn/astra_pilot.json")
+	var astra_data: Variant = JSON.parse_string(astra_f.get_as_text())
+	astra_f.close()
+	assert(typeof(astra_data) == TYPE_DICTIONARY, "Failed to parse astra_pilot.json")
+	var astra_d: Dictionary = astra_data as Dictionary
+	assert(str(astra_d.get("type", "")) == "SD", "Expected Astra type SD, got %s" % str(astra_d.get("type", "")))
+	var astra_ship: Dictionary = {"data": astra_d, "faction": "haven"}
+	var astra_fac: String = ShipSpriteLibraryType.resolve_faction(astra_ship, "haven")
+	var astra_tier: String = ShipSpriteLibraryType.resolve_tier(astra_ship, 7579500, false)
+	var astra_glb: String = ShipSpriteLibraryType.resolve_model_path(astra_fac, astra_tier, "astra")
+	assert(astra_fac == "haven", "Expected Astra faction haven, got %s" % astra_fac)
+	assert(astra_tier == "waller", "Expected Astra tier waller, got %s" % astra_tier)
+	assert(astra_glb == "res://assets/ship_models/haven/waller.glb", "Expected Astra .glb haven/waller.glb, got %s" % astra_glb)
+
+	# 2) Quick Play 3D Asset Inspection Gallery must cover all 52/52 unique .glb models
+	var ScenarioDataType := preload("res://scripts/scenarios/scenario_data.gd")
+	var gallery_sc: Dictionary = {}
+	for sc_raw in ScenarioDataType.builtin_scenarios():
+		var sc_d: Dictionary = sc_raw as Dictionary
+		if str(sc_d.get("id", "")) == "asset_inspection_gallery":
+			gallery_sc = sc_d
+			break
+	assert(not gallery_sc.is_empty(), "Missing asset_inspection_gallery scenario in builtin_scenarios()")
+	var gal_fleet: Array = gallery_sc.get("friendly_fleet", []) as Array
+	var gal_ov: Array = (gallery_sc.get("ship_overrides", {}) as Dictionary).get("friendly", []) as Array
+	assert(gal_fleet.size() == 48, "Expected 48 friendly ships in gallery, got %d" % gal_fleet.size())
+	assert(gal_ov.size() == 48, "Expected 48 friendly ship overrides in gallery, got %d" % gal_ov.size())
+	var covered_glbs: Dictionary = {}
+	for ov_raw in gal_ov:
+		var ov: Dictionary = ov_raw as Dictionary
+		var sh_mock: Dictionary = {
+			"faction_override": str(ov.get("faction_override", "")),
+			"tier_override": str(ov.get("tier_override", "")),
+		}
+		var fac_k: String = ShipSpriteLibraryType.resolve_faction(sh_mock)
+		var tier_k: String = ShipSpriteLibraryType.resolve_tier(sh_mock, 500000, false)
+		var glb_k: String = ShipSpriteLibraryType.resolve_model_path(fac_k, tier_k)
+		assert(glb_k != "", "Gallery ship failed to resolve .glb: %s" % str(ov.get("name", "")))
+		covered_glbs[glb_k] = true
+	for t_raw in (gallery_sc.get("terrain", []) as Array):
+		var td: Dictionary = t_raw as Dictionary
+		if str(td.get("kind", "")) == "station":
+			var st_glb: String = ShipSpriteLibraryType.resolve_station_model_path(str(td.get("infra_kind", "station")))
+			assert(st_glb != "", "Gallery station failed to resolve .glb: %s" % str(td.get("name", "")))
+			covered_glbs[st_glb] = true
+	for ep in expected_paths:
+		assert(covered_glbs.has(ep), "asset_inspection_gallery missing .glb model: %s" % ep)
+	assert(covered_glbs.size() == 52, "Expected 52 unique .glb models in gallery, got %d" % covered_glbs.size())
+
+	print("[test_ship_3d_layer] PASS: All 52/52 .glb models loaded + roll-freeze + Astra SD fix + 52-asset Gallery verified.")
 	quit(0)
 
 

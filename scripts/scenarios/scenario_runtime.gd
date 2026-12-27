@@ -11,6 +11,7 @@ const StealthType = preload("res://scripts/combat/stealth.gd")
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 const INTERACT_RANGE := 22.0
 const STATION_DOCK_RANGE := 16.0
@@ -402,10 +403,12 @@ func _place_side_in_zones(ships: Array, zones: Array, auto_face: float, is_hosti
 		var s: Dictionary = ships[i]
 		var zi := int(dist[i]["zone_idx"])
 		var face := _zone_facing(zones[zi], auto_face)
-		s["pos"] = Vector2(dist[i]["pos"])
-		s["facing"] = face
-		s["plan_facing"] = face
-		(buckets[zi] as Array).append(s)
+		if not bool(s.get("scenario_fixed_pos", false)):
+			s["pos"] = Vector2(dist[i]["pos"])
+			(buckets[zi] as Array).append(s)
+		if not bool(s.get("scenario_fixed_facing", false)):
+			s["facing"] = face
+			s["plan_facing"] = face
 	# Rebuild formations locally inside each zone that holds 2+ ships (solo zone ships stay free).
 	if form_type != "none":
 		for zi in range(buckets.size()):
@@ -495,6 +498,22 @@ func _apply_side_overrides(ships: Array, ov_list: Array) -> void:
 					"known": not g._is_hostile(s),
 					"casualty": "",
 				}
+		var pos_v: Variant = ov.get("pos", null)
+		if typeof(pos_v) == TYPE_DICTIONARY:
+			var pos_d: Dictionary = pos_v as Dictionary
+			s["pos"] = Vector2(float(pos_d.get("x", 0.0)), float(pos_d.get("y", 0.0)))
+			s["scenario_fixed_pos"] = true
+		if ov.has("facing_deg"):
+			var f_rad: float = deg_to_rad(float(ov.get("facing_deg", 0.0)))
+			s["facing"] = f_rad
+			s["plan_facing"] = f_rad
+			s["scenario_fixed_facing"] = true
+		var ov_fac := str(ov.get("faction_override", "")).strip_edges()
+		if ov_fac != "":
+			s["faction_override"] = ov_fac
+		var ov_tier := str(ov.get("tier_override", "")).strip_edges()
+		if ov_tier != "":
+			s["tier_override"] = ov_tier
 
 
 func _zones_centroid(zones: Array, fallback: Vector2) -> Vector2:
@@ -1532,6 +1551,15 @@ func _fail_obj(obj: Dictionary, reason: String) -> void:
 
 # ---------- Map Drawing (Elliptical Terrain, Reinforcements, Traders, Objectives HUD) ----------
 
+func _draw_station_visual(tex_kind: String, c: Vector2, sr: float, tint_col: Color) -> bool:
+	if GameSettingsType.ship_render_mode() == "roll3d" and g != null and g.vector_vfx != null and g.vector_vfx.ship_3d_layer != null and bool(g.vector_vfx.ship_3d_layer.visible):
+		var st_m3d_path: String = ShipSpriteLibraryType.resolve_station_model_path(tex_kind)
+		if st_m3d_path != "":
+			if g.vector_vfx.ship_3d_layer.add_ship(st_m3d_path, c, 0.0, 0.0, sr * 2.0, 1.0, 0.0):
+				return true
+	return ShipSpriteLibraryType.draw_station(g, tex_kind, c, sr, tint_col, 0.0)
+
+
 func _draw_station_label(c: Vector2, half_h: float, label_txt: String, col: Color, font: Font) -> void:
 	var txt_sz: Vector2 = font.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
 	var pad_x: float = 6.0
@@ -1697,7 +1725,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 					var lbl_half_h: float = (st_dims.y * 0.5) if st_dims.y > 0.5 else sr
 					if ikind == "shipyard":
 						var y_col := Color(0.98, 0.82, 0.34, 0.96) if o_side != "hostile" else Color(1.0, 0.56, 0.32, 0.96)
-						var drew_y: bool = ShipSpriteLibraryType.draw_station(g, "shipyard", c, sr, y_col, 0.0)
+						var drew_y: bool = _draw_station_visual("shipyard", c, sr, y_col)
 						if drew_y:
 							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(y_col.r, y_col.g, y_col.b, ring_a), 1.2, true)
 						else:
@@ -1708,7 +1736,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						_draw_station_label(c, lbl_half_h, "SHIPYARD: %s" % str(t_item["name"]), y_col, font)
 					elif ikind == "depot":
 						var d_col := Color(0.34, 0.94, 0.64, 0.95) if o_side != "hostile" else Color(1.0, 0.58, 0.36, 0.95)
-						var drew_d: bool = ShipSpriteLibraryType.draw_station(g, "depot", c, sr, d_col, 0.0)
+						var drew_d: bool = _draw_station_visual("depot", c, sr, d_col)
 						if drew_d:
 							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(d_col.r, d_col.g, d_col.b, ring_a), 1.2, true)
 						else:
@@ -1720,7 +1748,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						var f_col := Color(0.45, 0.92, 1.0, 0.98) if o_side == "friendly" else (Color(1.0, 0.45, 0.36, 0.98) if o_side == "hostile" else Color(0.76, 0.86, 0.96, 0.92))
 						if is_f:
 							f_col = Color(0.88, 0.45, 0.88, 0.92)
-						var drew_f: bool = ShipSpriteLibraryType.draw_station(g, "fort", c, sr, f_col, 0.0)
+						var drew_f: bool = _draw_station_visual("fort", c, sr, f_col)
 						if drew_f:
 							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(f_col.r, f_col.g, f_col.b, ring_a * 1.15), 1.4, true)
 						else:
@@ -1735,7 +1763,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						_draw_station_label(c, lbl_half_h, f_tag, f_col, font)
 					elif ikind == "claim_station":
 						var c_col := Color(0.42, 0.94, 0.98, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
-						var drew_c: bool = ShipSpriteLibraryType.draw_station(g, "station", c, sr, c_col, 0.0)
+						var drew_c: bool = _draw_station_visual("station", c, sr, c_col)
 						if drew_c:
 							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(c_col.r, c_col.g, c_col.b, ring_a), 1.2, true)
 						else:
@@ -1745,7 +1773,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						_draw_station_label(c, lbl_half_h, "CLAIM STATION: %s" % str(t_item["name"]), c_col, font)
 					else:
 						var st_col := Color(0.72, 0.96, 1.0, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
-						var drew_s: bool = ShipSpriteLibraryType.draw_station(g, "station", c, sr, st_col, 0.0)
+						var drew_s: bool = _draw_station_visual("station", c, sr, st_col)
 						if drew_s:
 							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(st_col.r, st_col.g, st_col.b, ring_a), 1.2, true)
 						else:
