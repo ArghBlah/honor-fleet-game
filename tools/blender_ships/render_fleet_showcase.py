@@ -169,7 +169,7 @@ def compose_sheets_pil():
 
     _compose_grid(
         navy_tiles, cols=7, rows=6,
-        title="HONOR OF THE FLEET — BUILD 355: 6 MAJOR NAVIES (42/52 REAL-TIME 3D .GLB MODELS)",
+        title="HONOR OF THE FLEET — BUILD 356: 6 MAJOR NAVIES — INTRO-PAINTING REDESIGN (42/52 MODELS)",
         subtitle="Sculpted Honorverse Faceted Hulls • ~55/45 PBR Livery • Continuous Real-Time Roll in Godot 4.8",
         out_path=os.path.join(DOCS_DIR, "fleet_3d_showcase_navies.png"),
         tile_w=340, tile_h=200,
@@ -181,7 +181,7 @@ def compose_sheets_pil():
 
     _compose_grid(
         special_tiles, cols=5, rows=2,
-        title="HONOR OF THE FLEET — BUILD 355: PIRATES, MERCHANTS & ORBITAL STATIONS (10/52 MODELS)",
+        title="HONOR OF THE FLEET — BUILD 356: PIRATES, MERCHANTS & ORBITAL STATIONS (10/52 MODELS)",
         subtitle="Pirates (4) • Commercial Freighter & Missile Platform (2) • Orbital Stations, Depot, Shipyard & Battle Fort (4)",
         out_path=os.path.join(DOCS_DIR, "fleet_3d_showcase_pirates_stations.png"),
         tile_w=380, tile_h=240,

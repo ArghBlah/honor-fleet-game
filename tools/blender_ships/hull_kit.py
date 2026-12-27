@@ -116,7 +116,7 @@ def build_faction_palette(faction_key):
             "gold":            ("#D89E28", 0.65, 0.34),  # Ochre-Yellow hazard & bronze trim
             "emit_impeller":   ("#5CE8B8", "#48E0AC", 2.6),  # Seafoam-Mint impeller drums
             "emit_bridge":     ("#FFCC55", "#FFBE3B", 2.3),
-            "emit_thruster":   ("#66E8C4", "#50DEB8", 2.0),
+            "emit_thruster":   ("#FF9E38", "#FF8820", 2.5),  # Glowing amber-orange twin stern bells (intro painting)
         },
         "grayson": {
             "prefix": "GSN",
@@ -511,6 +511,277 @@ def create_turret_barbette(name, pos, radius, height, mat_body, mat_barrel, mat_
     bpy.context.collection.objects.link(obj)
     _apply_crisp_shading(obj, 30.0)
     return obj
+
+
+def create_thruster_pod_cluster(name, x_rear, length, pod_radius, offsets_yz,
+                                mat_body, mat_glow, mat_slots, n_sides=10):
+    """Creates a cluster of cylindrical/faceted stern thruster pods with recessed glowing bells."""
+    objs = []
+    for idx, (oy, oz) in enumerate(offsets_yz):
+        stations = [
+            {"x": x_rear - length, "profile": chamfered_ring_profile(n_sides, pod_radius * 0.92, pod_radius * 0.92, 0.12), "band_mat": "gunmetal", "cap_mat": mat_glow},
+            {"x": x_rear - length * 0.84, "profile": chamfered_ring_profile(n_sides, pod_radius * 1.04, pod_radius * 1.04, 0.14), "band_mat": "gunmetal"},
+            {"x": x_rear - length * 0.65, "profile": chamfered_ring_profile(n_sides, pod_radius * 1.00, pod_radius * 1.00, 0.14), "band_mat": mat_body},
+            {"x": x_rear - length * 0.15, "profile": chamfered_ring_profile(n_sides, pod_radius * 0.96, pod_radius * 0.96, 0.14), "band_mat": mat_body},
+            {"x": x_rear, "profile": chamfered_ring_profile(n_sides, pod_radius * 0.78, pod_radius * 0.78, 0.12), "band_mat": mat_body},
+        ]
+        for st in stations:
+            st["profile"] = [(y + oy, z + oz) for (y, z) in st["profile"]]
+        pod = create_lofted_mesh(f"{name}_{idx}", stations, mat_slots, cap_ends=True, smooth_angle_deg=32.0)
+        objs.append(pod)
+    return objs
+
+
+def create_open_annular_shroud(name, x_center, width, outer_ry, outer_rz, thickness,
+                               mat_ring, mat_trim, mat_glow, mat_slots, n_seg=16):
+    """Creates the iconic Andermani open circular/oval stern impeller shroud + 4 radial struts."""
+    objs = []
+    chord_scale = 1.08
+    for i in range(n_seg):
+        a0 = (2.0 * math.pi * i) / n_seg
+        a1 = (2.0 * math.pi * (i + 1)) / n_seg
+        am = 0.5 * (a0 + a1)
+        p0 = Vector((0.0, math.cos(a0) * outer_ry, math.sin(a0) * outer_rz))
+        p1 = Vector((0.0, math.cos(a1) * outer_ry, math.sin(a1) * outer_rz))
+        chord = (p1 - p0).length * chord_scale
+        cy = math.cos(am) * outer_ry
+        cz = math.sin(am) * outer_rz
+        tang = (p1 - p0).normalized()
+        rot_x = math.atan2(tang.z, tang.y)
+        seg = create_beveled_armor_module(
+            f"{name}_Seg_{i}",
+            center=(x_center, cy, cz),
+            size=(width, chord, thickness),
+            mat_top=mat_ring, mat_side=mat_trim, mat_slots=mat_slots,
+            bevel_width=min(0.018, thickness * 0.22), taper_top=0.88, taper_bow=0.96,
+            rot_euler=(rot_x, 0.0, 0.0),
+        )
+        objs.append(seg)
+        in_y = math.cos(am) * (outer_ry - thickness * 0.55)
+        in_z = math.sin(am) * (outer_rz - thickness * 0.55)
+        glow = create_beveled_armor_module(
+            f"{name}_Glow_{i}",
+            center=(x_center, in_y, in_z),
+            size=(width * 0.48, chord * 0.96, thickness * 0.24),
+            mat_top=mat_glow, mat_side=mat_glow, mat_slots=mat_slots,
+            bevel_width=0.004, taper_top=0.95, taper_bow=1.0,
+            rot_euler=(rot_x, 0.0, 0.0),
+        )
+        objs.append(glow)
+
+    for ang_deg in (0, 90, 180, 270):
+        rad = math.radians(ang_deg)
+        span = outer_ry if ang_deg in (0, 180) else outer_rz
+        sy = math.cos(rad) * (span * 0.55)
+        sz = math.sin(rad) * (span * 0.55)
+        strut = create_beveled_armor_module(
+            f"{name}_Strut_{ang_deg}",
+            center=(x_center, sy, sz),
+            size=(width * 0.62, span * 0.72, thickness * 0.42),
+            mat_top=mat_trim, mat_side="gunmetal", mat_slots=mat_slots,
+            bevel_width=0.010, taper_top=0.84, taper_bow=0.90,
+            rot_euler=(rad, 0.0, 0.0),
+        )
+        objs.append(strut)
+    return objs
+
+
+def create_aft_conning_tower(name, x_center, z_base, scale, mat_main, mat_trim, mat_white,
+                             mat_slots, style="naval_island"):
+    """Creates a stepped aft-dorsal naval conning tower / bridge island with twin masts."""
+    objs = []
+    if style == "industrial_tower":
+        h1, h2, h3 = 0.24 * scale, 0.22 * scale, 0.14 * scale
+        objs.append(create_beveled_armor_module(
+            f"{name}_Base", (x_center, 0.0, z_base + h1 * 0.5),
+            (1.18 * scale, 0.62 * scale, h1), mat_white, mat_main, mat_slots,
+            bevel_width=0.022, taper_top=0.82, taper_bow=0.84,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Mid", (x_center + 0.06 * scale, 0.0, z_base + h1 + h2 * 0.45),
+            (0.76 * scale, 0.48 * scale, h2), mat_main, mat_trim, mat_slots,
+            bevel_width=0.018, taper_top=0.80, taper_bow=0.82,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Bridge", (x_center + 0.12 * scale, 0.0, z_base + h1 + h2 + h3 * 0.38),
+            (0.48 * scale, 0.44 * scale, h3), mat_trim, mat_main, mat_slots,
+            bevel_width=0.012, taper_top=0.84, taper_bow=0.86,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Viewport", (x_center + 0.34 * scale, 0.0, z_base + h1 + h2 + h3 * 0.40),
+            (0.10 * scale, 0.34 * scale, 0.055 * scale), "emit_bridge", "emit_bridge", mat_slots,
+            bevel_width=0.004, taper_top=0.92, taper_bow=0.90,
+        ))
+        top_z = z_base + h1 + h2 + h3 * 0.82
+        objs.append(create_beveled_armor_module(
+            f"{name}_Rangefinder", (x_center + 0.08 * scale, 0.0, top_z + 0.05 * scale),
+            (0.10 * scale, 0.56 * scale, 0.055 * scale), "gunmetal", "gold", mat_slots,
+            bevel_width=0.006, taper_top=0.86, taper_bow=0.90,
+        ))
+        for mi, mx in enumerate((-0.14 * scale, 0.06 * scale)):
+            mh = (0.34 if mi == 0 else 0.24) * scale
+            objs.append(create_beveled_armor_module(
+                f"{name}_Mast_{mi}", (x_center + mx, 0.0, top_z + mh * 0.5),
+                (0.055 * scale, 0.055 * scale, mh), "gunmetal", "gunmetal", mat_slots,
+                bevel_width=0.005, taper_top=0.55, taper_bow=0.80,
+            ))
+    elif style == "imperial_sloped":
+        h1, h2 = 0.18 * scale, 0.14 * scale
+        objs.append(create_beveled_armor_module(
+            f"{name}_Base", (x_center, 0.0, z_base + h1 * 0.48),
+            (1.42 * scale, 0.56 * scale, h1), mat_white, mat_main, mat_slots,
+            bevel_width=0.022, taper_top=0.72, taper_bow=0.68,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Bridge", (x_center + 0.14 * scale, 0.0, z_base + h1 + h2 * 0.42),
+            (0.74 * scale, 0.36 * scale, h2), mat_main, mat_trim, mat_slots,
+            bevel_width=0.014, taper_top=0.70, taper_bow=0.66,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Viewport", (x_center + 0.46 * scale, 0.0, z_base + h1 + h2 * 0.45),
+            (0.11 * scale, 0.24 * scale, 0.048 * scale), "emit_bridge", "emit_bridge", mat_slots,
+            bevel_width=0.004, taper_top=0.90, taper_bow=0.85,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_GoldCrest", (x_center + 0.08 * scale, 0.0, z_base + h1 + h2 * 0.92),
+            (0.48 * scale, 0.10 * scale, 0.032 * scale), "gold", "gold", mat_slots,
+            bevel_width=0.004, taper_top=0.80, taper_bow=0.80,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Mast", (x_center - 0.18 * scale, 0.0, z_base + h1 + h2 + 0.14 * scale),
+            (0.06 * scale, 0.05 * scale, 0.30 * scale), "gunmetal", "gold", mat_slots,
+            bevel_width=0.005, taper_top=0.52, taper_bow=0.75,
+        ))
+    elif style == "frontier_stepped":
+        h1, h2 = 0.22 * scale, 0.16 * scale
+        objs.append(create_beveled_armor_module(
+            f"{name}_Base", (x_center, 0.0, z_base + h1 * 0.48),
+            (1.12 * scale, 0.58 * scale, h1), mat_trim, mat_main, mat_slots,
+            bevel_width=0.020, taper_top=0.78, taper_bow=0.76,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Bridge", (x_center + 0.10 * scale, 0.0, z_base + h1 + h2 * 0.44),
+            (0.62 * scale, 0.40 * scale, h2), "gunmetal", mat_trim, mat_slots,
+            bevel_width=0.014, taper_top=0.76, taper_bow=0.74,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Viewport", (x_center + 0.36 * scale, 0.0, z_base + h1 + h2 * 0.46),
+            (0.10 * scale, 0.28 * scale, 0.050 * scale), "emit_bridge", "emit_bridge", mat_slots,
+            bevel_width=0.004, taper_top=0.90, taper_bow=0.85,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_SensorMast", (x_center - 0.16 * scale, 0.10 * scale, z_base + h1 + h2 + 0.18 * scale),
+            (0.07 * scale, 0.07 * scale, 0.38 * scale), "gunmetal", "gold", mat_slots,
+            bevel_width=0.006, taper_top=0.55, taper_bow=0.78,
+        ))
+    else:
+        h1, h2, h3 = 0.22 * scale, 0.18 * scale, 0.12 * scale
+        objs.append(create_beveled_armor_module(
+            f"{name}_Base", (x_center, 0.0, z_base + h1 * 0.48),
+            (1.24 * scale, 0.56 * scale, h1), mat_white, mat_main, mat_slots,
+            bevel_width=0.022, taper_top=0.74, taper_bow=0.70,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Mid", (x_center + 0.08 * scale, 0.0, z_base + h1 + h2 * 0.44),
+            (0.78 * scale, 0.40 * scale, h2), mat_main, mat_trim, mat_slots,
+            bevel_width=0.016, taper_top=0.72, taper_bow=0.68,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Crown", (x_center + 0.14 * scale, 0.0, z_base + h1 + h2 + h3 * 0.36),
+            (0.46 * scale, 0.30 * scale, h3), mat_white, mat_main, mat_slots,
+            bevel_width=0.012, taper_top=0.72, taper_bow=0.66,
+        ))
+        objs.append(create_beveled_armor_module(
+            f"{name}_Viewport", (x_center + 0.36 * scale, 0.0, z_base + h1 + h2 + h3 * 0.36),
+            (0.11 * scale, 0.24 * scale, 0.052 * scale), "emit_bridge", "emit_bridge", mat_slots,
+            bevel_width=0.004, taper_top=0.90, taper_bow=0.85,
+        ))
+        top_z = z_base + h1 + h2 + h3 * 0.80
+        objs.append(create_beveled_armor_module(
+            f"{name}_GoldCrest", (x_center + 0.04 * scale, 0.0, top_z + 0.025 * scale),
+            (0.40 * scale, 0.10 * scale, 0.036 * scale), "gold", "gold", mat_slots,
+            bevel_width=0.005, taper_top=0.80, taper_bow=0.80,
+        ))
+        for mi, mx in enumerate((-0.18 * scale, 0.02 * scale)):
+            mh = (0.34 if mi == 0 else 0.24) * scale
+            objs.append(create_beveled_armor_module(
+                f"{name}_Mast_{mi}", (x_center + mx, 0.0, top_z + mh * 0.5),
+                (0.05 * scale, 0.045 * scale, mh), "gunmetal", "gold", mat_slots,
+                bevel_width=0.004, taper_top=0.50, taper_bow=0.76,
+            ))
+    return objs
+
+
+def create_gold_prow_medallion(name, x_center, z_top, rx, ry, thickness,
+                               mat_gold, mat_trim, mat_slots):
+    """Creates an ornate beveled octagonal/diamond gold-brass prow medallion (Manticore intro cue)."""
+    objs = []
+    objs.append(create_beveled_armor_module(
+        f"{name}_Bezel",
+        center=(x_center, 0.0, z_top + thickness * 0.45),
+        size=(rx * 1.45, ry * 1.45, thickness),
+        mat_top=mat_gold, mat_side=mat_trim, mat_slots=mat_slots,
+        bevel_width=min(0.015, thickness * 0.30), taper_top=0.78, taper_bow=1.0,
+        rot_euler=(0.0, 0.0, math.radians(45.0)),
+    ))
+    objs.append(create_beveled_armor_module(
+        f"{name}_Boss",
+        center=(x_center, 0.0, z_top + thickness * 1.05),
+        size=(rx * 0.72, ry * 0.72, thickness * 0.55),
+        mat_top=mat_trim, mat_side=mat_gold, mat_slots=mat_slots,
+        bevel_width=min(0.010, thickness * 0.25), taper_top=0.72, taper_bow=1.0,
+        rot_euler=(0.0, 0.0, math.radians(45.0)),
+    ))
+    return objs
+
+
+def create_trapezoidal_wing_sponson(name, x_aft, x_fwd, y_root, y_tip, z_center, thickness,
+                                    mat_top, mat_side, mat_slots, mirror_y=True):
+    """Creates swept-back armored trapezoidal mid-hull wing sponsons (Silesia intro painting cue)."""
+    objs = []
+    y_signs = (-1.0, 1.0) if mirror_y else (1.0,)
+    mat_keys = list(mat_slots.keys())
+    idx_top = mat_keys.index(mat_top)
+    idx_side = mat_keys.index(mat_side)
+    for ys in y_signs:
+        bm = bmesh.new()
+        ht = thickness * 0.5
+        ht_tip = thickness * 0.34
+        chord = x_fwd - x_aft
+        tip_fwd = x_fwd - chord * 0.36
+        tip_aft = x_aft - chord * 0.14
+        b0 = bm.verts.new((x_aft,   ys * y_root, z_center - ht))
+        b1 = bm.verts.new((x_fwd,   ys * y_root, z_center - ht))
+        b2 = bm.verts.new((tip_fwd, ys * y_tip,  z_center - ht_tip))
+        b3 = bm.verts.new((tip_aft, ys * y_tip,  z_center - ht_tip))
+        t0 = bm.verts.new((x_aft + 0.06,   ys * y_root, z_center + ht))
+        t1 = bm.verts.new((x_fwd - 0.08,   ys * y_root, z_center + ht))
+        t2 = bm.verts.new((tip_fwd - 0.06, ys * y_tip,  z_center + ht_tip))
+        t3 = bm.verts.new((tip_aft + 0.05, ys * y_tip,  z_center + ht_tip))
+
+        bm.faces.new((b0, b3, b2, b1))
+        bm.faces.new((t0, t1, t2, t3))
+        bm.faces.new((b0, b1, t1, t0))
+        bm.faces.new((b1, b2, t2, t1))
+        bm.faces.new((b2, b3, t3, t2))
+        bm.faces.new((b3, b0, t0, t3))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bmesh.ops.bevel(
+            bm, geom=list(bm.edges), offset=min(0.025, thickness * 0.18),
+            segments=1, profile=0.5, affect='EDGES', clamp_overlap=True,
+        )
+        for f in bm.faces:
+            f.material_index = idx_top if abs(f.normal.z) > 0.55 else idx_side
+        mesh = bpy.data.meshes.new(f"{name}_{int(ys)}")
+        bm.to_mesh(mesh)
+        bm.free()
+        for k in mat_keys:
+            mesh.materials.append(mat_slots[k])
+        obj = bpy.data.objects.new(f"{name}_{int(ys)}", mesh)
+        bpy.context.collection.objects.link(obj)
+        _apply_crisp_shading(obj, 30.0)
+        objs.append(obj)
+    return objs
 
 
 def _apply_crisp_shading(obj, angle_deg=32.0):

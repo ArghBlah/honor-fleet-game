@@ -33,54 +33,54 @@ import hull_kit as hk
 
 MODELS_ROOT = os.path.join(REPO_ROOT, "assets", "ship_models")
 
-# Per-faction architectural DNA (silhouette, hull sides, chine sharpness, fin/bridge style)
+# Per-faction architectural DNA (silhouette, hull sides, chine sharpness, intro-painting style)
 FACTION_ARCH = {
     "manticore": {
         "n_sides": 14,
         "beam_scale": 1.00,
-        "depth_scale": 1.00,
-        "bow_flare": 1.06,
-        "aft_flare": 0.96,
-        "chine_flat": 0.18,
-        "ridge": 0.04,
+        "depth_scale": 0.98,
+        "bow_flare": 1.18,
+        "aft_flare": 0.92,
+        "chine_flat": 0.16,
+        "ridge": 0.05,
         "style": "royal_sleek",
     },
     "haven": {
-        "n_sides": 10,
+        "n_sides": 8,
         "beam_scale": 1.14,
-        "depth_scale": 1.10,
-        "bow_flare": 1.02,
-        "aft_flare": 1.08,
-        "chine_flat": 0.24,
+        "depth_scale": 1.08,
+        "bow_flare": 1.08,
+        "aft_flare": 1.06,
+        "chine_flat": 0.26,
         "ridge": 0.02,
         "style": "republican_heavy",
     },
     "andermani": {
-        "n_sides": 8,
-        "beam_scale": 0.96,
-        "depth_scale": 1.04,
-        "bow_flare": 1.12,
-        "aft_flare": 0.94,
-        "chine_flat": 0.12,
-        "ridge": 0.07,
+        "n_sides": 14,
+        "beam_scale": 0.98,
+        "depth_scale": 0.96,
+        "bow_flare": 1.24,
+        "aft_flare": 0.86,
+        "chine_flat": 0.10,
+        "ridge": 0.03,
         "style": "imperial_angular",
     },
     "silesia": {
-        "n_sides": 10,
+        "n_sides": 8,
         "beam_scale": 1.08,
-        "depth_scale": 1.02,
-        "bow_flare": 0.95,
-        "aft_flare": 1.04,
-        "chine_flat": 0.22,
-        "ridge": 0.03,
+        "depth_scale": 1.00,
+        "bow_flare": 0.82,
+        "aft_flare": 1.02,
+        "chine_flat": 0.24,
+        "ridge": 0.04,
         "style": "frontier_modular",
     },
     "grayson": {
         "n_sides": 16,
         "beam_scale": 1.04,
         "depth_scale": 0.96,
-        "bow_flare": 1.08,
-        "aft_flare": 0.95,
+        "bow_flare": 1.10,
+        "aft_flare": 0.94,
         "chine_flat": 0.16,
         "ridge": 0.05,
         "style": "steadholder_shielded",
@@ -89,8 +89,8 @@ FACTION_ARCH = {
         "n_sides": 16,
         "beam_scale": 1.02,
         "depth_scale": 0.94,
-        "bow_flare": 1.14,
-        "aft_flare": 1.06,
+        "bow_flare": 1.16,
+        "aft_flare": 1.04,
         "chine_flat": 0.14,
         "ridge": 0.05,
         "style": "league_ceremonial",
@@ -99,9 +99,9 @@ FACTION_ARCH = {
         "n_sides": 8,
         "beam_scale": 1.06,
         "depth_scale": 1.00,
-        "bow_flare": 0.98,
-        "aft_flare": 1.05,
-        "chine_flat": 0.20,
+        "bow_flare": 0.94,
+        "aft_flare": 1.04,
+        "chine_flat": 0.22,
         "ridge": 0.03,
         "style": "corsair_kitbash",
     },
@@ -114,42 +114,42 @@ CLASS_SPECS = {
         "ry_bow": 0.60, "rz_bow": 0.42,
         "ry_aft": 0.54, "rz_aft": 0.39,
         "casemates": 3, "impeller_pairs": 1, "turrets": 2,
-        "citadel_scale": 0.72, "fin_span": 0.32,
+        "citadel_scale": 0.76, "fin_span": 0.32,
     },
     "cruiser": {
         "ry_mid": 0.45, "rz_mid": 0.35,
         "ry_bow": 0.78, "rz_bow": 0.52,
         "ry_aft": 0.69, "rz_aft": 0.48,
         "casemates": 4, "impeller_pairs": 2, "turrets": 2,
-        "citadel_scale": 0.86, "fin_span": 0.36,
+        "citadel_scale": 0.90, "fin_span": 0.36,
     },
     "battlecruiser": {
         "ry_mid": 0.50, "rz_mid": 0.39,
         "ry_bow": 0.89, "rz_bow": 0.60,
         "ry_aft": 0.78, "rz_aft": 0.54,
         "casemates": 5, "impeller_pairs": 2, "turrets": 3,
-        "citadel_scale": 0.95, "fin_span": 0.40,
+        "citadel_scale": 0.98, "fin_span": 0.40,
     },
     "waller": {
         "ry_mid": 0.67, "rz_mid": 0.52,
         "ry_bow": 1.06, "rz_bow": 0.74,
         "ry_aft": 0.96, "rz_aft": 0.68,
         "casemates": 6, "impeller_pairs": 2, "turrets": 4,
-        "citadel_scale": 1.12, "fin_span": 0.42,
+        "citadel_scale": 1.14, "fin_span": 0.42,
     },
     "podnought": {
         "ry_mid": 0.66, "rz_mid": 0.50,
         "ry_bow": 1.07, "rz_bow": 0.74,
         "ry_aft": 0.94, "rz_aft": 0.67,
         "casemates": 5, "impeller_pairs": 2, "turrets": 4,
-        "citadel_scale": 1.08, "fin_span": 0.42,
+        "citadel_scale": 1.10, "fin_span": 0.42,
     },
     "clac": {
         "ry_mid": 0.76, "rz_mid": 0.58,
         "ry_bow": 1.02, "rz_bow": 0.72,
         "ry_aft": 0.98, "rz_aft": 0.70,
         "casemates": 4, "impeller_pairs": 2, "turrets": 3,
-        "citadel_scale": 1.05, "fin_span": 0.38,
+        "citadel_scale": 1.06, "fin_span": 0.38,
     },
     "lac": {
         "ry_mid": 0.62, "rz_mid": 0.36,
@@ -187,11 +187,9 @@ def build_lac(faction_key):
     ]
     hk.create_lofted_mesh(f"{faction_key}_LAC_Hull", stations, pal, cap_ends=True, smooth_angle_deg=30.0)
 
-    # Recessed aft & fore impeller rings
     hk.create_recessed_impeller_ring("LAC_Imp_Aft", -2.18, 0.18, 0.90 * bs, 0.47 * ds, pal, n_sides=n)
     hk.create_recessed_impeller_ring("LAC_Imp_Fwd", 1.80, 0.14, 0.60 * bs, 0.33 * ds, pal, n_sides=n)
 
-    # Dorsal cockpit / sensor spine
     hk.create_beveled_armor_module(
         "LAC_Cockpit_Base",
         center=(0.15, 0.0, 0.44 * ds),
@@ -206,8 +204,6 @@ def build_lac(faction_key):
         mat_top="emit_bridge", mat_side="gunmetal", mat_slots=pal,
         bevel_width=0.014, taper_top=0.72, taper_bow=0.65,
     )
-
-    # Forward spinal graser / missile lance barrel
     hk.create_beveled_armor_module(
         "LAC_SpinalLance",
         center=(2.60, 0.0, 0.0),
@@ -216,12 +212,10 @@ def build_lac(faction_key):
         bevel_width=0.015, taper_top=0.80, taper_bow=0.72,
     )
 
-    # Faction-specific swept delta wings & gun pods
     wing_span = 0.88 if style in ("royal_sleek", "imperial_angular", "league_ceremonial") else 0.72
     hk.create_swept_fin("LAC_DeltaWing", -2.45, 0.65, 0.72 * bs, 0.0, wing_span, 0.0, 0.09, "paint_primary", pal, mirror_y=True, mirror_z=False)
     hk.create_swept_fin("LAC_TailFin", -2.85, -1.45, 0.0, 0.38 * ds, 0.0, 0.42, 0.07, "hull_white", pal, mirror_y=False, mirror_z=True)
 
-    # Twin wing-root ordnance pods
     for ys in (-1.0, 1.0):
         hk.create_beveled_armor_module(
             f"LAC_WeaponPod_{int(ys)}",
@@ -231,12 +225,19 @@ def build_lac(faction_key):
             bevel_width=0.020, taper_top=0.76, taper_bow=0.70,
         )
 
+    # Twin compact stern thruster pods on LAC
+    hk.create_thruster_pod_cluster(
+        "LAC_Thrusters", -3.00, 0.52, 0.20 * bs,
+        [(-0.24 * bs, 0.0), (0.24 * bs, 0.0)],
+        "paint_secondary", "emit_thruster", pal, n_sides=8,
+    )
+
     out_path = os.path.join(MODELS_ROOT, faction_key, "lac.glb")
     return hk.finalize_and_export_glb(out_path, ship_name=f"{faction_key.upper()}_LAC")
 
 
 def build_warship(faction_key, tier_key):
-    """Builds a faction-differentiated Honorverse warship (escort, cruiser, BC, waller, podnought, clac)."""
+    """Builds an intro-painting-faithful Honorverse warship (escort..clac) per faction."""
     if tier_key == "lac":
         return build_lac(faction_key)
 
@@ -261,44 +262,150 @@ def build_warship(faction_key, tier_key):
     ry_aft = spec["ry_aft"] * bs * af
     rz_aft = spec["rz_aft"] * ds * (0.5 + 0.5 * af)
 
-    # Clean sweeping naval color-blocking tuned to ~55% paint / ~45% whitespace:
-    # Bold painted hammerheads, spine strakes, & broadside belts framing crisp white/pearl midship decks
     mid_flank = "hull_white" if style in ("league_ceremonial", "republican_heavy") else "hull_pearl"
 
-    # Build sculpted multi-station dumbbell spindle (-5.00 stern to +5.25 prow)
-    stations = [
-        {"x": -5.00, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.36, rz_aft * 0.38, cf * 0.8), "band_mat": "gunmetal", "cap_mat": "emit_thruster"},
-        {"x": -4.68, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.68, rz_aft * 0.68, cf), "band_mat": "paint_secondary"},
-        {"x": -4.28, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.94, rz_aft * 0.94, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
-        {"x": -3.78, "profile": hk.chamfered_ring_profile(n, ry_aft * 1.00, rz_aft * 1.00, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
-        {"x": -3.38, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.88, rz_aft * 0.88, cf, rd * 0.8), "band_mat": "hull_white"},
-        {"x": -3.14, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.15, rz_mid * 1.12, cf * 0.9, rd * 0.7), "band_mat": "gold"},
-        {"x": -3.05, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.09, rz_mid * 1.06, cf * 0.9, rd * 0.7), "band_mat": "hull_white"},
-        {"x": -2.42, "profile": hk.chamfered_ring_profile(n, ry_mid * 0.96, rz_mid * 0.96, cf, rd * 0.8), "band_mat": "hull_white", "flank_mat": mid_flank},
-        {"x": -1.45, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.00, rz_mid * 1.00, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
-        {"x": -0.45, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.02, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
-        {"x": 0.55,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.02, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
-        {"x": 1.55,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.00, rz_mid * 1.00, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
-        {"x": 2.45,  "profile": hk.chamfered_ring_profile(n, ry_mid * 0.99, rz_mid * 0.99, cf, rd * 0.8), "band_mat": "hull_white", "flank_mat": mid_flank},
-        {"x": 3.00,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.77, rz_bow * 0.80, cf, rd * 0.8), "band_mat": "gold"},
-        {"x": 3.10,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.82, rz_bow * 0.84, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
-        {"x": 3.60,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.98, rz_bow * 0.98, cf * 1.1, rd * 1.2), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
-        {"x": 4.18,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.00, rz_bow * 0.98, cf * 1.1, rd * 1.2), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
-        {"x": 4.65,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.74, rz_bow * 0.74, cf, rd), "band_mat": "paint_primary", "dorsal_mat": "paint_accent"},
-        {"x": 4.98,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.44, rz_bow * 0.45, cf * 0.8, rd * 0.5), "band_mat": "hull_white"},
-        {"x": 5.26,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.19, rz_bow * 0.21, cf * 0.6), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
-    ]
+    # ---------- Faction-Specific Lofted Hull Profile (matching assets/intro/*.webp) ----------
+    if style == "frontier_modular":
+        # Silesia: angular weathered bronze-olive wedge hull with beveled flat-nose prow (no round hammerhead)
+        stations = [
+            {"x": -4.85, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.62, rz_aft * 0.56, cf), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+            {"x": -4.45, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.94, rz_aft * 0.86, cf), "band_mat": "paint_secondary"},
+            {"x": -3.65, "profile": hk.chamfered_ring_profile(n, ry_aft * 1.02, rz_aft * 0.94, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": -2.95, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.12, rz_mid * 1.06, cf, rd), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": -1.65, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.08, rz_mid * 1.04, cf, rd), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": -0.20, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.04, rz_mid * 1.02, cf, rd), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 1.35,  "profile": hk.chamfered_ring_profile(n, ry_mid * 0.98, rz_mid * 0.98, cf, rd), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 2.45,  "profile": hk.chamfered_ring_profile(n, ry_mid * 0.92, rz_mid * 0.92, cf, rd), "band_mat": "gold"},
+            {"x": 2.58,  "profile": hk.chamfered_ring_profile(n, ry_mid * 0.90, rz_mid * 0.90, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": 3.75,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.84, rz_bow * 0.82, cf, rd), "band_mat": "paint_primary", "dorsal_mat": "paint_accent"},
+            {"x": 4.65,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.62, rz_bow * 0.60, cf), "band_mat": "paint_secondary", "dorsal_mat": "hull_white"},
+            {"x": 5.15,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.44, rz_bow * 0.42, cf), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+        ]
+    elif style == "imperial_angular":
+        # Andermani: sleek cylindrical/oval Prussian steel-grey fuselage + broad rounded pill hammerhead bow
+        stations = [
+            {"x": -4.90, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.34, rz_aft * 0.34, 0.08), "band_mat": "gunmetal", "cap_mat": "emit_thruster"},
+            {"x": -4.45, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.68, rz_aft * 0.66, 0.08), "band_mat": "paint_primary"},
+            {"x": -3.65, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.86, rz_aft * 0.84, 0.10), "band_mat": "paint_primary", "flank_mat": "hull_pearl"},
+            {"x": -3.05, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.04, rz_mid * 1.02, 0.10), "band_mat": "gold"},
+            {"x": -2.95, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.00, rz_mid * 1.00, 0.10), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": -1.45, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.00, 0.10), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 0.45,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.00, 0.10), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 2.35,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.00, rz_mid * 0.98, 0.10), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 2.95,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.72, rz_bow * 0.74, 0.10), "band_mat": "gold"},
+            {"x": 3.08,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.86, rz_bow * 0.78, 0.10), "band_mat": "paint_primary", "chine_mat": "paint_accent"},
+            {"x": 3.70,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.14, rz_bow * 0.84, 0.10), "band_mat": "paint_primary", "chine_mat": "paint_accent"},
+            {"x": 4.35,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.12, rz_bow * 0.80, 0.10), "band_mat": "paint_primary", "dorsal_mat": "paint_primary"},
+            {"x": 4.85,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.78, rz_bow * 0.54, 0.08), "band_mat": "hull_white"},
+            {"x": 5.18,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.36, rz_bow * 0.24, 0.06), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+        ]
+    elif style == "republican_heavy":
+        # Haven: brutalist industrial armored box-hull with bold crimson transverse bands
+        stations = [
+            {"x": -4.88, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.56, rz_aft * 0.54, cf), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+            {"x": -4.45, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.92, rz_aft * 0.90, cf), "band_mat": "paint_secondary"},
+            {"x": -3.65, "profile": hk.chamfered_ring_profile(n, ry_aft * 1.00, rz_aft * 0.98, cf), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": -3.15, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.14, rz_mid * 1.10, cf), "band_mat": "hull_white"},
+            {"x": -2.35, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.00, cf), "band_mat": "paint_primary"},
+            {"x": -1.85, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.00, cf), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": -0.55, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.04, rz_mid * 1.02, cf), "band_mat": "paint_primary"},
+            {"x": -0.05, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.04, rz_mid * 1.02, cf), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 1.35,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.00, cf), "band_mat": "paint_primary"},
+            {"x": 1.85,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.00, cf), "band_mat": "hull_white", "flank_mat": "hull_pearl"},
+            {"x": 2.95,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.84, rz_bow * 0.86, cf), "band_mat": "paint_secondary"},
+            {"x": 3.55,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.02, rz_bow * 0.96, cf), "band_mat": "hull_white", "dorsal_mat": "hull_white", "flank_mat": "paint_primary"},
+            {"x": 4.45,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.04, rz_bow * 0.94, cf), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": 4.95,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.72, rz_bow * 0.66, cf), "band_mat": "paint_secondary"},
+            {"x": 5.20,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.42, rz_bow * 0.38, cf), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+        ]
+    else:
+        # Manticore (flared cruciform diamond bow), Grayson, Solarian, Pirates
+        stations = [
+            {"x": -4.85, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.46, rz_aft * 0.46, cf * 0.8), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+            {"x": -4.50, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.76, rz_aft * 0.74, cf), "band_mat": "paint_secondary"},
+            {"x": -4.05, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.96, rz_aft * 0.94, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": -3.55, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.98, rz_aft * 0.96, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": -3.22, "profile": hk.chamfered_ring_profile(n, ry_aft * 0.84, rz_aft * 0.84, cf, rd * 0.8), "band_mat": "hull_white"},
+            {"x": -3.02, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.12, rz_mid * 1.10, cf * 0.9, rd * 0.7), "band_mat": "gold"},
+            {"x": -2.92, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.06, rz_mid * 1.04, cf * 0.9, rd * 0.7), "band_mat": "hull_white"},
+            {"x": -2.30, "profile": hk.chamfered_ring_profile(n, ry_mid * 0.96, rz_mid * 0.96, cf, rd * 0.8), "band_mat": "hull_white", "flank_mat": mid_flank},
+            {"x": -1.35, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.00, rz_mid * 1.00, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
+            {"x": -0.35, "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.02, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
+            {"x": 0.65,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.02, rz_mid * 1.02, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
+            {"x": 1.65,  "profile": hk.chamfered_ring_profile(n, ry_mid * 1.00, rz_mid * 1.00, cf, rd), "band_mat": "hull_white", "flank_mat": mid_flank},
+            {"x": 2.45,  "profile": hk.chamfered_ring_profile(n, ry_mid * 0.99, rz_mid * 0.99, cf, rd * 0.8), "band_mat": "hull_white", "flank_mat": mid_flank},
+            {"x": 2.98,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.76, rz_bow * 0.78, cf, rd * 0.8), "band_mat": "gold"},
+            {"x": 3.08,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.84, rz_bow * 0.82, cf, rd), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": 3.65,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.02, rz_bow * 0.96, cf * 1.1, rd * 1.2), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": 4.22,  "profile": hk.chamfered_ring_profile(n, ry_bow * 1.00, rz_bow * 0.94, cf * 1.1, rd * 1.2), "band_mat": "paint_primary", "chine_mat": "paint_secondary"},
+            {"x": 4.68,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.72, rz_bow * 0.70, cf, rd), "band_mat": "paint_primary", "dorsal_mat": "paint_accent"},
+            {"x": 5.00,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.42, rz_bow * 0.42, cf * 0.8, rd * 0.5), "band_mat": "hull_white"},
+            {"x": 5.28,  "profile": hk.chamfered_ring_profile(n, ry_bow * 0.18, rz_bow * 0.18, cf * 0.6), "band_mat": "gunmetal", "cap_mat": "gunmetal"},
+        ]
     hk.create_lofted_mesh(f"{faction_key}_{tier_key}_Hull", stations, pal, cap_ends=True, smooth_angle_deg=30.0)
 
-    # Recessed glowing impeller emitter rings fore & aft
-    if spec["impeller_pairs"] >= 2:
-        hk.create_recessed_impeller_ring("Imp_Fwd1", 3.45, 0.13, ry_bow * 0.96, rz_bow * 0.96, pal, n_sides=n)
-        hk.create_recessed_impeller_ring("Imp_Fwd2", 3.94, 0.13, ry_bow * 1.00, rz_bow * 0.99, pal, n_sides=n)
-        hk.create_recessed_impeller_ring("Imp_Aft1", -3.68, 0.13, ry_aft * 0.98, rz_aft * 0.98, pal, n_sides=n)
-        hk.create_recessed_impeller_ring("Imp_Aft2", -4.16, 0.13, ry_aft * 0.95, rz_aft * 0.95, pal, n_sides=n)
+    # Recessed glowing impeller emitter rings fore & aft (Andermani uses open annular shroud aft!)
+    if style == "imperial_angular":
+        hk.create_recessed_impeller_ring("Imp_Fwd1", 3.45, 0.12, ry_bow * 1.04, rz_bow * 0.82, pal, n_sides=n)
+        if spec["impeller_pairs"] >= 2:
+            hk.create_recessed_impeller_ring("Imp_Fwd2", 3.96, 0.12, ry_bow * 1.14, rz_bow * 0.84, pal, n_sides=n)
+        # Iconic Andermani open circular stern impeller shroud framing the rear drive core
+        hk.create_open_annular_shroud(
+            "IAN_SternShroud", x_center=-4.28, width=0.52,
+            outer_ry=ry_aft * 1.44, outer_rz=rz_aft * 1.44, thickness=0.17,
+            mat_ring="paint_primary", mat_trim="gold", mat_glow="emit_impeller",
+            mat_slots=pal, n_seg=16,
+        )
+    elif style == "frontier_modular":
+        hk.create_recessed_impeller_ring("Imp_Fwd1", 3.25, 0.13, ry_bow * 0.88, rz_bow * 0.86, pal, n_sides=n)
+        hk.create_recessed_impeller_ring("Imp_Aft1", -3.95, 0.13, ry_aft * 0.99, rz_aft * 0.92, pal, n_sides=n)
     else:
-        hk.create_recessed_impeller_ring("Imp_Fwd1", 3.72, 0.14, ry_bow * 0.98, rz_bow * 0.98, pal, n_sides=n)
-        hk.create_recessed_impeller_ring("Imp_Aft1", -3.92, 0.14, ry_aft * 0.97, rz_aft * 0.97, pal, n_sides=n)
+        if spec["impeller_pairs"] >= 2:
+            hk.create_recessed_impeller_ring("Imp_Fwd1", 3.45, 0.13, ry_bow * 0.98, rz_bow * 0.94, pal, n_sides=n)
+            hk.create_recessed_impeller_ring("Imp_Fwd2", 3.95, 0.13, ry_bow * 1.02, rz_bow * 0.96, pal, n_sides=n)
+            hk.create_recessed_impeller_ring("Imp_Aft1", -3.65, 0.13, ry_aft * 0.98, rz_aft * 0.96, pal, n_sides=n)
+            hk.create_recessed_impeller_ring("Imp_Aft2", -4.15, 0.13, ry_aft * 0.94, rz_aft * 0.92, pal, n_sides=n)
+        else:
+            hk.create_recessed_impeller_ring("Imp_Fwd1", 3.72, 0.14, ry_bow * 1.00, rz_bow * 0.95, pal, n_sides=n)
+            hk.create_recessed_impeller_ring("Imp_Aft1", -3.90, 0.14, ry_aft * 0.96, rz_aft * 0.94, pal, n_sides=n)
+
+    # ---------- Faction-Specific Stern Thruster Pod Clusters (matching intro paintings) ----------
+    if style == "frontier_modular" or style == "corsair_kitbash":
+        # Silesia / Pirates: twin large side-by-side glowing amber-orange stern thruster bells
+        pr = max(0.18, ry_aft * 0.34)
+        hk.create_thruster_pod_cluster(
+            "TwinSternBells", -4.65, 0.72, pr,
+            [(-ry_aft * 0.44, 0.0), (ry_aft * 0.44, 0.0)],
+            "paint_secondary", "emit_thruster", pal, n_sides=10,
+        )
+    elif style == "republican_heavy":
+        # Haven: clustered industrial glowing orange-amber stern thruster nozzles (2x2 or 3x2)
+        pr = max(0.14, ry_aft * 0.24)
+        if tier_key in ("waller", "podnought", "clac"):
+            offs = [
+                (-ry_aft * 0.48,  rz_aft * 0.30), (0.0,  rz_aft * 0.34), (ry_aft * 0.48,  rz_aft * 0.30),
+                (-ry_aft * 0.48, -rz_aft * 0.30), (0.0, -rz_aft * 0.34), (ry_aft * 0.48, -rz_aft * 0.30),
+            ]
+        else:
+            offs = [
+                (-ry_aft * 0.36,  rz_aft * 0.28), (ry_aft * 0.36,  rz_aft * 0.28),
+                (-ry_aft * 0.36, -rz_aft * 0.28), (ry_aft * 0.36, -rz_aft * 0.28),
+            ]
+        hk.create_thruster_pod_cluster(
+            "HavenSternCluster", -4.65, 0.68, pr, offs,
+            "paint_secondary", "emit_thruster", pal, n_sides=8,
+        )
+    elif style != "imperial_angular":
+        # Manticore / Grayson / Solarian: 2x2 cluster of 4 cylindrical rear thruster pods (intro painting!)
+        pr = max(0.14, ry_aft * 0.25)
+        offs = [
+            (-ry_aft * 0.38,  rz_aft * 0.30), (ry_aft * 0.38,  rz_aft * 0.30),
+            (-ry_aft * 0.38, -rz_aft * 0.30), (ry_aft * 0.38, -rz_aft * 0.30),
+        ]
+        hk.create_thruster_pod_cluster(
+            "SternPodCluster", -4.62, 0.72, pr, offs,
+            "paint_secondary", "emit_thruster", pal, n_sides=12,
+        )
 
     # Midship structural hull-section seam rings
     for sx in (-1.45, 0.55):
@@ -316,20 +423,20 @@ def build_warship(faction_key, tier_key):
             for ys in (-1.0, 1.0):
                 hk.create_beveled_armor_module(
                     f"PodCheek_{tag}_{int(ys)}",
-                    center=(-0.20, ys * (ry_mid * 0.45), z_base + zs * 0.052),
-                    size=(4.40, ry_mid * 0.27, 0.105),
+                    center=(0.15, ys * (ry_mid * 0.45), z_base + zs * 0.052),
+                    size=(3.90, ry_mid * 0.27, 0.105),
                     mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
                     bevel_width=0.022, taper_top=0.72, taper_bow=0.88,
                 )
             hk.create_beveled_armor_module(
                 f"PodTrough_{tag}",
-                center=(-0.20, 0.0, z_base + zs * 0.024),
-                size=(4.18, ry_mid * 0.52, 0.055),
+                center=(0.15, 0.0, z_base + zs * 0.024),
+                size=(3.70, ry_mid * 0.52, 0.055),
                 mat_top="gunmetal", mat_side="gunmetal", mat_slots=pal,
                 bevel_width=0.010, taper_top=0.92, taper_bow=0.95,
             )
-            for bi in range(6):
-                bx = -2.00 + bi * 0.72
+            for bi in range(5):
+                bx = -1.25 + bi * 0.72
                 for ly in (-0.115 * ry_mid, 0.115 * ry_mid):
                     hk.create_beveled_armor_module(
                         f"PodDoor_{tag}_{bi}_{int(ly*100)}",
@@ -338,7 +445,7 @@ def build_warship(faction_key, tier_key):
                         mat_top="paint_accent", mat_side="gunmetal", mat_slots=pal,
                         bevel_width=0.009, taper_top=0.86, taper_bow=0.96,
                     )
-                if bi < 5:
+                if bi < 4:
                     hk.create_beveled_armor_module(
                         f"PodRib_{tag}_{bi}",
                         center=(bx + 0.36, 0.0, z_base + zs * 0.068),
@@ -347,9 +454,7 @@ def build_warship(faction_key, tier_key):
                         bevel_width=0.008, taper_top=0.82, taper_bow=1.0,
                     )
     elif tier_key == "clac":
-        # Massive LAC Carrier: twin port/starboard armored launch bay galleries + illuminated hangar slots
         for ys in (-1.0, 1.0):
-            # Upper & lower armored hangar bay sponsons
             hk.create_beveled_armor_module(
                 f"CLAC_HangarDeck_{int(ys)}",
                 center=(-0.10, ys * (ry_mid * 1.06), 0.0),
@@ -357,7 +462,6 @@ def build_warship(faction_key, tier_key):
                 mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
                 bevel_width=0.032, taper_top=0.78, taper_bow=0.86,
             )
-            # Illuminated recessed LAC launch bay door slots (3 per flank)
             for hi in range(3):
                 hx = -1.45 + hi * 1.35
                 hk.create_beveled_armor_module(
@@ -367,45 +471,42 @@ def build_warship(faction_key, tier_key):
                     mat_top="emit_bridge", mat_side="emit_bridge", mat_slots=pal,
                     bevel_width=0.008, taper_top=0.92, taper_bow=0.95,
                 )
-        # Dorsal armored flight-deck spine & white landing markings
         for zs in (1.0, -1.0):
             hk.create_beveled_armor_module(
                 f"CLAC_FlightSpine_{int(zs)}",
-                center=(-0.15, 0.0, zs * (rz_mid * 1.02)),
-                size=(4.50, ry_mid * 0.72, 0.14),
+                center=(0.15, 0.0, zs * (rz_mid * 1.02)),
+                size=(4.10, ry_mid * 0.72, 0.14),
                 mat_top="hull_white", mat_side="paint_primary", mat_slots=pal,
                 bevel_width=0.025, taper_top=0.76, taper_bow=0.88,
             )
             hk.create_beveled_armor_module(
                 f"CLAC_FlightStripe_{int(zs)}",
-                center=(-0.15, 0.0, zs * (rz_mid * 1.09)),
-                size=(3.95, ry_mid * 0.18, 0.035),
+                center=(0.15, 0.0, zs * (rz_mid * 1.09)),
+                size=(3.60, ry_mid * 0.18, 0.035),
                 mat_top="paint_accent", mat_side="gold", mat_slots=pal,
                 bevel_width=0.006, taper_top=0.88, taper_bow=0.92,
             )
     else:
-        # Escort / Cruiser / Battlecruiser / Waller: sculpted armored dorsal & ventral spine strakes
-        spine_w = ry_mid * (0.64 if tier_key == "waller" else 0.58)
+        spine_w = ry_mid * (0.64 if tier_key == "waller" else 0.56)
         spine_h = 0.13 if tier_key == "waller" else 0.10
         for zs in (1.0, -1.0):
             hk.create_beveled_armor_module(
                 f"SpineStrake_{int(zs)}",
-                center=(-0.22, 0.0, zs * (rz_mid * 1.02)),
-                size=(4.55, spine_w, spine_h),
+                center=(0.10, 0.0, zs * (rz_mid * 1.02)),
+                size=(4.15, spine_w, spine_h),
                 mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
                 bevel_width=0.022, taper_top=0.68, taper_bow=0.84,
             )
             hk.create_beveled_armor_module(
                 f"SpineTrim_{int(zs)}",
-                center=(-0.22, 0.0, zs * (rz_mid * 1.02 + spine_h * 0.52)),
-                size=(3.85, spine_w * 0.30, 0.030),
+                center=(0.10, 0.0, zs * (rz_mid * 1.02 + spine_h * 0.52)),
+                size=(3.55, spine_w * 0.30, 0.030),
                 mat_top="hull_white", mat_side="gold", mat_slots=pal,
                 bevel_width=0.006, taper_top=0.84, taper_bow=0.90,
             )
-        # Waller heavy dorsal/ventral twin armored battery blocks
         if tier_key == "waller":
             for zs in (1.0, -1.0):
-                for bx in (-1.35, 0.65):
+                for bx in (-0.35, 1.25):
                     hk.create_beveled_armor_module(
                         f"Waller_ArmoredDeck_{int(zs)}_{int(bx*10)}",
                         center=(bx, 0.0, zs * (rz_mid * 1.12)),
@@ -414,7 +515,7 @@ def build_warship(faction_key, tier_key):
                         bevel_width=0.022, taper_top=0.74, taper_bow=0.82,
                     )
 
-    # ---------- Broadside Weapon Galleries (skip extra belt on CLAC where hangar sponsons sit) ----------
+    # ---------- Broadside Weapon Galleries ----------
     if tier_key != "clac":
         n_case = spec["casemates"]
         for ys in (-1.0, 1.0):
@@ -443,49 +544,80 @@ def build_warship(faction_key, tier_key):
                     bevel_width=0.011, taper_top=0.78, taper_bow=0.85,
                 )
 
-    # ---------- Faction-Specific Architectural Signature Features ----------
+    # ---------- Faction-Specific Intro-Painting Architectural Signatures ----------
     if style == "republican_heavy":
-        # Haven: heavy cast-armor dorsal collar ribs + squared-off bow ramming cheeks
-        for rx in (-2.55, 2.55):
+        # Haven (assets/intro/haven.webp): wide squared T-bar rectangular hammerhead bow sponsons
+        for ys in (-1.0, 1.0):
+            hk.create_beveled_armor_module(
+                f"Haven_TBarBow_{int(ys)}",
+                center=(4.15, ys * (ry_bow * 0.88), 0.0),
+                size=(1.35, ry_bow * 0.62, rz_bow * 0.82),
+                mat_top="hull_white", mat_side="paint_primary", mat_slots=pal,
+                bevel_width=0.032, taper_top=0.86, taper_bow=0.90,
+            )
+            hk.create_beveled_armor_module(
+                f"Haven_TBarStripe_{int(ys)}",
+                center=(4.18, ys * (ry_bow * 0.94), rz_bow * 0.43),
+                size=(0.68, ry_bow * 0.48, 0.045),
+                mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
+                bevel_width=0.008, taper_top=0.90, taper_bow=0.92,
+            )
+        for rx in (-2.60, 2.55):
             hk.create_beveled_armor_module(
                 f"Haven_ArmorCollar_{int(rx*10)}",
                 center=(rx, 0.0, 0.0),
-                size=(0.34, ry_mid * 2.18, rz_mid * 1.92),
-                mat_top="paint_secondary", mat_side="paint_primary", mat_slots=pal,
-                bevel_width=0.030, taper_top=0.88, taper_bow=0.92,
-            )
-        for ys in (-1.0, 1.0):
-            hk.create_beveled_armor_module(
-                f"Haven_BowRam_{int(ys)}",
-                center=(4.45, ys * (ry_bow * 0.56), 0.0),
-                size=(1.10, ry_bow * 0.34, rz_bow * 0.72),
-                mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
-                bevel_width=0.028, taper_top=0.78, taper_bow=0.74,
+                size=(0.30, ry_mid * 2.16, rz_mid * 1.88),
+                mat_top="hull_white", mat_side="hull_pearl", mat_slots=pal,
+                bevel_width=0.028, taper_top=0.88, taper_bow=0.92,
             )
     elif style == "imperial_angular":
-        # Andermani: tall raked imperial dorsal crest fin + flared angular prow blades
-        hk.create_swept_fin("IAN_ImperialCrest", -2.20, 1.60, 0.0, rz_mid * 0.96, 0.0, 0.34 * ds, 0.07, "paint_secondary", pal, mirror_y=False, mirror_z=False)
-        hk.create_swept_fin("IAN_ProwBlades", 3.15, 4.55, ry_bow * 0.80, 0.0, 0.34, 0.0, 0.06, "paint_secondary", pal, mirror_y=True, mirror_z=False)
-    elif style == "frontier_modular":
-        # Silesia: bolted-on modular side fuel/ordnance sponsons + ochre hazard collars
-        for ys in (-1.0, 1.0):
-            for sx in (-1.40, 1.15):
-                hk.create_beveled_armor_module(
-                    f"SCN_ModPod_{int(ys)}_{int(sx*10)}",
-                    center=(sx, ys * (ry_mid * 1.16), -rz_mid * 0.20),
-                    size=(1.15, ry_mid * 0.32, rz_mid * 0.44),
-                    mat_top="paint_primary", mat_side="hull_pearl", mat_slots=pal,
-                    bevel_width=0.022, taper_top=0.80, taper_bow=0.84,
-                )
+        # Andermani (assets/intro/andermani.webp): recessed dark forward sensor slit + gold pinstripes
         hk.create_beveled_armor_module(
-            "SCN_SensorMast",
-            center=(-1.85, ry_mid * 0.32, rz_mid * 1.18),
-            size=(0.45, 0.14, 0.32),
-            mat_top="gold", mat_side="paint_secondary", mat_slots=pal,
-            bevel_width=0.012, taper_top=0.70, taper_bow=0.75,
+            "IAN_BowSensorSlit",
+            center=(4.92, 0.0, 0.02),
+            size=(0.45, ry_bow * 0.92, rz_bow * 0.24),
+            mat_top="gunmetal", mat_side="gunmetal", mat_slots=pal,
+            bevel_width=0.012, taper_top=0.90, taper_bow=0.85,
         )
+        for ys in (-1.0, 1.0):
+            hk.create_beveled_armor_module(
+                f"IAN_GoldPinstripe_{int(ys)}",
+                center=(0.0, ys * (ry_mid * 0.88), rz_mid * 0.56),
+                size=(5.20, 0.055, 0.045),
+                mat_top="gold", mat_side="gold", mat_slots=pal,
+                bevel_width=0.005, taper_top=0.88, taper_bow=0.92,
+            )
+            hk.create_beveled_armor_module(
+                f"IAN_BowGoldTrim_{int(ys)}",
+                center=(4.05, ys * (ry_bow * 0.72), rz_bow * 0.74),
+                size=(1.25, 0.08, 0.045),
+                mat_top="gold", mat_side="gold", mat_slots=pal,
+                bevel_width=0.006, taper_top=0.86, taper_bow=0.80,
+            )
+    elif style == "frontier_modular":
+        # Silesia (assets/intro/silesia.webp): swept-back trapezoidal mid-hull wing sponsons + shoulder turrets
+        hk.create_trapezoidal_wing_sponson(
+            "SCN_WingSponson", x_aft=-2.45, x_fwd=1.55,
+            y_root=ry_mid * 0.86, y_tip=ry_mid * 1.92,
+            z_center=0.0, thickness=rz_mid * 0.52,
+            mat_top="paint_primary", mat_side="hull_pearl", mat_slots=pal, mirror_y=True,
+        )
+        t_wing = 0.10 + 0.028 * spec["citadel_scale"]
+        for ys in (-1.0, 1.0):
+            hk.create_turret_barbette(
+                f"SCN_WingTurret_{int(ys)}",
+                (-0.45, ys * (ry_mid * 1.36), rz_mid * 0.24),
+                t_wing, t_wing * 0.56, "hull_white", "gunmetal", pal,
+                dir_vec=(1.0, 0.0, 0.0),
+            )
+            hk.create_beveled_armor_module(
+                f"SCN_WingTrim_{int(ys)}",
+                center=(-0.85, ys * (ry_mid * 1.56), rz_mid * 0.26),
+                size=(1.40, 0.10, 0.036),
+                mat_top="gold", mat_side="paint_secondary", mat_slots=pal,
+                bevel_width=0.006, taper_top=0.84, taper_bow=0.80,
+            )
     elif style == "steadholder_shielded":
-        # Grayson: sculpted dorsal & ventral heavy bow armor glacis shields + forward sensor lance
         for zs in (1.0, -1.0):
             hk.create_beveled_armor_module(
                 f"GSN_BowShield_{int(zs)}",
@@ -502,7 +634,11 @@ def build_warship(faction_key, tier_key):
             bevel_width=0.012, taper_top=0.72, taper_bow=0.55,
         )
     elif style == "league_ceremonial":
-        # Solarian: gleaming champagne-gold dorsal strakes + flared triple-fin tail crown
+        hk.create_gold_prow_medallion(
+            "SLN_ProwCrest", x_center=4.05, z_top=rz_bow * 0.90,
+            rx=0.38, ry=ry_bow * 0.34, thickness=0.065,
+            mat_gold="gold", mat_trim="paint_primary", mat_slots=pal,
+        )
         for ys in (-1.0, 1.0):
             hk.create_beveled_armor_module(
                 f"SLN_GoldStrake_{int(ys)}",
@@ -519,7 +655,6 @@ def build_warship(faction_key, tier_key):
                 bevel_width=0.026, taper_top=0.70, taper_bow=0.62,
             )
     elif style == "corsair_kitbash":
-        # Pirates: asymmetric bolted-on gun sponson + jagged welded armor plate + hazard stripe
         hk.create_beveled_armor_module(
             "PIR_AsymSponson",
             center=(0.45, ry_mid * 1.24, 0.05),
@@ -542,71 +677,86 @@ def build_warship(faction_key, tier_key):
             bevel_width=0.008, taper_top=0.84, taper_bow=0.78,
         )
     else:
-        # Manticore royal bow cheeks & gold bow stripes
+        # Manticore (assets/intro/manticore.webp): flared diamond/cruciform bow wings + ornate gold prow medallion
+        hk.create_gold_prow_medallion(
+            "RMN_ProwMedallion", x_center=4.12, z_top=rz_bow * 0.92,
+            rx=0.44, ry=ry_bow * 0.36, thickness=0.075,
+            mat_gold="gold", mat_trim="paint_primary", mat_slots=pal,
+        )
+        hk.create_beveled_armor_module(
+            "RMN_ForecastleCowl",
+            center=(3.48, 0.0, rz_bow * 0.88),
+            size=(1.15, ry_bow * 0.72, 0.14),
+            mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
+            bevel_width=0.024, taper_top=0.70, taper_bow=0.64,
+        )
+        hk.create_swept_fin(
+            "RMN_BowWingBlade", 3.35, 4.65, ry_bow * 0.86, 0.0,
+            ry_bow * 0.46, 0.0, 0.08, "paint_primary", pal, mirror_y=True, mirror_z=False,
+        )
+        hk.create_swept_fin(
+            "RMN_VentralKeel", 3.20, 4.60, 0.0, -rz_bow * 0.82,
+            0.0, -rz_bow * 0.42, 0.07, "paint_secondary", pal, mirror_y=False, mirror_z=False,
+        )
         for ys in (-1.0, 1.0):
             hk.create_beveled_armor_module(
-                f"RMN_BowCheek_{int(ys)}",
-                center=(4.22, ys * (ry_bow * 0.72), 0.10),
-                size=(1.10, ry_bow * 0.30, rz_bow * 0.30),
-                mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
-                bevel_width=0.026, taper_top=0.70, taper_bow=0.66,
-            )
-            hk.create_beveled_armor_module(
-                f"RMN_BowStripe_{int(ys)}",
-                center=(4.32, ys * (ry_bow * 0.30), rz_bow * 0.90),
-                size=(0.82, 0.07, 0.04),
+                f"RMN_GoldBowTrim_{int(ys)}",
+                center=(4.26, ys * (ry_bow * 0.48), rz_bow * 0.82),
+                size=(0.95, 0.075, 0.042),
                 mat_top="gold", mat_side="gold", mat_slots=pal,
-                bevel_width=0.007, taper_top=0.85, taper_bow=0.80,
+                bevel_width=0.006, taper_top=0.84, taper_bow=0.78,
             )
 
-    # ---------- Stepped Armored Command Citadel ----------
+    # ---------- Stepped Aft-Dorsal Naval Conning Tower / Bridge Island (Intro Painting Silhouette!) ----------
     cs = spec["citadel_scale"]
-    cit_x = 2.25 if tier_key not in ("clac",) else 1.85
-    cit_z = rz_mid * 1.06
-    hk.create_beveled_armor_module(
-        "Citadel_Base",
-        center=(cit_x, 0.0, cit_z + 0.09 * cs),
-        size=(1.12 * cs, 0.52 * cs, 0.20 * cs),
-        mat_top="hull_white", mat_side="paint_primary", mat_slots=pal,
-        bevel_width=0.022, taper_top=0.74, taper_bow=0.72,
-    )
-    hk.create_beveled_armor_module(
-        "Citadel_Bridge",
-        center=(cit_x + 0.09 * cs, 0.0, cit_z + 0.24 * cs),
-        size=(0.66 * cs, 0.36 * cs, 0.15 * cs),
-        mat_top="paint_primary", mat_side="paint_secondary", mat_slots=pal,
-        bevel_width=0.016, taper_top=0.72, taper_bow=0.68,
-    )
-    hk.create_beveled_armor_module(
-        "Bridge_Viewport",
-        center=(cit_x + 0.37 * cs, 0.0, cit_z + 0.25 * cs),
-        size=(0.12 * cs, 0.24 * cs, 0.055 * cs),
-        mat_top="emit_bridge", mat_side="emit_bridge", mat_slots=pal,
-        bevel_width=0.004, taper_top=0.90, taper_bow=0.85,
-    )
-    hk.create_beveled_armor_module(
-        "Citadel_Crest",
-        center=(cit_x + 0.02 * cs, 0.0, cit_z + 0.33 * cs),
-        size=(0.42 * cs, 0.11 * cs, 0.036 * cs),
-        mat_top="gold", mat_side="gold", mat_slots=pal,
-        bevel_width=0.005, taper_top=0.80, taper_bow=0.80,
+    if style == "republican_heavy":
+        tower_style = "industrial_tower"
+        cit_x = -1.85
+    elif style == "imperial_angular":
+        tower_style = "imperial_sloped"
+        cit_x = -1.75
+    elif style in ("frontier_modular", "corsair_kitbash"):
+        tower_style = "frontier_stepped"
+        cit_x = -1.55
+    else:
+        tower_style = "naval_island"
+        cit_x = -1.70
+    cit_z = rz_mid * 1.04
+    hk.create_aft_conning_tower(
+        "ConningTower", x_center=cit_x, z_base=cit_z, scale=cs,
+        mat_main="paint_primary", mat_trim="paint_secondary", mat_white="hull_white",
+        mat_slots=pal, style=tower_style,
     )
 
     # ---------- Heavy Turret Barbettes ----------
     t_rad = 0.10 + 0.035 * cs
-    hk.create_turret_barbette("Turret_Fwd", (3.18, 0.0, rz_bow * 0.82), t_rad, t_rad * 0.58, "hull_white", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
-    hk.create_turret_barbette("Turret_Aft", (-2.92, 0.0, rz_aft * 0.78), t_rad * 0.92, t_rad * 0.54, "hull_white", "gunmetal", pal, dir_vec=(-1.0, 0.0, 0.0))
-    if spec["turrets"] >= 3:
-        hk.create_turret_barbette("Turret_MidD", (-0.65, 0.0, rz_mid * 1.14), t_rad * 0.88, t_rad * 0.52, "paint_accent", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
-    if spec["turrets"] >= 4:
-        hk.create_turret_barbette("Turret_Port", (1.45, ry_mid * 0.72, rz_mid * 0.82), t_rad * 0.78, t_rad * 0.48, "paint_accent", "gunmetal", pal, dir_vec=(0.2, 1.0, 0.0))
-        hk.create_turret_barbette("Turret_Stbd", (1.45, -ry_mid * 0.72, rz_mid * 0.82), t_rad * 0.78, t_rad * 0.48, "paint_accent", "gunmetal", pal, dir_vec=(0.2, -1.0, 0.0))
+    if style == "republican_heavy":
+        hk.create_turret_barbette("Turret_Fwd1", (2.85, 0.0, rz_mid * 1.08), t_rad, t_rad * 0.62, "hull_white", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
+        hk.create_turret_barbette("Turret_Fwd2", (1.25, 0.0, rz_mid * 1.12), t_rad * 0.96, t_rad * 0.60, "paint_accent", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
+        if spec["turrets"] >= 3:
+            hk.create_turret_barbette("Turret_Mid", (-0.25, 0.0, rz_mid * 1.12), t_rad * 0.92, t_rad * 0.58, "hull_white", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
+        if spec["turrets"] >= 4:
+            hk.create_turret_barbette("Turret_Aft", (-3.25, 0.0, rz_aft * 0.88), t_rad * 0.92, t_rad * 0.56, "hull_white", "gunmetal", pal, dir_vec=(-1.0, 0.0, 0.0))
+    else:
+        hk.create_turret_barbette("Turret_Fwd", (2.65, 0.0, rz_mid * 1.08), t_rad, t_rad * 0.58, "hull_white", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
+        hk.create_turret_barbette("Turret_Aft", (-3.15, 0.0, rz_aft * 0.80), t_rad * 0.92, t_rad * 0.54, "hull_white", "gunmetal", pal, dir_vec=(-1.0, 0.0, 0.0))
+        if spec["turrets"] >= 3:
+            hk.create_turret_barbette("Turret_MidD", (0.75, 0.0, rz_mid * 1.14), t_rad * 0.88, t_rad * 0.52, "paint_accent", "gunmetal", pal, dir_vec=(1.0, 0.0, 0.0))
+        if spec["turrets"] >= 4:
+            hk.create_turret_barbette("Turret_Port", (1.55, ry_mid * 0.72, rz_mid * 0.82), t_rad * 0.78, t_rad * 0.48, "paint_accent", "gunmetal", pal, dir_vec=(0.2, 1.0, 0.0))
+            hk.create_turret_barbette("Turret_Stbd", (1.55, -ry_mid * 0.72, rz_mid * 0.82), t_rad * 0.78, t_rad * 0.48, "paint_accent", "gunmetal", pal, dir_vec=(0.2, -1.0, 0.0))
 
     # ---------- Swept Stabilizer & Sensor Fins ----------
     fs = spec["fin_span"]
-    hk.create_swept_fin("AftFin_Lat", -4.55, -3.55, ry_aft * 0.82, 0.0, fs, 0.0, 0.062, "paint_primary", pal, mirror_y=True, mirror_z=False)
-    hk.create_swept_fin("AftFin_Vert", -4.45, -3.65, 0.0, rz_aft * 0.84, 0.0, fs * 0.65, 0.052, "hull_white", pal, mirror_y=False, mirror_z=True)
-    hk.create_swept_fin("BowFin_Lat", 3.50, 4.28, ry_bow * 0.84, 0.0, fs * 0.52, 0.0, 0.048, "paint_accent", pal, mirror_y=True, mirror_z=False)
+    if style == "imperial_angular":
+        hk.create_swept_fin("AftFin_Vert", -3.45, -2.75, 0.0, rz_aft * 0.84, 0.0, fs * 0.55, 0.048, "hull_white", pal, mirror_y=False, mirror_z=True)
+    elif style == "frontier_modular":
+        hk.create_swept_fin("AftFin_Vert", -4.25, -3.45, 0.0, rz_aft * 0.84, 0.0, fs * 0.58, 0.052, "hull_white", pal, mirror_y=False, mirror_z=True)
+    else:
+        hk.create_swept_fin("AftFin_Lat", -4.45, -3.50, ry_aft * 0.82, 0.0, fs, 0.0, 0.062, "paint_primary", pal, mirror_y=True, mirror_z=False)
+        hk.create_swept_fin("AftFin_Vert", -4.35, -3.55, 0.0, rz_aft * 0.84, 0.0, fs * 0.65, 0.052, "hull_white", pal, mirror_y=False, mirror_z=True)
+        if style not in ("royal_sleek", "republican_heavy"):
+            hk.create_swept_fin("BowFin_Lat", 3.50, 4.28, ry_bow * 0.84, 0.0, fs * 0.52, 0.0, 0.048, "paint_accent", pal, mirror_y=True, mirror_z=False)
 
     out_path = os.path.join(MODELS_ROOT, faction_key, f"{tier_key}.glb")
     return hk.finalize_and_export_glb(out_path, ship_name=f"{faction_key.upper()}_{tier_key.upper()}")

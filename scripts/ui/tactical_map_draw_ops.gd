@@ -39,10 +39,10 @@ var _frame_beams_by_ship: Dictionary = {}
 var _frame_pds_by_ship: Dictionary = {}
 var _frame_launch_puffs: int = 0
 var _leaker_cache: Dictionary = {}
-# Build 345: smoothed longitudinal roll angles (degrees) for 3D Roll-Sprite rendering.
+# Build 345/356: smoothed longitudinal roll angles (degrees) driven strictly by simulation time during exec.
 var _ship_roll_deg: Dictionary = {}
-var _last_roll_tick_us: int = 0
-var _frame_roll_dt: float = 0.016
+var _last_roll_game_time: float = -1.0
+var _frame_roll_dt: float = 0.0
 
 
 func _init(host: Control) -> void:
@@ -57,8 +57,15 @@ func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
 
 func draw_map() -> void:
 	var draw_start_us: int = Time.get_ticks_usec()
-	_frame_roll_dt = clampf(float(draw_start_us - _last_roll_tick_us) / 1000000.0, 0.0, 0.05) if _last_roll_tick_us > 0 else 0.016
-	_last_roll_tick_us = draw_start_us
+	var cur_gt: float = float(g.game_time)
+	if _last_roll_game_time < 0.0 or cur_gt < _last_roll_game_time:
+		_ship_roll_deg.clear()
+		_frame_roll_dt = 0.0
+	elif str(g.state) == "exec" and cur_gt > _last_roll_game_time:
+		_frame_roll_dt = clampf(cur_gt - _last_roll_game_time, 0.0, 0.25)
+	else:
+		_frame_roll_dt = 0.0
+	_last_roll_game_time = cur_gt
 	_frame_beams_by_ship.clear()
 	_frame_pds_by_ship.clear()
 	_frame_launch_puffs = 0
@@ -1179,8 +1186,15 @@ func _draw_probes_clustered(mid_world: Vector2, mid_screen: Vector2, px: float, 
 
 func _ship_visual_roll_deg(s: Dictionary) -> float:
 	var sid: String = str(s.get("id", ""))
+	var settled_side: String = str(s.get("wedge_side", ""))
+	var settled_deg: float = 90.0 if settled_side == "starboard" else (-90.0 if settled_side == "port" else 0.0)
+	if not _ship_roll_deg.has(sid):
+		_ship_roll_deg[sid] = settled_deg
+	var cur_deg: float = float(_ship_roll_deg[sid])
+	if str(g.state) != "exec" or _frame_roll_dt <= 0.0:
+		return cur_deg
 	var rolling: bool = float(s.get("wedge_roll_left", 0.0)) > 0.0
-	var wside: String = str(s.get("wedge_target", "")) if rolling else str(s.get("wedge_side", ""))
+	var wside: String = str(s.get("wedge_target", "")) if rolling else settled_side
 	var target_deg: float = 0.0
 	var rate_dps: float = 65.0
 	if wside == "starboard":
@@ -1195,7 +1209,6 @@ func _ship_visual_roll_deg(s: Dictionary) -> float:
 		var turn_diff: float = wrapf(plan_f - cur_f, -PI, PI)
 		if absf(turn_diff) > 0.04:
 			target_deg = clampf(rad_to_deg(turn_diff) * 0.65, -24.0, 24.0)
-	var cur_deg: float = float(_ship_roll_deg.get(sid, target_deg))
 	var next_deg: float = move_toward(cur_deg, target_deg, rate_dps * _frame_roll_dt)
 	_ship_roll_deg[sid] = next_deg
 	return next_deg

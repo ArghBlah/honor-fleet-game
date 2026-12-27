@@ -55,5 +55,51 @@ func _initialize() -> void:
 	layer.commit_frame()
 	layer.clear_all()
 	layer.queue_free()
-	print("[test_ship_3d_layer] PASS: All 52/52 fleet, pirate, misc, and station .glb models loaded and rolled cleanly.")
+
+	# Build 356 regression check: longitudinal visual roll must stay completely frozen during
+	# "plan" and "pause" (including repeated mouseover redraws) and only advance during "exec"
+	# when g.game_time advances.
+	var mock_g := _MockRollHost.new()
+	var draw_ops := preload("res://scripts/ui/tactical_map_draw_ops.gd").new(mock_g)
+	var test_ship: Dictionary = {
+		"name": "HMS Fearless",
+		"wedge_side": "",
+		"wedge_target": "port",
+		"wedge_roll_left": 18.0,
+		"wedge_roll_total": 18.0,
+	}
+	# 1) Planning phase: multiple redraw ticks (simulating mouseovers) must NOT roll the ship
+	mock_g.state = "plan"
+	mock_g.game_time = 10.0
+	draw_ops._last_roll_game_time = 10.0
+	draw_ops._frame_roll_dt = 0.0
+	var r0: float = draw_ops._ship_visual_roll_deg(test_ship)
+	assert(absf(r0) < 0.001, "Expected 0 deg initial roll during plan, got %.2f" % r0)
+	for _i in range(10):
+		draw_ops._frame_roll_dt = 0.0
+		var r_hover: float = draw_ops._ship_visual_roll_deg(test_ship)
+		assert(absf(r_hover - r0) < 0.001, "Mouseover/plan redraw must not step roll! got %.2f" % r_hover)
+	# 2) Pause phase: still frozen
+	mock_g.state = "pause"
+	draw_ops._frame_roll_dt = 0.0
+	var r_pause: float = draw_ops._ship_visual_roll_deg(test_ship)
+	assert(absf(r_pause - r0) < 0.001, "Pause redraw must not step roll! got %.2f" % r_pause)
+	# 3) Execution phase with game_time advancing: smoothly steps toward -90 deg (port)
+	mock_g.state = "exec"
+	draw_ops._frame_roll_dt = 0.25
+	var r_exec1: float = draw_ops._ship_visual_roll_deg(test_ship)
+	assert(r_exec1 < -10.0, "Expected roll to advance toward -90 deg during exec, got %.2f" % r_exec1)
+	# Back to plan mid-roll: freezes at exact mid-roll angle without snapping or creeping
+	mock_g.state = "plan"
+	draw_ops._frame_roll_dt = 0.0
+	var r_plan_hold: float = draw_ops._ship_visual_roll_deg(test_ship)
+	assert(absf(r_plan_hold - r_exec1) < 0.001, "Expected mid-roll angle to hold in plan, got %.2f vs %.2f" % [r_plan_hold, r_exec1])
+	mock_g.free()
+
+	print("[test_ship_3d_layer] PASS: All 52/52 .glb models loaded + planning/mouseover roll-freeze verified.")
 	quit(0)
+
+
+class _MockRollHost extends Control:
+	var state: String = "plan"
+	var game_time: float = 0.0
