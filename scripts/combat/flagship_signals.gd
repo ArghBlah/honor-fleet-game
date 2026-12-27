@@ -5,6 +5,7 @@ extends RefCounted
 
 const SIGNAL_ORDER := [
 	"turn_together",
+	"drift_pivot",
 	"fleet_broadside",
 	"sync_roll_port",
 	"sync_roll_stbd",
@@ -17,6 +18,11 @@ const SIGNAL_DEFS := {
 		"label": "Signal: Turn Together (Flagship Heading)",
 		"icon": "broadside",
 		"desc": "All signaled ships match the flagship's planned heading simultaneously.",
+	},
+	"drift_pivot": {
+		"label": "Signal: Drift & Pivot Together (Hold Vector)",
+		"icon": "broadside",
+		"desc": "All signaled ships cut forward thrust to coast on their current velocity vector and pivot in place onto the flagship's planned heading without changing formation positions. Impeller wedges and sidewalls stay active for wedge rolls.",
 	},
 	"fleet_broadside": {
 		"label": "Signal: Fleet Broadside on Target",
@@ -105,6 +111,39 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 				updated_forms[fid] = true
 		g._log("[color=#70f0ff]FLAGSHIP SIGNAL (%s -> %s): TURN TOGETHER onto heading %d deg.[/color]" % [flag_name, scope_lbl, deg_i])
 		g._record_event("flagship_signal", {"signal": signal_id, "flagship": flag_name, "count": ships.size(), "heading_deg": deg_i})
+		return true
+
+	if signal_id == "drift_pivot":
+		var hdg_d: float = float(flag.get("plan_facing", flag.get("facing", 0.0)))
+		var deg_d: int = int(round(rad_to_deg(wrapf(hdg_d, -PI, PI))))
+		var updated_d: Dictionary = {}
+		for sh_item in ships:
+			var sh: Dictionary = sh_item
+			sh["plan_facing"] = hdg_d
+			if float(sh.get("plan_thrust", 0.0)) > 0.01:
+				sh["pre_coast_thrust"] = float(sh["plan_thrust"])
+			sh["coast"] = true
+			sh["waypoints"] = []
+			sh.erase("dest")
+			sh.erase("dest_has_facing")
+			sh.erase("dest_facing")
+			sh["standing_order"] = "none"
+			var fid: int = int(sh.get("formation_id", 0))
+			if fid > 0 and not updated_d.has(fid) and (g.formations as Dictionary).has(fid):
+				var form: Dictionary = g.formations[fid]
+				var anc: Dictionary = form.get("anchor", {}) as Dictionary
+				if not anc.is_empty():
+					anc["plan_facing"] = hdg_d
+					if float(anc.get("plan_thrust", 0.0)) > 0.01:
+						anc["pre_coast_thrust"] = float(anc["plan_thrust"])
+					anc["coast"] = true
+					anc["waypoints"] = []
+					anc.erase("dest")
+					anc.erase("dest_has_facing")
+					anc.erase("dest_facing")
+				updated_d[fid] = true
+		g._log("[color=#70f0ff]FLAGSHIP SIGNAL (%s -> %s): DRIFT & PIVOT TOGETHER onto heading %d deg (holding vector, wedges active).[/color]" % [flag_name, scope_lbl, deg_d])
+		g._record_event("flagship_signal", {"signal": signal_id, "flagship": flag_name, "count": ships.size(), "heading_deg": deg_d})
 		return true
 
 	if signal_id == "fleet_broadside":

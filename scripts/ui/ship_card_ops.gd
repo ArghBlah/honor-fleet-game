@@ -263,7 +263,7 @@ func _ship_chips(sh: Dictionary) -> Array:
 		var ws_txt: String = "PORT" if str(sh["wedge_side"]) == "port" else "STBD"
 		chips.append({"text": "WEDGE %s" % ws_txt, "kind": "info", "tooltip": "Impeller wedge tilted to %s — impenetrable against attacks on that flank, opening the opposite broadside." % ws_txt})
 	if bool(sh.get("coast", false)):
-		chips.append({"text": "COAST", "kind": "info", "tooltip": "Wedge powered down to coast ballistically — eliminates impeller signature while sacrificing acceleration and sidewalls."})
+		chips.append({"text": "COAST", "kind": "info", "tooltip": "Holding vector (ballistic drift): forward thrust cut so the ship drifts on its current velocity while pivoting in place. Impeller wedge and sidewalls remain active for wedge rolls (use Go Dark / Stealth to power down the wedge)."})
 	if sh.has("boarding"):
 		var bf_live: Dictionary = sh["boarding"]
 		var b_live_pct: int = roundi(float(bf_live.get("control", 0.0)))
@@ -928,6 +928,12 @@ func _update_status() -> void:
 	g.off_bore_check.disabled = rep_mode
 	if g.broadside_btn != null:
 		g.broadside_btn.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
+	if g.coast_btn != null:
+		g.coast_btn.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
+		var helm_c: Dictionary = g._helm_ship()
+		var is_coasting: bool = bool(helm_c.get("coast", false)) or bool(active_f.get("coast", false))
+		g.coast_btn.text = "Hold Vector: ON" if is_coasting else "Hold Vector"
+		g.coast_btn.modulate = Color(0.55, 0.95, 1.0, 1.0) if is_coasting else Color.WHITE
 	if g.strike_btn != null:
 		g.strike_btn.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
 	if g.withdraw_btn != null:

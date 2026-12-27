@@ -276,7 +276,8 @@ func _gui_input(event: InputEvent) -> void:
 				g.accept_event()
 				return
 			var af: Dictionary = g._active_friendly()
-			if bool(af.get("alive", false)) and _wheel_click(b_start):
+			var drift_pivot: bool = bool(mb.alt_pressed) or bool(g.box_press_remove)
+			if bool(af.get("alive", false)) and _wheel_click(b_start, drift_pivot):
 				g.accept_event()
 				return
 			# Build 269: Clicking empty space in Battle View clears current ship/salvo selection.
@@ -657,7 +658,7 @@ func _try_select_missile(mouse: Vector2) -> bool:
 	return false
 
 
-func _wheel_click(mouse: Vector2) -> bool:
+func _wheel_click(mouse: Vector2, drift_pivot: bool = false) -> bool:
 	var helm: Dictionary = g._helm_ship()
 	var ship_screen: Vector2 = Vector2(g.last_mid_screen) + (Vector2(helm["pos"]) - Vector2(g.last_mid_world)) * float(g.last_px)
 	var d: Vector2 = mouse - ship_screen
@@ -669,19 +670,47 @@ func _wheel_click(mouse: Vector2) -> bool:
 	# Group order: the heading goes to the formation guide (the others keep station), or to every
 	# ship in a linked group, or to the selected ship.
 	var ships: Array = g._move_group()
+	var coasting_any: bool = drift_pivot
 	for ship_item in ships:
 		var ship: Dictionary = ship_item
 		ship["plan_facing"] = deg_to_rad(float(deg))
 		# Steering by hand cancels a move order and any queued waypoints.
 		ship.erase("dest")
 		ship.erase("waypoints")
+		if drift_pivot:
+			if float(ship.get("plan_thrust", 0.0)) > 0.01:
+				ship["pre_coast_thrust"] = float(ship["plan_thrust"])
+			ship["coast"] = true
+			var sid: String = str(ship.get("id", ""))
+			if sid.begins_with("formation-"):
+				var form_d: Dictionary = (g.formations as Dictionary).get(int(sid.trim_prefix("formation-")), {})
+				for fm_item in g._formation_members(form_d, g.ship_index):
+					var fm: Dictionary = fm_item
+					if bool(fm.get("alive", false)) and str(g._disabled_reason(fm)) == "":
+						if float(fm.get("plan_thrust", 0.0)) > 0.01:
+							fm["pre_coast_thrust"] = float(fm["plan_thrust"])
+						fm["coast"] = true
+						fm.erase("dest")
+						fm.erase("waypoints")
+		elif bool(ship.get("coast", false)):
+			coasting_any = true
 	var form_of: Dictionary = g._formation_of(helm)
-	if not form_of.is_empty():
-		g._log("Formation heading planned: %d deg (guide %s)." % [deg, str(helm["name"])])
-	elif ships.size() > 1:
-		g._log("Group heading planned: %d deg for %s." % [deg, str(g._ship_names(ships))])
+	if coasting_any:
+		if not form_of.is_empty():
+			g._log("Formation drift-pivot planned: %d deg (holding vector, guide %s)." % [deg, str(helm["name"])])
+		elif ships.size() > 1:
+			g._log("Group drift-pivot planned: %d deg (holding vector) for %s." % [deg, str(g._ship_names(ships))])
+		else:
+			g._log("Drift-pivot planned: %d deg (holding vector)." % deg)
 	else:
-		g._log("Heading planned: %d deg." % deg)
+		if not form_of.is_empty():
+			g._log("Formation heading planned: %d deg (guide %s)." % [deg, str(helm["name"])])
+		elif ships.size() > 1:
+			g._log("Group heading planned: %d deg for %s." % [deg, str(g._ship_names(ships))])
+		else:
+			g._log("Heading planned: %d deg." % deg)
+	if drift_pivot:
+		g._update_status()
 	g.queue_redraw()
 	return true
 

@@ -240,7 +240,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "357"
+const BUILD_LABEL := "358"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -541,6 +541,7 @@ var ballistic_check: CheckBox
 var off_bore_check: CheckBox
 var wait_arc_check: CheckBox
 var broadside_btn: Button
+var coast_btn: Button
 var maneuver_option: OptionButton
 var maneuver_btn: Button
 var order_list: OptionButton
@@ -2306,6 +2307,61 @@ func _on_thrust_changed(v: float) -> void:
 			for fm in _formation_members(form, ship_index):
 				if bool(fm.get("alive", false)) and _disabled_reason(fm) == "":
 					fm["coast"] = false
+	_update_status()
+	queue_redraw()
+
+
+func _on_toggle_coast() -> void:
+	if state != "plan" or replay_mode:
+		return
+	_detach_solo()
+	var ships: Array = _move_group()
+	if ships.is_empty():
+		var af: Dictionary = _active_friendly()
+		if af.is_empty() or not bool(af.get("alive", false)):
+			return
+		ships = [af]
+	var all_coasting := true
+	for ship in ships:
+		if not bool(ship.get("coast", false)):
+			all_coasting = false
+			break
+	var target_coast := not all_coasting
+	var affected := 0
+	for ship in ships:
+		if not bool(ship.get("alive", true)):
+			continue
+		affected += 1
+		if target_coast:
+			if float(ship.get("plan_thrust", 0.0)) > 0.01:
+				ship["pre_coast_thrust"] = float(ship["plan_thrust"])
+			ship["coast"] = true
+			ship.erase("dest")
+			ship.erase("waypoints")
+		else:
+			ship["coast"] = false
+			if ship.has("pre_coast_thrust"):
+				ship["plan_thrust"] = float(ship["pre_coast_thrust"])
+		var sid := str(ship.get("id", ""))
+		if sid.begins_with("formation-"):
+			var form: Dictionary = formations.get(int(sid.trim_prefix("formation-")), {})
+			for fm in _formation_members(form, ship_index):
+				if bool(fm.get("alive", false)) and _disabled_reason(fm) == "":
+					if target_coast:
+						if float(fm.get("plan_thrust", 0.0)) > 0.01:
+							fm["pre_coast_thrust"] = float(fm["plan_thrust"])
+						fm["coast"] = true
+						fm.erase("dest")
+						fm.erase("waypoints")
+					else:
+						fm["coast"] = false
+						if fm.has("pre_coast_thrust"):
+							fm["plan_thrust"] = float(fm["pre_coast_thrust"])
+	if affected > 0:
+		if target_coast:
+			_log("Hold Vector engaged: coasting ballistically. Click any heading on the wheel to pivot in place without changing formation position (wedges stay active).")
+		else:
+			_log("Hold Vector disengaged: forward thrust restored.")
 	_update_status()
 	queue_redraw()
 

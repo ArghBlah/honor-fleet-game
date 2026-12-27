@@ -121,6 +121,8 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 		var sid_k: String = str(FlagshipSignalsType.SIGNAL_ORDER[si])
 		var sdef: Dictionary = FlagshipSignalsType.SIGNAL_DEFS[sid_k]
 		signal_sub.add_icon_item(g._icon(str(sdef.get("icon", "broadside"))), str(sdef["label"]), g.MENU_FLAGSHIP_SIGNAL + si)
+		var sig_idx_item: int = signal_sub.get_item_index(g.MENU_FLAGSHIP_SIGNAL + si)
+		signal_sub.set_item_tooltip(sig_idx_item, str(sdef.get("desc", "")))
 	g.ship_menu.add_submenu_node_item("Flagship signals (%d ships)" % sig_rcpts.size(), signal_sub)
 
 	# Build 91: submenus keep the main menu compact (~9 rows) while showing current choices at a glance.

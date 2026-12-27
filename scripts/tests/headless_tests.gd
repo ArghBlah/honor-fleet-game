@@ -169,6 +169,7 @@ func _initialize() -> void:
 	_test_build_131_tactical_and_couriers()
 	_test_build_132_tactical_cic_and_camera()
 	_test_build_133_tactical_plot_tank_hud()
+	_test_build_358_drift_pivoting()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3782,6 +3783,54 @@ func _test_build_133_tactical_plot_tank_hud() -> void:
 	_check(sc.has_method("refresh_cic_theme"),
 		"Build 133 SalvoCard: exposes refresh_cic_theme() for unified right inspector")
 	sc.free()
+
+
+class _DriftPivotStub extends Control:
+	var state: String = "plan"
+	var replay_mode: bool = false
+	var friendlies: Array = []
+	var formations: Dictionary = {}
+	var logs: Array = []
+	var events: Array = []
+
+	func _posture_ships() -> Array:
+		return friendlies
+
+	func _active_friendly() -> Dictionary:
+		return friendlies[0] if not friendlies.is_empty() else {}
+
+	func _log(msg: String) -> void:
+		logs.append(msg)
+
+	func _record_event(kind: String, payload: Dictionary) -> void:
+		events.append({"kind": kind, "payload": payload})
+
+
+func _test_build_358_drift_pivoting() -> void:
+	var FlagshipScript = load("res://scripts/combat/flagship_signals.gd")
+	_check("drift_pivot" in FlagshipScript.SIGNAL_ORDER,
+		"Build 358 FlagshipSignals: includes drift_pivot in SIGNAL_ORDER")
+	var ddef: Dictionary = FlagshipScript.SIGNAL_DEFS.get("drift_pivot", {})
+	_check(str(ddef.get("desc", "")).contains("coast") and str(ddef.get("desc", "")).contains("wedge"),
+		"Build 358 FlagshipSignals: drift_pivot has descriptive tooltip covering ballistic coast and active wedges")
+
+	var stub := _DriftPivotStub.new()
+	var target_hdg: float = deg_to_rad(135.0)
+	var s1: Dictionary = {"id": "f1", "name": "HMS Fearless", "alive": true, "facing": 0.0, "plan_facing": target_hdg, "plan_thrust": 0.75, "coast": false, "formation_id": 1, "dest": Vector2(10, 10), "waypoints": [Vector2(5, 5)]}
+	var s2: Dictionary = {"id": "f2", "name": "HMS Medusa", "alive": true, "facing": 0.0, "plan_facing": 0.0, "plan_thrust": 0.75, "coast": false, "formation_id": 1, "dest": Vector2(12, 10), "waypoints": [Vector2(6, 5)]}
+	var anc: Dictionary = {"id": "formation-1", "alive": true, "plan_facing": 0.0, "plan_thrust": 0.75, "coast": false, "dest": Vector2(10, 10), "waypoints": [Vector2(5, 5)]}
+	stub.friendlies = [s1, s2]
+	stub.formations = {1: {"id": 1, "anchor": anc}}
+	var ok: bool = bool(FlagshipScript.execute_signal(stub, "drift_pivot"))
+	_check(ok,
+		"Build 358 FlagshipSignals: execute_signal(drift_pivot) succeeds in plan state")
+	_check(bool(s1.get("coast", false)) and bool(s2.get("coast", false)) and bool(anc.get("coast", false)),
+		"Build 358 FlagshipSignals: drift_pivot engages coast on all signaled ships and formation anchor")
+	_check(is_equal_approx(float(s2.get("plan_facing", 0.0)), target_hdg) and is_equal_approx(float(anc.get("plan_facing", 0.0)), target_hdg),
+		"Build 358 FlagshipSignals: drift_pivot syncs arbitrary flagship heading to all ships and anchor")
+	_check(is_equal_approx(float(s1.get("pre_coast_thrust", 0.0)), 0.75) and not s2.has("dest") and (s2.get("waypoints", []) as Array).is_empty(),
+		"Build 358 FlagshipSignals: drift_pivot saves pre_coast_thrust and clears move orders")
+	stub.free()
 
 
 

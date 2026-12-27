@@ -5,7 +5,15 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 357 (**Build 357: Haven *Astra* SD Fix & 52-Model 3D Asset Inspection Gallery**; `BUILD_LABEL` in `scripts/playtest.gd` reads `357`).
+- Latest build: 358 (**Build 358: Arbitrary-Heading Drift-Pivoting / Hold Vector & Tooltips**; `BUILD_LABEL` in `scripts/playtest.gd` reads `358`).
+
+### Build 358 — Arbitrary-Heading Drift-Pivoting (Hold Vector) & Explanatory Tooltips
+- Added arbitrary-heading drift-pivoting so walls of battle and selected ships can cut forward thrust, coast ballistically on their current velocity vector without shifting relative formation positions, and pivot in place to any desired heading while keeping impeller wedges and sidewalls active for wedge rolls:
+  - **Helm Bar Toggle (`Hold Vector` / `Hold Vector: ON`):** Added `coast_btn` beside `Broadside` in `scripts/ui/tactical_hud_ops.gd` with a full explanatory tooltip covering ballistic drift, arbitrary heading pivoting, active wedges/sidewalls, and the `Option/Alt`-click shortcut; wired to `_on_toggle_coast()` in `scripts/playtest.gd` (propagating `coast` and `pre_coast_thrust` across `_move_group()` and living formation members) and synced visually in `scripts/ui/ship_card_ops.gd`.
+  - **Heading Wheel 1-Click Drift-Pivot:** Extended `_wheel_click(mouse, drift_pivot)` in `scripts/ui/tactical_input_ops.gd` so `Option/Alt`-clicking any point on the heading wheel engages Hold Vector (`coast = true`) and plans the arbitrary facing across the formation or group in one click.
+  - **Flagship Signal & Submenu Tooltips:** Added `"drift_pivot"` (`Signal: Drift & Pivot Together (Hold Vector)`) in `scripts/combat/flagship_signals.gd` to coast and pivot all signaled ships onto the flagship's planned heading in unison, and attached `set_item_tooltip` to every Flagship Signal submenu item in `scripts/combat/ship_menu_ops.gd`.
+  - **Ship Card `COAST` Chip Tooltip Fix:** Updated the outdated `COAST` chip tooltip in `scripts/ui/ship_card_ops.gd` so it accurately explains ballistic drift with active wedges/sidewalls (distinguishing it from Stealth / Go Dark).
+- Added Build 358 headless tests (`_test_build_358_drift_pivoting`) in `scripts/tests/headless_tests.gd` (`746 passed / 0 failed`) and verified `python3 tools/check_build.py` (4/4 PASS).
 
 ### Build 357 — Haven *Astra* SD Model Fix & Quick Play 3D Asset Inspection Gallery (`52/52` Models)
 - Fixed Haven *Astra*-class Superdreadnoughts rendering as civilian cargo freighters (`data/pn/astra_pilot.json`): corrected `"type": "AMC"` → `"type": "SD"` so `ShipSpriteLibrary.resolve_tier()` routes `astra` to `haven/waller.glb` (`7,579,500` tons) instead of `misc/merchant.glb`, without affecting genuine merchants (`starhauler`, `pegasus`) or Q-ships (`wayfarer_q`).

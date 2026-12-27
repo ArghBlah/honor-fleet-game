@@ -1131,6 +1131,13 @@ func _build_ui() -> void:
 	g.broadside_btn.pressed.connect(g._on_broadside)
 	form_box.add_child(g.broadside_btn)
 
+	g.coast_btn = Button.new()
+	g.coast_btn.text = "Hold Vector"
+	_style_cmd(g.coast_btn, "broadside", CMD_FORM_COL)
+	g.coast_btn.tooltip_text = "Drift & Pivot in Place (Hold Vector): cuts forward thrust so selected ships or your formation coast ballistically along their current velocity vector without changing relative position.\nWhile active, click any heading on the wheel to pivot all ships in place to an arbitrary facing — impeller wedges and sidewalls stay active so you can roll wedges while drifting.\nShortcut: Option/Alt-click any heading on the wheel to engage Hold Vector and pivot in one click. Touching the throttle or clicking Hold Vector again resumes thrust."
+	g.coast_btn.pressed.connect(g._on_toggle_coast)
+	form_box.add_child(g.coast_btn)
+
 	g.resume_btn = Button.new()
 	g.resume_btn.text = "Resume"
 	g.resume_btn.custom_minimum_size = Vector2(76.0, 34.0)
