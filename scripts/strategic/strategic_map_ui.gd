@@ -5784,19 +5784,29 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 			mp_row.add_child(ob)
 			var qi := _minor_polity_delivery_quest_info(sys_id)
 			if not qi.is_empty():
+				var active_del := LogisticsConvoysType.active_polity_delivery_convoy(state, state.player_faction, sys_id)
 				var qb := Button.new()
 				qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				qb.clip_text = true
-				qb.text = "★ Fulfill: %s (+%d Inf)" % [str(qi.get("title", "Quest")), int(qi.get("reward_inf", 35))]
-				qb.modulate = Color(0.45, 1.0, 0.72) if bool(qi.get("can_afford", false)) else Color(0.95, 0.78, 0.42)
-				qb.tooltip_text = "%s\nCost: %d %s (Stock: %d) · Also clickable directly via the star-map Quest Charm." % [
-					str(qi.get("desc", "")), int(qi.get("need", 0)), str(qi.get("res_name", "")), int(qi.get("have", 0))]
-				qb.pressed.connect(func() -> void:
-					var res := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, cap_sid)
-					_show_toast(str(res.get("msg", "")))
-					_refresh_all(true)
-					queue_redraw()
-				)
+				if not active_del.is_empty():
+					var eta_del := LogisticsConvoysType.remaining_convoy_eta_days(state, active_del)
+					var st_del := "Consolidating" if str(active_del.get("status", "")) == "consolidating" else "En Route"
+					qb.text = "★ %s: %s (~%dd)" % [st_del, str(qi.get("title", "Quest")), roundi(eta_del)]
+					qb.disabled = true
+					qb.modulate = Color(0.55, 0.90, 1.0)
+					qb.tooltip_text = "%s is %s to %s (ETA ~%.0fd). Protect it from pirates and hostile fleets en route!" % [
+						str(active_del.get("name", "Transport")), st_del.to_lower(), str(s["name"]), eta_del]
+				else:
+					qb.text = "★ Dispatch: %s (+%d Inf)" % [str(qi.get("title", "Quest")), int(qi.get("reward_inf", 35))]
+					qb.modulate = Color(0.45, 1.0, 0.72) if bool(qi.get("can_afford", false)) else Color(0.95, 0.78, 0.42)
+					qb.tooltip_text = "%s\nCost: %d %s (Stock: %d) · Dispatches an interceptable transport from your nearest stocked depot (consolidating across depots if needed)." % [
+						str(qi.get("desc", "")), int(qi.get("need", 0)), str(qi.get("res_name", "")), int(qi.get("have", 0))]
+					qb.pressed.connect(func() -> void:
+						var res := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, cap_sid)
+						_show_toast(str(res.get("msg", "")))
+						_refresh_all(true)
+						queue_redraw()
+					)
 				inspector_actions_box.add_child(qb)
 	if owner_id != "" and (state.is_hostile(pf, owner_id) or MinorPolitiesType.is_subjugation_hostile(state, pf, sys_id)):
 		var cur_sg: Dictionary = s.get("siege", {})

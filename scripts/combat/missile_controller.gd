@@ -5,6 +5,8 @@ extends RefCounted
 const BASE_POWERED_SECONDS := 20.0
 const SECONDS_PER_SIZE := 2.5
 const IMPACT_DISTANCE := 0.6
+# Build 359: Finite lateral acceleration for missile course changes (seconds to swing velocity 90 deg).
+const MISSILE_TURN_TIME_90 := 3.0
 
 static func powered_endurance_for_size(missile_size: int) -> float:
 	return BASE_POWERED_SECONDS + maxf(0.0, float(missile_size)) * SECONDS_PER_SIZE
@@ -30,6 +32,21 @@ static func estimated_powered_time(distance: float, drive_speed: float) -> float
 
 static func can_reach(distance: float, remaining_seconds: float, drive_speed: float) -> bool:
 	return estimated_powered_time(distance, drive_speed) <= remaining_seconds
+
+static func turn_accel(drive_speed: float) -> float:
+	return (maxf(0.001, drive_speed) * sqrt(2.0)) / MISSILE_TURN_TIME_90
+
+static func retarget_turn_time(cur_vel: Vector2, salvo_pos: Vector2, new_target_pos: Vector2, drive_speed: float, drift_vel: Vector2 = Vector2.ZERO) -> float:
+	var delta := new_target_pos - salvo_pos
+	if delta.length_squared() <= 1e-6 or cur_vel.length_squared() <= 1e-4:
+		return 0.0
+	var desired_vel := drift_vel + delta.normalized() * drive_speed
+	return cur_vel.distance_to(desired_vel) / maxf(0.001, turn_accel(drive_speed))
+
+static func can_reach_after_turn(cur_vel: Vector2, salvo_pos: Vector2, new_target_pos: Vector2, remaining_seconds: float, drive_speed: float, drift_vel: Vector2 = Vector2.ZERO) -> bool:
+	var dist := salvo_pos.distance_to(new_target_pos)
+	var turn_t := retarget_turn_time(cur_vel, salvo_pos, new_target_pos, drive_speed, drift_vel)
+	return (turn_t + estimated_powered_time(dist, drive_speed)) <= remaining_seconds
 
 static func estimate_flight_time(shooter_pos: Vector2, shooter_vel: Vector2, target_pos: Vector2, target_vel: Vector2, launch_delay: float, ballistic: bool, activation_delay: float, drive_speed: float, ballistic_launch_speed: float) -> Dictionary:
 	var launch_pos := shooter_pos + shooter_vel * maxf(0.0, launch_delay)
@@ -270,6 +287,13 @@ static func step_salvo(m: Dictionary, target_pos: Vector2, target_vel: Vector2, 
 		return {"outcome": "impact", "activated": false, "exhausted": false, "dist": dist}
 	var t_go := dist / maxf(0.001, drive_speed)
 	var aim: Vector2 = target_pos + target_vel * t_go
-	m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + (aim - Vector2(m["pos"])).normalized() * drive_speed
+	var aim_delta: Vector2 = aim - Vector2(m["pos"])
+	var aim_dir: Vector2 = aim_delta.normalized() if aim_delta.length_squared() > 1e-6 else Vector2.RIGHT
+	var desired_vel: Vector2 = Vector2(m.get("drift_velocity", Vector2.ZERO)) + aim_dir * drive_speed
+	var cur_vel: Vector2 = Vector2(m.get("vel", Vector2.ZERO))
+	if cur_vel.length_squared() <= 1e-4:
+		m["vel"] = desired_vel
+	else:
+		m["vel"] = cur_vel.move_toward(desired_vel, turn_accel(drive_speed) * dt)
 	m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
 	return {"outcome": "keep", "activated": false, "exhausted": false, "dist": dist}

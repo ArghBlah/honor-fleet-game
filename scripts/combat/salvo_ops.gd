@@ -432,12 +432,22 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 		available = float(m.get("powered_seconds_remaining", 0.0)) if bool(m.get("powered", true)) else float(m.get("powered_seconds_max", 0.0))
 	var best: Dictionary = {}
 	var best_d: float = INF
+	var best_total_t: float = INF
+	var best_turn_t: float = 0.0
+	var cur_vel: Vector2 = Vector2(m.get("vel", Vector2.ZERO))
+	var drift_v: Vector2 = Vector2(m.get("drift_velocity", Vector2.ZERO))
+	var m_pos: Vector2 = Vector2(m["pos"])
 	if available > 0.0:
 		for e in g._enemies_of(shooter):
 			if not bool(e["alive"]):
 				continue
-			var d: float = Vector2(m["pos"]).distance_to(Vector2(e["pos"]))
-			if d < best_d and MissileControllerType.can_reach(d, available, g.MISSILE_SPEED):
+			var e_pos: Vector2 = Vector2(e["pos"])
+			var d: float = m_pos.distance_to(e_pos)
+			var turn_t: float = MissileControllerType.retarget_turn_time(cur_vel, m_pos, e_pos, g.MISSILE_SPEED, drift_v) if bool(m.get("powered", true)) else 0.0
+			var total_t: float = turn_t + MissileControllerType.estimated_powered_time(d, g.MISSILE_SPEED)
+			if total_t <= available and total_t < best_total_t:
+				best_total_t = total_t
+				best_turn_t = turn_t
 				best_d = d
 				best = e
 	if not best.is_empty():
@@ -445,11 +455,12 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 		m["target"] = best
 		m["mql"] = int(m["mql"]) + penalty
 		m["retargeted"] = int(m.get("retargeted", 0)) + 1
-		g._record_event("missile_retarget", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", "")), "target_id": str(best["id"]), "distance": best_d})
+		g._record_event("missile_retarget", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", "")), "target_id": str(best["id"]), "distance": best_d, "turn_time": best_turn_t})
+		var arc_txt: String = ", ~%.1f s turn arc" % best_turn_t if best_turn_t >= 0.8 else ""
 		if g._is_hostile_salvo(m):
-			g._log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), int(m["mql"])])
+			g._log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), arc_txt, int(m["mql"])])
 		else:
-			g._log("Salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), int(m["mql"]), penalty])
+			g._log("Salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), arc_txt, int(m["mql"]), penalty])
 		return best
 	m["lost"] = true
 	m["lost_at"] = g.game_time

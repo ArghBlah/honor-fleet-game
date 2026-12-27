@@ -170,6 +170,7 @@ func _initialize() -> void:
 	_test_build_132_tactical_cic_and_camera()
 	_test_build_133_tactical_plot_tank_hud()
 	_test_build_358_drift_pivoting()
+	_test_build_359_missile_momentum_and_polity_convoys()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3831,6 +3832,75 @@ func _test_build_358_drift_pivoting() -> void:
 	_check(is_equal_approx(float(s1.get("pre_coast_thrust", 0.0)), 0.75) and not s2.has("dest") and (s2.get("waypoints", []) as Array).is_empty(),
 		"Build 358 FlagshipSignals: drift_pivot saves pre_coast_thrust and clears move orders")
 	stub.free()
+
+
+func _test_build_359_missile_momentum_and_polity_convoys() -> void:
+	# 1. Missile retargeting momentum & curved turn arc
+	var spd: float = 20.0
+	var m_turn: Dictionary = {
+		"pos": Vector2.ZERO,
+		"vel": Vector2(spd, 0.0),
+		"drift_velocity": Vector2.ZERO,
+		"powered": true,
+		"drive_exhausted": false,
+		"powered_seconds_remaining": 15.0,
+	}
+	var t90: float = MissileControllerType.retarget_turn_time(Vector2(spd, 0.0), Vector2.ZERO, Vector2(0.0, 50.0), spd)
+	var t180: float = MissileControllerType.retarget_turn_time(Vector2(spd, 0.0), Vector2.ZERO, Vector2(-50.0, 0.0), spd)
+	_check(absf(t90 - MissileControllerType.MISSILE_TURN_TIME_90) < 0.05 and t180 > t90 + 0.8,
+		"Build 359 Missile Momentum: 90-deg turn takes ~%.1fs and 180-deg reversal takes longer (%.2fs)" % [MissileControllerType.MISSILE_TURN_TIME_90, t180])
+	# Step 0.25s after 180-deg retarget: velocity must still carry forward momentum (no instant snap)
+	MissileControllerType.step_salvo(m_turn, Vector2(-60.0, 0.0), Vector2.ZERO, 1.0, 0.25, spd, 60.0)
+	_check(Vector2(m_turn["vel"]).x > 10.0,
+		"Build 359 Missile Momentum: retargeted salvo carries forward momentum instead of snapping instantaneously")
+	# Rear target reachable straight-line (2.0s) is unreachable once 4.24s reversal arc is included (3.0s left)
+	_check(MissileControllerType.can_reach(40.0, 3.0, spd) and not MissileControllerType.can_reach_after_turn(Vector2(spd, 0.0), Vector2.ZERO, Vector2(-40.0, 0.0), 3.0, spd),
+		"Build 359 Missile Momentum: can_reach_after_turn rejects rear target when fuel cannot cover reversal arc")
+
+	# 2. Minor Polity supply delivery via depot-ranked, consolidating, interceptable transports
+	var st = StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	(st.systems["basilisk"] as Dictionary)["depot_level"] = 1
+	var pol_sid: String = "grayson"
+	var ranked: Array = LogisticsConvoysType.ranked_depots_for_target(st, "manticore", pol_sid, "spares")
+	_check(pol_sid != "" and ranked.size() >= 2,
+		"Build 359 Polity Transport: found independent polity and >=2 reachable friendly depots")
+	if pol_sid != "" and ranked.size() >= 2:
+		var d0: String = str((ranked[0] as Dictionary)["sys_id"])
+		var d1: String = str((ranked[1] as Dictionary)["sys_id"])
+		var p_entry: Dictionary = MinorPolitiesType.get_polity(st, pol_sid)
+		p_entry["active_quest"] = {"kind": "deliver_spares", "title": "Emergency Spares", "desc": "Deliver 100 Spares", "need_amt": 100, "reward_inf": 30.0, "progress": 0.0}
+		st.empires["manticore"]["spares"] = 300
+		# Case A: Nearest depot short (40), next nearest has enough (120) -> dispatches from d1
+		(st.systems[d0] as Dictionary)["depot_spares"] = 40
+		(st.systems[d1] as Dictionary)["depot_spares"] = 120
+		var res_next: Dictionary = MinorPolitiesType.fulfill_delivery_quest(st, "manticore", pol_sid)
+		_check(bool(res_next.get("ok", false)) and str(res_next.get("origin_sys_id", "")) == d1 and str(res_next.get("mode", "")) == "direct",
+			"Build 359 Polity Transport: next-nearest depot fulfills directly when nearest depot is short")
+		# Clear that convoy and test Case B: No single depot has enough -> consolidate at nearest depot d0
+		st.convoys.erase(str(res_next.get("convoy_id", "")))
+		st.empires["manticore"]["spares"] = 300
+		(st.systems[d0] as Dictionary)["depot_spares"] = 60
+		(st.systems[d1] as Dictionary)["depot_spares"] = 50
+		var res_cons: Dictionary = MinorPolitiesType.fulfill_delivery_quest(st, "manticore", pol_sid)
+		var main_cid: String = str(res_cons.get("convoy_id", ""))
+		var f_ids: Array = res_cons.get("feeder_ids", [])
+		_check(bool(res_cons.get("ok", false)) and str(res_cons.get("mode", "")) == "consolidate" and str(res_cons.get("origin_sys_id", "")) == d0 and f_ids.size() == 1,
+			"Build 359 Polity Transport: consolidates from multiple depots into nearest staging depot via physical feeder")
+		# Case C: Intercept & destroy the feeder -> main convoy departs short (60/100) and delivers commensurately (60%)
+		var f_cid: String = str(f_ids[0])
+		LogisticsConvoysType.resolve_convoy_after_battle(st, {"convoy_id": f_cid, "convoy_side": "friendly", "hostile_faction": "pirates"}, false)
+		var main_cnv: Dictionary = st.convoys.get(main_cid, {})
+		_check(not main_cnv.is_empty() and str(main_cnv.get("status", "")) == "loading" and int(main_cnv.get("spares", 0)) == 60,
+			"Build 359 Polity Transport: after feeder interception, staging convoy proceeds anyway with surviving 60 spares")
+		var inf_before: float = MinorPolitiesType.get_influence(st, "manticore", pol_sid)
+		var appr_before: float = float(st.empires["manticore"]["approval"])
+		main_cnv["system_id"] = pol_sid
+		LogisticsConvoysType._deliver_convoy(st, main_cnv)
+		var inf_gain: float = MinorPolitiesType.get_influence(st, "manticore", pol_sid) - inf_before
+		var appr_gain: float = float(st.empires["manticore"]["approval"]) - appr_before
+		_check(absf(inf_gain - 18.0) < 0.2 and absf(appr_gain - (MinorPolitiesType.QUEST_REWARD_APPROVAL * 0.6)) < 0.1,
+			"Build 359 Polity Transport: partial 60%% delivery completes quest with commensurate +%.1f Inf and +%.1f%% Approval" % [inf_gain, appr_gain])
 
 
 

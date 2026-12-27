@@ -1997,17 +1997,29 @@ func _refresh_minor_polities(pf: String) -> void:
 			q_hb.add_child(ql)
 
 			if quest_ready:
+				var lc_mod = load("res://scripts/strategic/logistics_convoys.gd")
+				var active_del: Dictionary = lc_mod.active_polity_delivery_convoy(state, state.player_faction, cap_sid)
 				var del_btn := Button.new()
-				del_btn.text = "Fulfill (+%d)" % reward_inf
-				del_btn.modulate = Color(0.45, 1.0, 0.72)
+				if not active_del.is_empty():
+					var eta_del: float = float(lc_mod.remaining_convoy_eta_days(state, active_del))
+					var st_del := "Consolidating" if str(active_del.get("status", "")) == "consolidating" else "En Route"
+					del_btn.text = "%s (~%dd)" % [st_del, roundi(eta_del)]
+					del_btn.disabled = true
+					del_btn.modulate = Color(0.55, 0.90, 1.0)
+					del_btn.tooltip_text = "%s is %s to %s (ETA ~%.0fd). Watch for pirates or hostile fleets along its route!" % [
+						str(active_del.get("name", "Transport")), st_del.to_lower(), str(pdef.get("name", cap_sid)), eta_del]
+				else:
+					del_btn.text = "Dispatch (+%d)" % reward_inf
+					del_btn.modulate = Color(0.45, 1.0, 0.72)
+					del_btn.tooltip_text = "Dispatch a physical supply transport from your nearest stocked depot (or consolidate across depots if needed). Vulnerable to pirates and hostile fleets en route; partial deliveries grant commensurate rewards."
+					del_btn.pressed.connect(func() -> void:
+						_confirm_subjugate_sid = ""
+						var res := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, cap_sid)
+						changed.emit(str(res.get("msg", "")))
+					)
 				del_btn.custom_minimum_size = Vector2(0.0, 24.0)
 				del_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				CicThemeType.apply_bold(del_btn)
-				del_btn.pressed.connect(func() -> void:
-					_confirm_subjugate_sid = ""
-					var res := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, cap_sid)
-					changed.emit(str(res.get("msg", "")))
-				)
 				var cap_q_inf := float(reward_inf)
 				del_btn.mouse_entered.connect(func() -> void:
 					cap_mbar.set_preview_delta(cap_q_inf)

@@ -27,6 +27,8 @@ const CARGO_LOAD_DAYS := {
 	"crew_transfer": 1.5,
 	"admiral_transfer": 1.5,
 	"resupply_courier": 0.0,
+	"polity_delivery": 3.0,
+	"polity_feeder": 2.0,
 }
 
 
@@ -111,6 +113,22 @@ const CARGO_PACKAGES := {
 		"crew": 0,
 		"desc": "High-speed dispatch boat carrying a post-battle resupply request to the nearest friendly BuLog depot.",
 	},
+	"polity_delivery": {
+		"label": "Minor Polity Supply Transport",
+		"ship_class": "starhauler",
+		"missiles": 0,
+		"spares": 0,
+		"crew": 0,
+		"desc": "Dedicated Starhauler freighter fulfilling a Minor Polity supply request from your nearest depot.",
+	},
+	"polity_feeder": {
+		"label": "Depot Consolidation Transport",
+		"ship_class": "starhauler",
+		"missiles": 0,
+		"spares": 0,
+		"crew": 0,
+		"desc": "Inter-depot feeder freighter shipping supplies to the nearest staging depot to consolidate a Minor Polity delivery.",
+	},
 }
 
 
@@ -182,7 +200,15 @@ static func remaining_convoy_eta_days(state, cnv: Dictionary) -> float:
 	var is_pax := bool(cnv.get("is_pax", false))
 	var base_spd := float(cnv.get("speed_mult", PAX_SPEED_MULT if is_pax else CONVOY_SPEED_MULT))
 	var rem := 0.0
-	if str(cnv.get("status", "transit")) == "loading":
+	var st_s := str(cnv.get("status", "transit"))
+	if st_s == "consolidating":
+		var max_f := 0.0
+		for fcid_raw in (cnv.get("pending_feeder_ids", []) as Array):
+			var fcid := str(fcid_raw)
+			if state.convoys.has(fcid):
+				max_f = maxf(max_f, remaining_convoy_eta_days(state, state.convoys[fcid]))
+		rem += max_f + 1.5
+	elif st_s == "loading":
 		rem += maxf(0.0, float(cnv.get("load_days_left", 0.0)))
 	var cur := str(cnv.get("system_id", ""))
 	var t_to := str(cnv.get("transit_to", ""))
@@ -590,6 +616,298 @@ static func find_nearest_friendly_depot(state, faction_id: String, from_sys_id: 
 	return {"ok": true, "depot_sys_id": best_sid, "path": best_path, "days": best_days}
 
 
+# Build 359: Deterministic per-depot local stock partition of empire spares or standard missiles.
+# Respects explicit sys["depot_spares"] / sys["depot_missiles"] overrides when present; otherwise
+# allocates the empire stockpile across unblocked friendly depots proportionally by depot tier capacity.
+static func depot_stock_allocations(state, faction_id: String, resource_kind: String) -> Dictionary:
+	var alloc := {}
+	if not state.empires.has(faction_id):
+		return alloc
+	var emp: Dictionary = state.empires[faction_id]
+	var is_spares := (resource_kind == "spares")
+	var override_key := "depot_spares" if is_spares else "depot_missiles"
+	var total_stock := int(emp.get("spares", 0)) if is_spares else int((emp.get("missile_stocks", {}) as Dictionary).get("standard", int(emp.get("missiles", 0))))
+	var depots: Array = []
+	var any_override := false
+	var cap_sid := ""
+	for sid_k in state.systems.keys():
+		var sid := str(sid_k)
+		var sys_d: Dictionary = state.systems[sid]
+		if str(sys_d.get("owner", "")) != faction_id:
+			continue
+		if bool(sys_d.get("capital", false)):
+			cap_sid = sid
+		if str(sys_d.get("blockaded_by", "")) != "":
+			continue
+		var lv := int(sys_d.get("depot_level", 0))
+		var has_yard := bool(sys_d.get("shipyard", false))
+		if sys_d.has(override_key):
+			any_override = true
+		if lv >= 1 or has_yard or sys_d.has(override_key):
+			var cap_w := float(BuLogType.DEPOT_TIER_SPARES_CAP.get(maxi(1, lv), 200)) if is_spares else float(BuLogType.DEPOT_TIER_MISSILE_CAP.get(maxi(1, lv), 1200))
+			if has_yard:
+				cap_w *= 1.35
+			depots.append({"sys_id": sid, "weight": cap_w, "override": int(sys_d.get(override_key, -1)) if sys_d.has(override_key) else -1})
+	if depots.is_empty() and cap_sid != "":
+		var cap_d: Dictionary = state.systems[cap_sid]
+		if str(cap_d.get("blockaded_by", "")) == "":
+			depots.append({"sys_id": cap_sid, "weight": 1.0, "override": int(cap_d.get(override_key, -1)) if cap_d.has(override_key) else -1})
+	if depots.is_empty():
+		return alloc
+	if any_override:
+		for d_item in depots:
+			var dd: Dictionary = d_item
+			alloc[str(dd["sys_id"])] = maxi(0, int(dd["override"])) if int(dd["override"]) >= 0 else 0
+		return alloc
+	var sum_w := 0.0
+	for d_item in depots:
+		sum_w += float((d_item as Dictionary)["weight"])
+	var assigned := 0
+	var best_w_sid := str((depots[0] as Dictionary)["sys_id"])
+	var best_w := -1.0
+	for d_item in depots:
+		var dd: Dictionary = d_item
+		var dsid := str(dd["sys_id"])
+		var dw := float(dd["weight"])
+		var share := int(floor(float(total_stock) * (dw / maxf(0.001, sum_w))))
+		alloc[dsid] = share
+		assigned += share
+		if dw > best_w:
+			best_w = dw
+			best_w_sid = dsid
+	if assigned < total_stock and alloc.has(best_w_sid):
+		alloc[best_w_sid] = int(alloc[best_w_sid]) + (total_stock - assigned)
+	return alloc
+
+
+# Build 359: Rank all reachable unblocked friendly depots by transit days to target_sys_id (nearest first).
+static func ranked_depots_for_target(state, faction_id: String, target_sys_id: String, resource_kind: String) -> Array:
+	var out: Array = []
+	if not state.systems.has(target_sys_id):
+		return out
+	var alloc := depot_stock_allocations(state, faction_id, resource_kind)
+	for sid_k in alloc.keys():
+		var sid := str(sid_k)
+		if sid == target_sys_id:
+			continue
+		var path: Array = state.shortest_path(sid, target_sys_id, faction_id)
+		if path.is_empty():
+			continue
+		var tot_days := 0.0
+		var prev := sid
+		var valid := true
+		for hop in path:
+			var hs := str(hop)
+			var leg := _convoy_leg_days(state, prev, hs, faction_id, CONVOY_SPEED_MULT, false)
+			if float(leg["days"]) == INF:
+				valid = false
+				break
+			tot_days += float(leg["days"])
+			prev = hs
+		if not valid:
+			continue
+		var sys_d: Dictionary = state.systems[sid]
+		var tier := int(sys_d.get("depot_level", 1)) + (2 if bool(sys_d.get("shipyard", false)) else 0)
+		out.append({"sys_id": sid, "days": tot_days, "path": path, "tier": tier, "stock": int(alloc[sid])})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da := float(a["days"])
+		var db := float(b["days"])
+		if absf(da - db) > 0.05:
+			return da < db
+		return int(a["tier"]) > int(b["tier"])
+	)
+	return out
+
+
+# Build 359: Check if a Minor Polity fulfillment transport is already consolidating or en route.
+static func active_polity_delivery_convoy(state, faction_id: String, target_sys_id: String) -> Dictionary:
+	for cid_k in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[cid_k]
+		if str(cnv.get("faction", "")) == faction_id and str(cnv.get("cargo_kind", "")) == "polity_delivery" and str(cnv.get("polity_target_sys_id", cnv.get("target_sys_id", ""))) == target_sys_id:
+			return cnv
+	return {}
+
+
+static func _spawn_polity_convoy(state, faction_id: String, origin_sys_id: String, dest_sys_id: String, cargo_kind: String, spares_amt: int, missiles_amt: int, extra: Dictionary = {}) -> Dictionary:
+	var orig_sys: Dictionary = state.systems[origin_sys_id]
+	var path: Array = [] if dest_sys_id == origin_sys_id else state.shortest_path(origin_sys_id, dest_sys_id, faction_id)
+	var cid_num := int(state.next_convoy_id)
+	state.next_convoy_id = cid_num + 1
+	var cid := "cnv_%d" % cid_num
+	var uid := "ship_%d" % int(state.next_ship_uid)
+	state.next_ship_uid = int(state.next_ship_uid) + 1
+	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
+	var short_tag := str(fdef.get("short", "NAV"))
+	var manifest := MissileTypesType.empty_stocks()
+	manifest["standard"] = maxi(0, missiles_amt)
+	var freighter := {
+		"uid": uid,
+		"name": "%s Supply %d" % [short_tag, cid_num],
+		"class_id": "starhauler",
+		"hull_pct": 100.0,
+		"mag_pct": 100.0,
+		"cm_pct": 100.0,
+		"impeller_damage": 0,
+		"kills": 0,
+	}
+	var load_d := float(CARGO_LOAD_DAYS.get(cargo_kind, 3.0))
+	var label_prefix := "Feeder" if cargo_kind == "polity_feeder" else "Aid Transport"
+	var convoy := {
+		"id": cid,
+		"name": "%s %s #%d" % [short_tag, label_prefix, cid_num],
+		"faction": faction_id,
+		"cargo_kind": cargo_kind,
+		"missiles": maxi(0, missiles_amt),
+		"missile_manifest": manifest,
+		"spares": maxi(0, spares_amt),
+		"crew": 0,
+		"origin_sys_id": origin_sys_id,
+		"system_id": origin_sys_id,
+		"target_fleet_id": "",
+		"target_sys_id": dest_sys_id,
+		"escort_fleet_id": "",
+		"auto_repeat": false,
+		"status": str(extra.get("status", "loading")),
+		"load_days_total": load_d,
+		"load_days_left": float(extra.get("load_days_left", load_d)),
+		"route": path,
+		"transit_from": "",
+		"transit_to": "",
+		"transit_progress": 0.0,
+		"transit_days": 0.0,
+		"transit_wormhole": false,
+		"world_pos": Vector2(orig_sys["pos"]),
+		"ships": [freighter],
+	}
+	for ek in extra.keys():
+		convoy[ek] = extra[ek]
+	state.convoys[cid] = convoy
+	return convoy
+
+
+static func _deduct_depot_override(state, sys_id: String, resource_kind: String, amt: int) -> void:
+	if amt <= 0 or not state.systems.has(sys_id):
+		return
+	var sys_d: Dictionary = state.systems[sys_id]
+	var okey := "depot_spares" if resource_kind == "spares" else "depot_missiles"
+	if sys_d.has(okey):
+		sys_d[okey] = maxi(0, int(sys_d[okey]) - amt)
+
+
+# Build 359: Dispatch a physical, interceptable transport to fulfill a Minor Polity spares/missiles request.
+# 1) Nearest depot if it has enough; 2) Next nearest depot with enough; 3) Consolidate from multiple
+# depots into the nearest staging depot via physical feeder transports, then depart to the polity.
+static func dispatch_polity_fulfillment(state, faction_id: String, target_sys_id: String, resource_kind: String, need_amt: int, q_title: String = "Patron Request") -> Dictionary:
+	if not state.empires.has(faction_id) or not state.systems.has(target_sys_id):
+		return {"ok": false, "msg": "Invalid minor polity or empire."}
+	var existing := active_polity_delivery_convoy(state, faction_id, target_sys_id)
+	if not existing.is_empty():
+		var eta_e := remaining_convoy_eta_days(state, existing)
+		return {"ok": false, "msg": "%s is already %s for %s (ETA ~%.0fd)." % [
+			str(existing["name"]), "consolidating" if str(existing.get("status", "")) == "consolidating" else "en route",
+			str((state.systems[target_sys_id] as Dictionary)["name"]), eta_e]}
+	var emp: Dictionary = state.empires[faction_id]
+	var is_spares := (resource_kind == "spares")
+	var unit_lbl := "Spares" if is_spares else "Standard Missiles"
+	var emp_avail := int(emp.get("spares", 0)) if is_spares else int((emp.get("missile_stocks", {}) as Dictionary).get("standard", int(emp.get("missiles", 0))))
+	if emp_avail < need_amt:
+		return {"ok": false, "msg": "Need %d %s in empire stockpile (have %d)." % [need_amt, unit_lbl, emp_avail]}
+	var depots := ranked_depots_for_target(state, faction_id, target_sys_id, resource_kind)
+	if depots.is_empty():
+		return {"ok": false, "msg": "No unblocked friendly BuLog depot has a hyper-lane route to %s." % str((state.systems[target_sys_id] as Dictionary)["name"])}
+	var total_depot_stock := 0
+	for d_item in depots:
+		total_depot_stock += int((d_item as Dictionary)["stock"])
+	if total_depot_stock < need_amt:
+		return {"ok": false, "msg": "Reachable unblocked depots hold only %d/%d %s." % [total_depot_stock, need_amt, unit_lbl]}
+	# Deduct from empire stockpile now (physical cargo is aboard transports and can be lost in ambush!)
+	if is_spares:
+		emp["spares"] = maxi(0, int(emp.get("spares", 0)) - need_amt)
+	else:
+		BuLogType.take_empire_missiles(emp, "standard", need_amt)
+	var tgt_name := str((state.systems[target_sys_id] as Dictionary)["name"])
+	# Case 1 & 2: Check nearest depot first, then next nearest single depot with enough supply.
+	var chosen_idx := -1
+	for i in range(depots.size()):
+		if int((depots[i] as Dictionary)["stock"]) >= need_amt:
+			chosen_idx = i
+			break
+	if chosen_idx >= 0:
+		var chosen: Dictionary = depots[chosen_idx]
+		var orig_sid := str(chosen["sys_id"])
+		_deduct_depot_override(state, orig_sid, resource_kind, need_amt)
+		var sp_a := need_amt if is_spares else 0
+		var ms_a := 0 if is_spares else need_amt
+		var cnv := _spawn_polity_convoy(state, faction_id, orig_sid, target_sys_id, "polity_delivery", sp_a, ms_a, {
+			"polity_target_sys_id": target_sys_id,
+			"polity_need_amt": need_amt,
+			"polity_resource_kind": resource_kind,
+			"polity_quest_title": q_title,
+			"intercepted_losses": 0,
+		})
+		var orig_name := str((state.systems[orig_sid] as Dictionary)["name"])
+		var eta_d := remaining_convoy_eta_days(state, cnv)
+		var fallback_note := " (nearest depot short; dispatched from next-nearest depot)" if chosen_idx > 0 else ""
+		if faction_id == str(state.player_faction):
+			state.add_log("POLITY TRANSPORT DISPATCHED: %s loading %d %s at %s -> %s (ETA ~%.0fd)%s. Vulnerable to pirates & hostiles!" % [
+				str(cnv["name"]), need_amt, unit_lbl, orig_name, tgt_name, eta_d, fallback_note], "econ")
+		return {"ok": true, "mode": "direct", "convoy_id": str(cnv["id"]), "origin_sys_id": orig_sid, "eta_days": eta_d, "msg": "Dispatched %s (%d %s) from %s -> %s (ETA ~%.0fd)%s." % [
+			str(cnv["name"]), need_amt, unit_lbl, orig_name, tgt_name, eta_d, fallback_note]}
+	# Case 3: No single depot has enough -> consolidate from multiple depots into the nearest staging depot.
+	var stage_d: Dictionary = depots[0]
+	var stage_sid := str(stage_d["sys_id"])
+	var stage_name := str((state.systems[stage_sid] as Dictionary)["name"])
+	var stage_amt := mini(need_amt, int(stage_d["stock"]))
+	_deduct_depot_override(state, stage_sid, resource_kind, stage_amt)
+	var rem_need := need_amt - stage_amt
+	var main_sp := stage_amt if is_spares else 0
+	var main_ms := 0 if is_spares else stage_amt
+	var main_cnv := _spawn_polity_convoy(state, faction_id, stage_sid, target_sys_id, "polity_delivery", main_sp, main_ms, {
+		"status": "consolidating",
+		"load_days_left": 1.5,
+		"polity_target_sys_id": target_sys_id,
+		"polity_need_amt": need_amt,
+		"polity_resource_kind": resource_kind,
+		"polity_quest_title": q_title,
+		"pending_feeder_ids": [],
+		"intercepted_losses": 0,
+	})
+	var main_cid := str(main_cnv["id"])
+	var feeder_ids: Array = []
+	var feeder_names: Array = []
+	for j in range(1, depots.size()):
+		if rem_need <= 0:
+			break
+		var fd: Dictionary = depots[j]
+		var f_stock := int(fd["stock"])
+		if f_stock <= 0:
+			continue
+		var f_sid := str(fd["sys_id"])
+		if state.shortest_path(f_sid, stage_sid, faction_id).is_empty():
+			continue
+		var take_amt := mini(rem_need, f_stock)
+		_deduct_depot_override(state, f_sid, resource_kind, take_amt)
+		var f_sp := take_amt if is_spares else 0
+		var f_ms := 0 if is_spares else take_amt
+		var f_cnv := _spawn_polity_convoy(state, faction_id, f_sid, stage_sid, "polity_feeder", f_sp, f_ms, {
+			"consolidate_for_convoy_id": main_cid,
+			"polity_target_sys_id": target_sys_id,
+			"polity_resource_kind": resource_kind,
+		})
+		feeder_ids.append(str(f_cnv["id"]))
+		feeder_names.append("%s (%d)" % [str((state.systems[f_sid] as Dictionary)["name"]), take_amt])
+		rem_need -= take_amt
+	main_cnv["pending_feeder_ids"] = feeder_ids
+	if feeder_ids.is_empty():
+		main_cnv["status"] = "loading"
+	var eta_c := remaining_convoy_eta_days(state, main_cnv)
+	if faction_id == str(state.player_faction):
+		state.add_log("POLITY CONSOLIDATION: No single depot held %d %s — %d feeder(s) [%s] shipping to %s to consolidate %s -> %s (ETA ~%.0fd)." % [
+			need_amt, unit_lbl, feeder_ids.size(), ", ".join(feeder_names), stage_name, str(main_cnv["name"]), tgt_name, eta_c], "econ")
+	return {"ok": true, "mode": "consolidate", "convoy_id": main_cid, "origin_sys_id": stage_sid, "feeder_ids": feeder_ids, "eta_days": eta_c, "msg": "Consolidating %d %s at %s from %d depot(s) -> %s (ETA ~%.0fd)." % [
+		need_amt, unit_lbl, stage_name, feeder_ids.size() + (1 if stage_amt > 0 else 0), tgt_name, eta_c]}
+
+
 # Build 131: Spawn a physical, interceptable dispatch boat after a battle to carry a resupply
 # request to the nearest friendly BuLog depot. If destroyed en route, the depot never receives it.
 static func dispatch_post_battle_courier(state, faction_id: String, fleet_id: String) -> Dictionary:
@@ -821,6 +1139,8 @@ static func step_days(state, dt_days: float) -> Dictionary:
 		if not state.convoys.has(cid):
 			continue
 		var cnv: Dictionary = state.convoys[cid]
+		if str(cnv.get("status", "transit")) == "consolidating":
+			continue
 		if str(cnv.get("status", "transit")) == "loading":
 			cnv["load_days_left"] = float(cnv.get("load_days_left", 0.0)) - dt_days
 			if float(cnv["load_days_left"]) <= 0.0:
@@ -940,6 +1260,9 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	if ckind == "resupply_courier":
 		_deliver_resupply_courier(state, cnv)
 		return
+	if ckind == "polity_feeder":
+		_deliver_polity_feeder(state, cnv)
+		return
 	if ckind == "officer_transfer":
 		BuPersType.complete_officer_delivery(state, fid, str(cnv.get("target_ship_uid", "")), cnv.get("officer_data", {}) as Dictionary, sys_id)
 		return
@@ -971,7 +1294,11 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	# Direct cargo deliveries to independent neutral Minor Polities fulfill Patron Quests (or grant capped goodwill) first
 	if is_indep_polity and tfid == "" and (s_left > 0 or MissileTypesType.total_stocks(man_left) > 0):
 		var total_msl_avail := MissileTypesType.total_stocks(man_left)
-		var mp_res := MinorPolitiesType.notify_convoy_delivery(state, fid, sys_id, s_left, total_msl_avail)
+		var mp_res: Dictionary = {}
+		if ckind == "polity_delivery":
+			mp_res = MinorPolitiesType.notify_polity_fulfillment_delivery(state, fid, sys_id, s_left, total_msl_avail, int(cnv.get("polity_need_amt", 0)), int(cnv.get("intercepted_losses", 0)))
+		else:
+			mp_res = MinorPolitiesType.notify_convoy_delivery(state, fid, sys_id, s_left, total_msl_avail)
 		if not mp_res.is_empty():
 			polity_note = str(mp_res.get("msg", ""))
 			var used_sp := mini(s_left, maxi(0, int(mp_res.get("consumed_spares", 0))))
@@ -1173,7 +1500,67 @@ static func _resolve_ai_convoy_ambush(state, convoy_id: String, escorts: Array, 
 				PirateOpsType.record_pirate_booty(state, "missiles", pm_ai, "Seized from %s" % str(cnv_ai.get("name", "Convoy")))
 			if ps_ai > 0:
 				PirateOpsType.record_pirate_booty(state, "spares", ps_ai, "Seized from %s" % str(cnv_ai.get("name", "Convoy")))
+		if ai_ck == "polity_feeder":
+			_notify_polity_feeder_lost(state, cnv_ai)
 		state.convoys.erase(convoy_id)
+
+
+static func _deliver_polity_feeder(state, cnv: Dictionary) -> void:
+	var fid := str(cnv.get("faction", ""))
+	var parent_id := str(cnv.get("consolidate_for_convoy_id", ""))
+	var f_sp := int(cnv.get("spares", 0))
+	var f_ms := int(cnv.get("missiles", 0))
+	if parent_id == "" or not state.convoys.has(parent_id):
+		# Parent was destroyed or cancelled — return feeder cargo to empire stockpile.
+		if state.empires.has(fid):
+			var emp: Dictionary = state.empires[fid]
+			if f_sp > 0:
+				emp["spares"] = int(emp.get("spares", 0)) + f_sp
+			if f_ms > 0:
+				BuLogType.add_empire_missiles(emp, "standard", f_ms)
+		return
+	var parent: Dictionary = state.convoys[parent_id]
+	parent["spares"] = int(parent.get("spares", 0)) + f_sp
+	parent["missiles"] = int(parent.get("missiles", 0)) + f_ms
+	var pman: Dictionary = parent.get("missile_manifest", MissileTypesType.empty_stocks())
+	pman["standard"] = int(pman.get("standard", 0)) + f_ms
+	parent["missile_manifest"] = pman
+	var pend: Array = parent.get("pending_feeder_ids", [])
+	pend.erase(str(cnv.get("id", "")))
+	parent["pending_feeder_ids"] = pend
+	if pend.is_empty() and str(parent.get("status", "")) == "consolidating":
+		parent["status"] = "loading"
+		parent["load_days_left"] = 1.5
+		if fid == str(state.player_faction):
+			var dst_n := str((state.systems.get(str(parent.get("target_sys_id", "")), {}) as Dictionary).get("name", "?"))
+			var short_txt := " (reduced shipment due to earlier interception)" if int(parent.get("intercepted_losses", 0)) > 0 else ""
+			state.add_log("CONSOLIDATION COMPLETE: %s assembled at %s and preparing to depart for %s%s." % [
+				str(parent["name"]), str((state.systems.get(str(parent.get("system_id", "")), {}) as Dictionary).get("name", "?")), dst_n, short_txt], "econ")
+
+
+static func _notify_polity_feeder_lost(state, feeder_cnv: Dictionary) -> void:
+	var parent_id := str(feeder_cnv.get("consolidate_for_convoy_id", ""))
+	if parent_id == "" or not state.convoys.has(parent_id):
+		return
+	var parent: Dictionary = state.convoys[parent_id]
+	var pend: Array = parent.get("pending_feeder_ids", [])
+	pend.erase(str(feeder_cnv.get("id", "")))
+	parent["pending_feeder_ids"] = pend
+	parent["intercepted_losses"] = int(parent.get("intercepted_losses", 0)) + 1
+	if pend.is_empty() and str(parent.get("status", "")) == "consolidating":
+		var rem_cargo := int(parent.get("spares", 0)) + int(parent.get("missiles", 0))
+		var p_fac := str(parent.get("faction", ""))
+		if rem_cargo > 0:
+			parent["status"] = "loading"
+			parent["load_days_left"] = 1.5
+			if p_fac == str(state.player_faction):
+				var dst_n := str((state.systems.get(str(parent.get("target_sys_id", "")), {}) as Dictionary).get("name", "?"))
+				state.add_log("PARTIAL CONSOLIDATION: Feeder lost in ambush — %s departing for %s anyway with reduced cargo (rewards will scale commensurately)." % [
+					str(parent["name"]), dst_n], "warn")
+		else:
+			state.convoys.erase(parent_id)
+			if p_fac == str(state.player_faction):
+				state.add_log("CONSOLIDATION FAILED: All feeder transports for %s were lost — Minor Polity supply request remains open." % str(parent["name"]), "warn")
 
 
 static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survived: bool) -> String:
@@ -1226,6 +1613,8 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 			note = " Our supply convoy %s was plundered by pirates — seized cargo spotted on the Black Market!" % str(cnv["name"])
 		else:
 			note = " Our supply convoy %s was lost with all cargo!" % str(cnv["name"])
+	if ckind == "polity_feeder":
+		_notify_polity_feeder_lost(state, cnv)
 	state.convoys.erase(cid)
 	return note
 
@@ -1301,7 +1690,7 @@ static func sanitize_dict(state, raw_dict: Dictionary) -> Dictionary:
 					clean_route.append(hs)
 		d["route"] = clean_route
 		d["status"] = str(d.get("status", "transit"))
-		if d["status"] != "loading" and d["status"] != "transit":
+		if d["status"] != "loading" and d["status"] != "transit" and d["status"] != "consolidating":
 			d["status"] = "transit"
 		d["load_days_total"] = clampf(float(d.get("load_days_total", 4.0)), 0.0, 30.0)
 		d["load_days_left"] = clampf(float(d.get("load_days_left", 0.0)), 0.0, 30.0)

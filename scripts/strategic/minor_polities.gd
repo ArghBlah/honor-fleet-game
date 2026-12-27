@@ -372,26 +372,61 @@ static func fulfill_delivery_quest(state, faction_id: String, sys_id: String) ->
 	if qk != "deliver_spares" and qk != "deliver_missiles":
 		return {"ok": false, "msg": "Current patron quest (%s) is not a supply delivery contract." % str(q.get("title", qk))}
 	var need := maxi(1, int(q.get("need_amt", 50)))
-	var emp: Dictionary = state.empires[faction_id]
-	if qk == "deliver_spares":
-		if int(emp.get("spares", 0)) < need:
-			return {"ok": false, "msg": "Need %d Spares in empire stockpile (have %d)." % [need, int(emp.get("spares", 0))]}
-		emp["spares"] = int(emp["spares"]) - need
-	else:
-		var m_stocks: Dictionary = emp.get("missile_stocks", {})
-		var std_avail := int(m_stocks.get("standard", 0)) if not m_stocks.is_empty() else int(emp.get("missiles", 0))
-		if std_avail < need:
-			return {"ok": false, "msg": "Need %d Standard Missiles in empire stockpile (have %d)." % [need, std_avail]}
-		if not m_stocks.is_empty():
-			m_stocks["standard"] = maxi(0, std_avail - need)
-			emp["missiles"] = MissileTypesType.total_stocks(m_stocks)
-		else:
-			emp["missiles"] = maxi(0, int(emp.get("missiles", 0)) - need)
-	var reward_inf := float(q.get("reward_inf", QUEST_REWARD_INF))
 	var q_title := str(q.get("title", "Patron Request"))
-	_complete_quest(state, p, faction_id, reward_inf, q_title)
-	return {"ok": true, "reward_inf": reward_inf, "msg": "Fulfilled %s for %s (+%d Influence, +%.0f%% Gov Approval)!" % [
-		q_title, str(p["name"]), roundi(reward_inf), QUEST_REWARD_APPROVAL]}
+	var res_kind := "spares" if qk == "deliver_spares" else "missiles"
+	# Build 359: Dispatch a physical, interceptable transport from the nearest depot (or consolidate across depots).
+	var lc_script = load("res://scripts/strategic/logistics_convoys.gd")
+	return lc_script.dispatch_polity_fulfillment(state, faction_id, sys_id, res_kind, need, q_title)
+
+
+# Build 359: Complete a Minor Polity supply request when a physical polity_delivery transport arrives.
+# If earlier interception reduced the shipment below the requested amount, deliver anyway and scale rewards commensurately.
+static func notify_polity_fulfillment_delivery(state, faction_id: String, sys_id: String, spares_delivered: int, missiles_delivered: int, requested_amt: int, intercepted_losses: int = 0) -> Dictionary:
+	if not is_minor_polity(sys_id) or not state.PLAYABLE_FACTIONS.has(faction_id) or not state.empires.has(faction_id):
+		return {}
+	if spares_delivered <= 0 and missiles_delivered <= 0:
+		return {}
+	var p := get_polity(state, sys_id)
+	if p.is_empty() or str(p.get("status", "")) != "independent":
+		return {}
+	if bool((p.get("hostile_to", {}) as Dictionary).get(faction_id, false)):
+		return {}
+	var pname := str(p.get("name", sys_id))
+	var q: Dictionary = p.get("active_quest", {})
+	var qk := str(q.get("kind", ""))
+	if q.is_empty() or (qk != "deliver_spares" and qk != "deliver_missiles"):
+		return notify_convoy_delivery(state, faction_id, sys_id, spares_delivered, missiles_delivered)
+	var is_spares := (qk == "deliver_spares")
+	var delivered := spares_delivered if is_spares else missiles_delivered
+	if delivered <= 0:
+		return notify_convoy_delivery(state, faction_id, sys_id, spares_delivered, missiles_delivered)
+	var need := maxi(1, requested_amt if requested_amt > 0 else int(q.get("need_amt", 50)))
+	var used_amt := mini(delivered, need)
+	var ratio := clampf(float(used_amt) / float(need), 0.05, 1.0)
+	var base_inf := float(q.get("reward_inf", QUEST_REWARD_INF))
+	var scaled_inf := maxf(1.0, base_inf * ratio)
+	var scaled_appr := QUEST_REWARD_APPROVAL * ratio
+	var q_title := str(q.get("title", "Patron Request"))
+	_complete_quest(state, p, faction_id, scaled_inf, q_title, scaled_appr, ratio)
+	var c_spares := used_amt if is_spares else 0
+	var c_missiles := 0 if is_spares else used_amt
+	var pct := roundi(ratio * 100.0)
+	var msg := "Completed %s Patron Quest (%s) via transport! (+%d Inf)" % [pname, q_title, roundi(scaled_inf)]
+	if ratio < 0.999:
+		var loss_txt := " after ambush losses" if intercepted_losses > 0 else ""
+		msg = "Delivered %d/%d (%d%%) for %s%s — commensurate rewards (+%d Inf, +%.1f%% Approval)" % [
+			used_amt, need, pct, pname, loss_txt, roundi(scaled_inf), scaled_appr]
+	return {
+		"completed": true,
+		"partial": ratio < 0.999,
+		"ratio": ratio,
+		"goodwill": false,
+		"inf_gain": scaled_inf,
+		"approval_gain": scaled_appr,
+		"consumed_spares": c_spares,
+		"consumed_missiles": c_missiles,
+		"msg": msg,
+	}
 
 
 static func notify_convoy_delivery(state, faction_id: String, sys_id: String, spares_delivered: int, missiles_delivered: int) -> Dictionary:
@@ -570,14 +605,18 @@ static func notify_event(state, faction_id: String, event_kind: String) -> void:
 			_complete_quest(state, p, faction_id, reward_inf, q_title)
 
 
-static func _complete_quest(state, p: Dictionary, faction_id: String, reward_inf: float, q_title: String) -> void:
+static func _complete_quest(state, p: Dictionary, faction_id: String, reward_inf: float, q_title: String, approval_gain: float = QUEST_REWARD_APPROVAL, delivery_ratio: float = 1.0) -> void:
 	var prev_kind := str((p.get("active_quest", {}) as Dictionary).get("kind", ""))
 	if state.empires.has(faction_id):
 		var emp: Dictionary = state.empires[faction_id]
-		emp["approval"] = clampf(float(emp.get("approval", 60.0)) + QUEST_REWARD_APPROVAL, 5.0, 100.0)
+		emp["approval"] = clampf(float(emp.get("approval", 60.0)) + approval_gain, 5.0, 100.0)
 	if faction_id == str(state.player_faction):
-		state.add_log("POLITY QUEST COMPLETE (%s): %s fulfilled (+%d Influence, +%.0f%% Gov Approval)!" % [
-			str(p["name"]), q_title, roundi(reward_inf), QUEST_REWARD_APPROVAL], "econ")
+		if delivery_ratio < 0.999:
+			state.add_log("POLITY QUEST PARTIAL DELIVERY (%s): %s fulfilled at %d%% (+%d Influence, +%.1f%% Gov Approval)." % [
+				str(p["name"]), q_title, roundi(delivery_ratio * 100.0), roundi(reward_inf), approval_gain], "econ")
+		else:
+			state.add_log("POLITY QUEST COMPLETE (%s): %s fulfilled (+%d Influence, +%.0f%% Gov Approval)!" % [
+				str(p["name"]), q_title, roundi(reward_inf), approval_gain], "econ")
 	_add_influence(state, p, faction_id, reward_inf)
 	_roll_quest(state, p, prev_kind)
 
