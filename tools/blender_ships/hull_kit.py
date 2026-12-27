@@ -54,27 +54,149 @@ def make_pbr_mat(name, hex_color, metallic=0.35, roughness=0.38, emit_hex=None, 
 
 def build_rmn_palette():
     """Royal Manticoran Navy high-contrast 55/45 livery palette."""
+    return build_faction_palette("manticore")
+
+
+def build_faction_palette(faction_key):
+    """Returns a glTF-native high-contrast ~55% paint / ~45% whitespace PBR palette per faction.
+
+    Material naming convention (audited by finalize_and_export_glb):
+    - '*Paint*' -> counts toward colored livery paint (~55% +/- 10%)
+    - '*White*' / '*Pearl*' -> counts toward light hull plating / whitespace (~45% +/- 10%)
+    - everything else -> recessed gunmetal, metallic trim, emissive impeller/bridge accents
+    """
+    specs = {
+        "manticore": {
+            "prefix": "RMN",
+            "paint_primary":   ("#1F5E48", 0.36, 0.35),
+            "paint_secondary": ("#143D32", 0.46, 0.32),
+            "paint_accent":    ("#2D7A5E", 0.32, 0.34),
+            "hull_white":      ("#DDE2E8", 0.22, 0.36),
+            "hull_pearl":      ("#BFC8D2", 0.28, 0.40),
+            "gunmetal":        ("#252D36", 0.78, 0.42),
+            "gold":            ("#D9A93E", 0.88, 0.24),
+            "emit_impeller":   ("#56E0FF", "#4AE0FF", 2.6),
+            "emit_bridge":     ("#FFD26A", "#FFCC55", 2.4),
+            "emit_thruster":   ("#66C8FF", "#55C2FF", 2.0),
+        },
+        "haven": {
+            "prefix": "RHN",
+            "paint_primary":   ("#8C2626", 0.34, 0.42),  # Republican Crimson Red
+            "paint_secondary": ("#4A2024", 0.48, 0.44),  # Dark Oxide-Crimson armor belt
+            "paint_accent":    ("#B33A2E", 0.30, 0.38),  # Bright Revolutionary Vermilion
+            "hull_white":      ("#CFD3D8", 0.28, 0.44),  # Cast Industrial Light-Steel
+            "hull_pearl":      ("#AEB4BC", 0.34, 0.46),  # Weathered Battleship Grey
+            "gunmetal":        ("#26282E", 0.80, 0.44),
+            "gold":            ("#C88E3C", 0.82, 0.30),  # Industrial Brass trim
+            "emit_impeller":   ("#FF8C2B", "#FF7B1C", 2.8),  # Fiery Orange-Amber impeller coils
+            "emit_bridge":     ("#FFE08A", "#FFD266", 2.3),
+            "emit_thruster":   ("#FF9940", "#FF8826", 2.2),
+        },
+        "andermani": {
+            "prefix": "IAN",
+            "paint_primary":   ("#2B3D54", 0.52, 0.32),  # Imperial Prussian Steel-Blue
+            "paint_secondary": ("#6E1F2A", 0.42, 0.34),  # Imperial Burgundy-Crimson accent armor
+            "paint_accent":    ("#3E5878", 0.48, 0.30),  # Bright Steel-Slate
+            "hull_white":      ("#D8DEE6", 0.32, 0.32),  # Brushed Silver-White Titanium
+            "hull_pearl":      ("#B8C2CE", 0.38, 0.36),  # Cool Imperial Silver
+            "gunmetal":        ("#1F252E", 0.82, 0.38),
+            "gold":            ("#D4A642", 0.90, 0.22),  # Burnished Imperial Brass-Gold
+            "emit_impeller":   ("#68E4FF", "#58DCFF", 2.6),  # Ice-Cyan impeller rings
+            "emit_bridge":     ("#FFC85C", "#FFB840", 2.5),  # Warm Amber bridge/CLAC bays
+            "emit_thruster":   ("#78D4FF", "#66C8FF", 2.0),
+        },
+        "silesia": {
+            "prefix": "SCN",
+            "paint_primary":   ("#4E5B3C", 0.34, 0.46),  # Frontier Olive-Drab
+            "paint_secondary": ("#38402C", 0.44, 0.48),  # Deep Khaki-Gunmetal
+            "paint_accent":    ("#6A784C", 0.30, 0.44),  # Weathered Moss-Olive
+            "hull_white":      ("#D6D2C4", 0.24, 0.46),  # Warm Weathered Bone-Grey
+            "hull_pearl":      ("#B8B4A4", 0.30, 0.48),  # Dusty Khaki-Grey
+            "gunmetal":        ("#292B26", 0.76, 0.46),
+            "gold":            ("#D89E28", 0.65, 0.34),  # Ochre-Yellow hazard & bronze trim
+            "emit_impeller":   ("#5CE8B8", "#48E0AC", 2.6),  # Seafoam-Mint impeller drums
+            "emit_bridge":     ("#FFCC55", "#FFBE3B", 2.3),
+            "emit_thruster":   ("#66E8C4", "#50DEB8", 2.0),
+        },
+        "grayson": {
+            "prefix": "GSN",
+            "paint_primary":   ("#244A78", 0.40, 0.34),  # Grayson Cerulean-Navy Blue
+            "paint_secondary": ("#183254", 0.50, 0.34),  # Deep Steadholder Navy
+            "paint_accent":    ("#34669E", 0.36, 0.32),  # Bright Sky-Navy
+            "hull_white":      ("#DFE6EE", 0.24, 0.34),  # Bright Cool-White Armor
+            "hull_pearl":      ("#C2CDD9", 0.30, 0.38),  # Slate-Silver Plating
+            "gunmetal":        ("#232B36", 0.78, 0.40),
+            "gold":            ("#CFA044", 0.86, 0.26),  # Antique Brass-Gold
+            "emit_impeller":   ("#8CE8FF", "#76E0FF", 2.6),  # Pale Ice-Blue impeller strips
+            "emit_bridge":     ("#FFD670", "#FFC954", 2.4),
+            "emit_thruster":   ("#80D4FF", "#6AC8FF", 2.1),
+        },
+        "solarian": {
+            "prefix": "SLN",
+            "paint_primary":   ("#1E3E8C", 0.42, 0.30),  # Royal Solarian Cobalt-Blue
+            "paint_secondary": ("#142960", 0.52, 0.30),  # Deep League Ultramarine
+            "paint_accent":    ("#2F58B8", 0.38, 0.28),  # Ceremonial Azure
+            "hull_white":      ("#E6EAF0", 0.32, 0.28),  # Gleaming Platinum-White Titanium
+            "hull_pearl":      ("#CCD3DE", 0.38, 0.32),  # Pearlescent Silver
+            "gunmetal":        ("#252B38", 0.80, 0.36),
+            "gold":            ("#DFB458", 0.92, 0.20),  # Champagne Bronze-Gold
+            "emit_impeller":   ("#5CEEFF", "#48E6FF", 2.8),  # Bright Aqua-Cyan impellers
+            "emit_bridge":     ("#FFE088", "#FFD56A", 2.5),
+            "emit_thruster":   ("#72E4FF", "#5CD8FF", 2.2),
+        },
+        "pirates": {
+            "prefix": "PIR",
+            "paint_primary":   ("#7A3820", 0.38, 0.52),  # Burnt Corsair Rust-Red
+            "paint_secondary": ("#383330", 0.50, 0.50),  # Scorched Charcoal-Iron
+            "paint_accent":    ("#9E4B26", 0.34, 0.48),  # Salvage Copper-Rust
+            "hull_white":      ("#C8C4BC", 0.28, 0.50),  # Scarred Salvage Light-Grey
+            "hull_pearl":      ("#A6A29A", 0.34, 0.52),  # Weathered Patch-Plate Grey
+            "gunmetal":        ("#242220", 0.80, 0.48),
+            "gold":            ("#E0A824", 0.55, 0.38),  # Hazard Yellow-Ochre
+            "emit_impeller":   ("#FF7A24", "#FF6610", 2.7),  # Hot Amber-Orange coils
+            "emit_bridge":     ("#FFB840", "#FFA428", 2.2),
+            "emit_thruster":   ("#FF8830", "#FF7018", 2.2),
+        },
+        "merchant": {
+            "prefix": "MER",
+            "paint_primary":   ("#2C6470", 0.32, 0.44),  # Commercial Teal-Blue
+            "paint_secondary": ("#9E5E24", 0.30, 0.46),  # Cargo Ochre-Orange
+            "paint_accent":    ("#3D7D8C", 0.28, 0.42),  # Shipping Container Teal
+            "hull_white":      ("#DCE0E4", 0.22, 0.42),  # Commercial White Hull
+            "hull_pearl":      ("#BFC5CC", 0.28, 0.46),  # Industrial Hull Grey
+            "gunmetal":        ("#2B3036", 0.76, 0.46),
+            "gold":            ("#D8A638", 0.70, 0.34),  # Safety Stripe Gold
+            "emit_impeller":   ("#66D8FF", "#50CCFF", 2.3),
+            "emit_bridge":     ("#FFE08A", "#FFD260", 2.4),
+            "emit_thruster":   ("#78C8FF", "#60BAFF", 2.0),
+        },
+        "station": {
+            "prefix": "STA",
+            "paint_primary":   ("#2A5268", 0.42, 0.38),  # Admiralty Orbital Slate-Teal
+            "paint_secondary": ("#1D384A", 0.50, 0.38),  # Deep Armor Bastion Blue
+            "paint_accent":    ("#3A6E88", 0.38, 0.36),  # Dockyard Bay Blue
+            "hull_white":      ("#DCE2E8", 0.26, 0.36),  # Orbital Titanium-White
+            "hull_pearl":      ("#BCC6D0", 0.32, 0.40),  # Structural Alloy Grey
+            "gunmetal":        ("#242B34", 0.80, 0.42),
+            "gold":            ("#D8A842", 0.86, 0.26),  # Admiralty Trim Gold
+            "emit_impeller":   ("#5CE4FF", "#48DCFF", 2.6),
+            "emit_bridge":     ("#FFD468", "#FFC648", 2.6),
+            "emit_thruster":   ("#66D0FF", "#50C2FF", 2.2),
+        },
+    }
+    s = specs.get(faction_key, specs["manticore"])
+    p = s["prefix"]
     return {
-        # Primary RMN Admiralty Emerald-Forest Paint (counts as paint)
-        "paint_primary": make_pbr_mat("RMN_Paint_Primary", "#1F5E48", metallic=0.36, roughness=0.35),
-        # Secondary deeper Emerald-Slate armor belt (counts as paint)
-        "paint_secondary": make_pbr_mat("RMN_Paint_Secondary", "#143D32", metallic=0.46, roughness=0.32),
-        # Accent bright Sea-Emerald squadron trim (counts as paint)
-        "paint_accent": make_pbr_mat("RMN_Paint_Accent", "#2D7A5E", metallic=0.32, roughness=0.34),
-        # Crisp warm naval titanium-white plating (counts as whitespace)
-        "hull_white": make_pbr_mat("RMN_Hull_White", "#DDE2E8", metallic=0.22, roughness=0.36),
-        # Slightly cooler light pearl-grey secondary plating (counts as whitespace)
-        "hull_pearl": make_pbr_mat("RMN_Hull_Pearl", "#BFC8D2", metallic=0.28, roughness=0.40),
-        # Recessed mechanical trenches, weapon bays, gunmetal fittings
-        "gunmetal": make_pbr_mat("RMN_Gunmetal", "#252D36", metallic=0.78, roughness=0.42),
-        # Burnished Manticoran gold trim & crests
-        "gold": make_pbr_mat("RMN_Gold", "#D9A93E", metallic=0.88, roughness=0.24),
-        # Emissive impeller ring coils (ice cyan)
-        "emit_impeller": make_pbr_mat("RMN_Emit_Impeller", "#56E0FF", metallic=0.1, roughness=0.2, emit_hex="#4AE0FF", emit_strength=2.6),
-        # Emissive bridge/citadel viewports (warm gold)
-        "emit_bridge": make_pbr_mat("RMN_Emit_Bridge", "#FFD26A", metallic=0.1, roughness=0.2, emit_hex="#FFCC55", emit_strength=2.4),
-        # Emissive port/starboard/stern thruster accents
-        "emit_thruster": make_pbr_mat("RMN_Emit_Thruster", "#66C8FF", metallic=0.1, roughness=0.2, emit_hex="#55C2FF", emit_strength=2.0),
+        "paint_primary":   make_pbr_mat(f"{p}_Paint_Primary",   *s["paint_primary"]),
+        "paint_secondary": make_pbr_mat(f"{p}_Paint_Secondary", *s["paint_secondary"]),
+        "paint_accent":    make_pbr_mat(f"{p}_Paint_Accent",    *s["paint_accent"]),
+        "hull_white":      make_pbr_mat(f"{p}_Hull_White",      *s["hull_white"]),
+        "hull_pearl":      make_pbr_mat(f"{p}_Hull_Pearl",      *s["hull_pearl"]),
+        "gunmetal":        make_pbr_mat(f"{p}_Gunmetal",        *s["gunmetal"]),
+        "gold":            make_pbr_mat(f"{p}_Gold",            *s["gold"]),
+        "emit_impeller":   make_pbr_mat(f"{p}_Emit_Impeller",   s["emit_impeller"][0], metallic=0.1, roughness=0.2, emit_hex=s["emit_impeller"][1], emit_strength=s["emit_impeller"][2]),
+        "emit_bridge":     make_pbr_mat(f"{p}_Emit_Bridge",     s["emit_bridge"][0],   metallic=0.1, roughness=0.2, emit_hex=s["emit_bridge"][1],   emit_strength=s["emit_bridge"][2]),
+        "emit_thruster":   make_pbr_mat(f"{p}_Emit_Thruster",   s["emit_thruster"][0], metallic=0.1, roughness=0.2, emit_hex=s["emit_thruster"][1], emit_strength=s["emit_thruster"][2]),
     }
 
 

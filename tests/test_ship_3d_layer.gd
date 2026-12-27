@@ -5,21 +5,55 @@ const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 
 
 func _initialize() -> void:
-	var m_path: String = ShipSpriteLibraryType.resolve_model_path("manticore", "podnought", "medusa")
-	var f_path: String = ShipSpriteLibraryType.resolve_model_path("manticore", "cruiser", "fearless")
-	var h_path: String = ShipSpriteLibraryType.resolve_model_path("haven", "cruiser", "sultan")
-	assert(m_path == "res://assets/ship_models/manticore/podnought.glb", "Expected Medusa .glb path, got: %s" % m_path)
-	assert(f_path == "res://assets/ship_models/manticore/cruiser.glb", "Expected Fearless .glb path, got: %s" % f_path)
-	assert(h_path == "", "Expected unmodeled Haven cruiser to fall back to 2D atlas, got: %s" % h_path)
+	var major_navies: Array[String] = ["manticore", "haven", "andermani", "silesia", "grayson", "solarian"]
+	var navy_classes: Array[String] = ["escort", "cruiser", "battlecruiser", "waller", "podnought", "clac", "lac"]
+	var pirate_classes: Array[String] = ["escort", "cruiser", "battlecruiser", "station"]
+	var station_kinds: Array[String] = ["station", "depot", "shipyard", "fort"]
+
+	var expected_paths: Array[String] = []
+	for fac in major_navies:
+		for cls in navy_classes:
+			var p: String = ShipSpriteLibraryType.resolve_model_path(fac, cls)
+			var want: String = "res://assets/ship_models/%s/%s.glb" % [fac, cls]
+			assert(p == want, "Expected %s, got: %s" % [want, p])
+			expected_paths.append(p)
+
+	for pcls in pirate_classes:
+		var p: String = ShipSpriteLibraryType.resolve_model_path("pirates", pcls)
+		var want: String = "res://assets/ship_models/pirates/%s.glb" % pcls
+		assert(p == want, "Expected %s, got: %s" % [want, p])
+		expected_paths.append(p)
+
+	var merch_p: String = ShipSpriteLibraryType.resolve_model_path("manticore", "merchant")
+	assert(merch_p == "res://assets/ship_models/misc/merchant.glb", "Expected misc/merchant.glb, got: %s" % merch_p)
+	expected_paths.append(merch_p)
+
+	var plat_p: String = ShipSpriteLibraryType.resolve_model_path("manticore", "platform")
+	assert(plat_p == "res://assets/ship_models/misc/platform.glb", "Expected misc/platform.glb, got: %s" % plat_p)
+	expected_paths.append(plat_p)
+
+	for sk in station_kinds:
+		var sp: String = ShipSpriteLibraryType.resolve_station_model_path(sk)
+		var want: String = "res://assets/ship_models/stations/%s.glb" % sk
+		assert(sp == want, "Expected %s, got: %s" % [want, sp])
+		expected_paths.append(sp)
+
+	assert(expected_paths.size() == 52, "Expected 52 unique .glb paths, got %d" % expected_paths.size())
 
 	var layer := Ship3DLayerType.new()
 	get_root().add_child(layer)
-	layer.begin_frame(Vector2(1600.0, 960.0), Vector2(0.75, -0.55).normalized())
-	var ok_m: bool = layer.add_ship(m_path, Vector2(400.0, 300.0), 0.25, 37.45, 420.0, 1.0, 0.0)
-	var ok_f: bool = layer.add_ship(f_path, Vector2(900.0, 500.0), -0.40, 88.25, 360.0, 0.45, 0.65)
-	assert(ok_m, "Failed to load/submit Medusa .glb in Ship3DLayer")
-	assert(ok_f, "Failed to load/submit Fearless .glb in Ship3DLayer")
+	layer.begin_frame(Vector2(1920.0, 1080.0), Vector2(0.75, -0.55).normalized())
+	var idx: int = 0
+	for model_path in expected_paths:
+		var col: int = idx % 8
+		var row: int = int(idx / 8)
+		var pos := Vector2(120.0 + float(col) * 220.0, 120.0 + float(row) * 140.0)
+		var roll_deg: float = fmod(float(idx) * 27.5, 360.0)
+		var ok: bool = layer.add_ship(model_path, pos, -0.35 + float(col) * 0.1, roll_deg, 180.0, 1.0, 0.0)
+		assert(ok, "Failed to load/submit .glb in Ship3DLayer: %s" % model_path)
+		idx += 1
 	layer.commit_frame()
 	layer.clear_all()
-	print("[test_ship_3d_layer] PASS: Medusa + Fearless .glb load, continuous roll, and Haven fallback verified.")
+	layer.queue_free()
+	print("[test_ship_3d_layer] PASS: All 52/52 fleet, pirate, misc, and station .glb models loaded and rolled cleanly.")
 	quit(0)

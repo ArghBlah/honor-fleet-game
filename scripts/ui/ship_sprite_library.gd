@@ -296,8 +296,8 @@ static func _model3d_exists(res_path: String) -> bool:
 	return ok
 
 
-# Build 354: Resolve real-time .glb warship model for faction/class or faction/tier.
-# Returns "" if no .glb exists yet so unbuilt classes cleanly use their 2D roll atlas.
+# Build 355: Resolve real-time .glb warship model for all 52 fleet/station/misc models.
+# Uses exact class -> faction/tier -> shared misc/station -> tier downgrade -> allied fallback.
 static func resolve_model_path(faction_id: String, tier_id: String, class_id: String = "") -> String:
 	var fac: String = _normalize_navy_key(faction_id.strip_edges().to_lower())
 	if fac == "":
@@ -312,7 +312,59 @@ static func resolve_model_path(faction_id: String, tier_id: String, class_id: St
 		var tier_p: String = "%s%s/%s.glb" % [MODEL3D_ROOT, fac, tier]
 		if _model3d_exists(tier_p):
 			return tier_p
+	if tier == "merchant" or tier == "platform":
+		var shared_p: String = "%smisc/%s.glb" % [MODEL3D_ROOT, tier]
+		if _model3d_exists(shared_p):
+			return shared_p
+	if tier == "station":
+		var st_p: String = "%spirates/station.glb" % MODEL3D_ROOT
+		if _model3d_exists(st_p):
+			return st_p
+	var fallbacks: Array = []
+	match tier:
+		"podnought":
+			fallbacks = ["waller", "battlecruiser", "cruiser", "escort"]
+		"waller":
+			fallbacks = ["battlecruiser", "cruiser", "escort"]
+		"battlecruiser":
+			fallbacks = ["cruiser", "escort"]
+		"cruiser":
+			fallbacks = ["escort"]
+		"clac":
+			fallbacks = ["waller", "battlecruiser", "cruiser"]
+		"lac":
+			fallbacks = []
+	for fb_item in fallbacks:
+		var fb_p: String = "%s%s/%s.glb" % [MODEL3D_ROOT, fac, str(fb_item)]
+		if _model3d_exists(fb_p):
+			return fb_p
+	if fac == "grayson" and tier != "":
+		var g_p: String = "%smanticore/%s.glb" % [MODEL3D_ROOT, tier]
+		if _model3d_exists(g_p):
+			return g_p
+	elif fac == "solarian" and tier != "":
+		var s_p: String = "%shaven/%s.glb" % [MODEL3D_ROOT, tier]
+		if _model3d_exists(s_p):
+			return s_p
 	return ""
+
+
+static func resolve_station_model_path(infra_kind: String) -> String:
+	var key: String = "station"
+	match infra_kind.strip_edges().to_lower():
+		"fort":
+			key = "fort"
+		"shipyard":
+			key = "shipyard"
+		"depot":
+			key = "depot"
+		_:
+			key = "station"
+	var p: String = "%sstations/%s.glb" % [MODEL3D_ROOT, key]
+	if _model3d_exists(p):
+		return p
+	var fallback_p: String = "%sstations/station.glb" % MODEL3D_ROOT
+	return fallback_p if _model3d_exists(fallback_p) else ""
 
 
 static func model3d_draw_length(tier: String, half_len: float) -> float:
