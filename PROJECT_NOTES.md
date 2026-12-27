@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 348 (**Build 348: Wave 4 Silesian Confederacy Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `348`).
+- Latest build: 349 (**Build 349: Wave 5 Grayson Space Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `349`).
+
+### Build 349 — Wave 5 Grayson Space Navy 7-Hull 3D Roll-Sprite Roster
+- Built the headless Blender Cycles CPU builder and atlas packer for the Grayson Space Navy (`tools/blender_ships/grayson_wave5_builder.py`, `tools/blender_ships/pack_wave5.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Grayson Space Navy hull classes (`assets/ship_sprites_3d/grayson/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `35/52` complete) using cool naval slate-steel and cerulean-navy steel armor, muted antique brass-gold transverse bands and chevrons, pale ice-cyan impeller strips, recessed quad CLAC hangar bays with cyan+amber corner worklights, and a 3-ship swept-delta *Katana* LAC squadron grounded in Grayson 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"grayson"` / `"gsn"` factions by `ShipSpriteLibrary`.
 
 ### Build 348 — Wave 4 Silesian Confederacy Navy 7-Hull 3D Roll-Sprite Roster
 - Built the headless Blender Cycles CPU builder and atlas packer for the Silesian Confederacy Navy (`tools/blender_ships/silesia_wave4_builder.py`, `tools/blender_ships/pack_wave4.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Silesian Confederacy Navy hull classes (`assets/ship_sprites_3d/silesia/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `28/52` complete) using weathered olive-drab / khaki-gunmetal armor with organic rust/grime, ochre-yellow hazard stripes and bronze trim, seafoam-mint impeller drums/collars/rings, amber+cyan waller slits, catamaran podnought outriggers, and open-well gantry CLAC with 4 corner impeller pods grounded in Silesian 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"scn"` / `"silesia"` factions by `ShipSpriteLibrary`.
