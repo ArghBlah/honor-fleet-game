@@ -6,7 +6,9 @@ class_name ShowcaseDirector
 extends RefCounted
 
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
+const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 const BEAT_DEFAULT_CYCLES := 2
 
@@ -70,6 +72,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "The Impeller Wedge & Opening Approach",
 					"cycles": 2,
+					"trigger": {"kind": "range_lte", "value": 98.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 2},
 					"heading_mode": "close",
 					"alert": "action",
 					"fire": false,
@@ -79,6 +82,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Presenting the Broadside",
 					"cycles": 2,
+					"trigger": {"kind": "incoming_salvo_near", "value": 45.0, "timing": "instant", "min_s": 6.0, "max_cycles": 3},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"fire": true,
@@ -88,6 +92,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Layered Defense: ECM, Countermissiles & PD",
 					"cycles": 2,
+					"trigger": {"kind": "sidewall_or_hull_hit", "value": 2.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"fire": true,
@@ -97,6 +102,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Rolling Ship & Pressing the Advantage",
 					"cycles": 2,
+					"trigger": {"kind": "hostile_hull_lte", "value": 0.72, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "close",
 					"alert": "action",
 					"overthrust": true,
@@ -160,6 +166,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Terrain Cover & Signature Masking",
 					"cycles": 2,
+					"trigger": {"kind": "range_lte", "value": 95.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 2},
 					"heading_mode": "flank",
 					"alert": "high",
 					"silent": true,
@@ -170,6 +177,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Active Ping & Target Illumination",
 					"cycles": 2,
+					"trigger": {"kind": "contact_locked", "value": 1.0, "timing": "cycle_end", "min_s": 5.0, "max_cycles": 2},
 					"heading_mode": "flank",
 					"alert": "action",
 					"silent": false,
@@ -181,6 +189,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Springing the Flanking Crossfire",
 					"cycles": 2,
+					"trigger": {"kind": "salvo_launched", "value": 1.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 2},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"fire": true,
@@ -242,6 +251,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "The Podnought & CLAC Revolution",
 					"cycles": 2,
+					"trigger": {"kind": "pods_deployed", "value": 1.0, "timing": "cycle_end", "min_s": 5.0, "max_cycles": 2},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"roll_pods": true,
@@ -252,6 +262,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Saturation Volley Ignition",
 					"cycles": 2,
+					"trigger": {"kind": "salvo_launched", "value": 1.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 2},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"roll_pods": true,
@@ -262,6 +273,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Holding Standoff & Sustained Pod Fire",
 					"cycles": 2,
+					"trigger": {"kind": "hostile_hull_lte", "value": 0.80, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "kite",
 					"alert": "action",
 					"roll_pods": true,
@@ -326,6 +338,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "On Basilisk Station — The Ambush Unmasked",
 					"cycles": 1,
+					"trigger": {"kind": "range_lte", "value": 42.0, "timing": "cycle_end", "min_s": 6.0, "max_cycles": 2},
 					"heading_mode": "beam_charge",
 					"alert": "action",
 					"overthrust": true,
@@ -336,6 +349,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Charging Through the Storm",
 					"cycles": 1,
+					"trigger": {"kind": "range_lte", "value": 7.5, "timing": "instant", "min_s": 4.0, "max_cycles": 4},
 					"heading_mode": "beam_charge",
 					"alert": "action",
 					"overthrust": true,
@@ -346,6 +360,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Crossing Into Energy Range",
 					"cycles": 2,
+					"trigger": {"kind": "beam_contact", "value": 1.0, "timing": "instant", "min_s": 3.5, "max_cycles": 3},
 					"heading_mode": "beam_slash",
 					"alert": "action",
 					"overthrust": true,
@@ -412,6 +427,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "The Honor of the Queen — Holding Blackbird Yard",
 					"cycles": 2,
+					"trigger": {"kind": "salvo_launched", "value": 1.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 2},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"fire": true,
@@ -421,6 +437,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Concentrated Salvos Against the Escorts",
 					"cycles": 2,
+					"trigger": {"kind": "sidewall_or_hull_hit", "value": 2.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"fire": true,
@@ -430,6 +447,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Absorbing Capital-Ship Fire",
 					"cycles": 2,
+					"trigger": {"kind": "hostile_hull_lte", "value": 0.70, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "close",
 					"alert": "action",
 					"fire": true,
@@ -491,6 +509,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Battle of Hancock — Outnumbered, Not Outclassed",
 					"cycles": 2,
+					"trigger": {"kind": "salvo_launched", "value": 1.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 2},
 					"heading_mode": "flank",
 					"alert": "action",
 					"fire": true,
@@ -500,6 +519,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Standoff Kiting & Range Control",
 					"cycles": 2,
+					"trigger": {"kind": "sidewall_or_hull_hit", "value": 2.0, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "kite",
 					"alert": "action",
 					"fire": true,
@@ -509,6 +529,7 @@ static func builtin_showcase_scenarios() -> Array:
 				{
 					"title": "Crossing the T & Exploiting Broken Sidewalls",
 					"cycles": 2,
+					"trigger": {"kind": "hostile_hull_lte", "value": 0.72, "timing": "cycle_end", "min_s": 8.0, "max_cycles": 3},
 					"heading_mode": "broadside",
 					"alert": "action",
 					"fire": true,
@@ -534,6 +555,12 @@ var _disable_hostile_lacs: bool = false
 var _initial_closing_speed: float = 0.0
 var _hostile_override_names: Array = []
 var _guidance_accum: float = 0.0
+var _trigger_accum: float = 0.0
+var _beat_start_time: float = 0.0
+var _beat_start_friendly_mag: int = 0
+var _beat_start_sw_lost: int = 0
+var _beat_start_hostiles_alive: int = 0
+var _pending_cycle_advance: bool = false
 
 
 func start_from_scenario(sc: Dictionary) -> bool:
@@ -559,6 +586,13 @@ func start_from_scenario(sc: Dictionary) -> bool:
 	cycles_in_beat = 0
 	beat_target_cycles = maxi(1, int((beats[0] as Dictionary).get("cycles", BEAT_DEFAULT_CYCLES)))
 	_last_action_summary = ""
+	_guidance_accum = 0.0
+	_trigger_accum = 0.0
+	_beat_start_time = 0.0
+	_beat_start_friendly_mag = 0
+	_beat_start_sw_lost = 0
+	_beat_start_hostiles_alive = 0
+	_pending_cycle_advance = false
 	return true
 
 
@@ -594,6 +628,143 @@ func prepare_battle(g) -> void:
 			hd["facing"] = (-f_dir).angle()
 			hd["plan_facing"] = (-f_dir).angle()
 			hd["vel"] = (-f_dir) * minf(_initial_closing_speed * 0.55, hcap * 0.55)
+	on_beat_started(g)
+
+
+func on_beat_started(g) -> void:
+	if g == null:
+		return
+	_beat_start_time = float(g.game_time)
+	_beat_start_friendly_mag = _total_friendly_mag(g)
+	_beat_start_sw_lost = _total_sw_lost(g)
+	_beat_start_hostiles_alive = _living_count(g.hostiles)
+	_trigger_accum = 0.0
+	_guidance_accum = 0.0
+	_pending_cycle_advance = false
+
+
+func on_beat_resumed(g) -> void:
+	on_beat_started(g)
+
+
+func _total_friendly_mag(g) -> int:
+	var tot: int = 0
+	for f_raw in (g.friendlies as Array):
+		var fd: Dictionary = f_raw
+		tot += int(fd.get("magazine", 0))
+	return tot
+
+
+func _total_sw_lost(g) -> int:
+	var tot: int = 0
+	for list_raw in [g.friendlies, g.hostiles]:
+		for s_raw in (list_raw as Array):
+			var sd: Dictionary = s_raw
+			var sw_d: Dictionary = sd.get("sidewall_lost", {}) as Dictionary
+			tot += int(sw_d.get("port", 0)) + int(sw_d.get("starboard", 0))
+	return tot
+
+
+func _living_count(ships: Array) -> int:
+	var cnt: int = 0
+	for s_raw in ships:
+		if bool((s_raw as Dictionary).get("alive", false)):
+			cnt += 1
+	return cnt
+
+
+func _min_living_range(g) -> float:
+	var best: float = INF
+	for f_raw in (g.friendlies as Array):
+		var fd: Dictionary = f_raw
+		if not bool(fd.get("alive", false)):
+			continue
+		var fpos: Vector2 = Vector2(fd["pos"])
+		for h_raw in (g.hostiles as Array):
+			var hd: Dictionary = h_raw
+			if not bool(hd.get("alive", false)):
+				continue
+			best = minf(best, fpos.distance_to(Vector2(hd["pos"])))
+	return best
+
+
+func _check_trigger(g, trig: Dictionary) -> bool:
+	if g == null or trig.is_empty():
+		return false
+	var kind: String = str(trig.get("kind", "cycles"))
+	var val: float = float(trig.get("value", 0.0))
+	match kind:
+		"range_lte":
+			return _min_living_range(g) <= val
+		"range_gte":
+			var mr: float = _min_living_range(g)
+			return mr < INF and mr >= val
+		"beam_contact":
+			for list_raw in [g.friendlies, g.hostiles]:
+				for s_raw in (list_raw as Array):
+					var sd: Dictionary = s_raw
+					if bool(sd.get("alive", false)) and float(sd.get("beam_ready_at", 0.0)) > _beat_start_time + 0.05:
+						return true
+			return false
+		"incoming_salvo_near":
+			for m_raw in (g.missiles as Array):
+				var m: Dictionary = m_raw
+				if bool(m.get("dead", false)) or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+					continue
+				if not bool(g._is_hostile_salvo(m)):
+					continue
+				var mpos: Vector2 = Vector2(m["pos"])
+				for f_raw in (g.friendlies as Array):
+					var fd: Dictionary = f_raw
+					if bool(fd.get("alive", false)) and mpos.distance_to(Vector2(fd["pos"])) <= val:
+						return true
+			return false
+		"salvo_launched":
+			if _total_friendly_mag(g) < _beat_start_friendly_mag:
+				return true
+			for m_raw2 in (g.missiles as Array):
+				var m2: Dictionary = m_raw2
+				if bool(m2.get("dead", false)) or bool(m2.get("probe", false)):
+					continue
+				if not bool(g._is_hostile_salvo(m2)):
+					return true
+			return false
+		"pods_deployed":
+			if g.pod_ops != null:
+				var pst: Dictionary = g.pod_ops.staged_pod_summary("friendly", [])
+				return int(pst.get("fleet_pods", pst.get("pods", 0))) > 0
+			return false
+		"contact_locked":
+			for h_raw in (g.hostiles as Array):
+				var hd: Dictionary = h_raw
+				if bool(hd.get("alive", false)) and bool(g.contact_manager.can_target("friendly", str(hd["id"]))):
+					return true
+			return false
+		"sidewall_or_hull_hit":
+			if _total_sw_lost(g) - _beat_start_sw_lost >= int(round(val)):
+				return true
+			for list_raw2 in [g.friendlies, g.hostiles]:
+				for s_raw2 in (list_raw2 as Array):
+					var sd2: Dictionary = s_raw2
+					if bool(sd2.get("alive", false)) and float(g._health_fraction(sd2)) < 0.90:
+						return true
+			return false
+		"hostile_hull_lte":
+			if _living_count(g.hostiles) < _beat_start_hostiles_alive:
+				return true
+			var min_hp: float = 1.0
+			for h_raw2 in (g.hostiles as Array):
+				var hd2: Dictionary = h_raw2
+				if bool(hd2.get("alive", false)):
+					min_hp = minf(min_hp, float(g._health_fraction(hd2)))
+			return min_hp <= val
+	return false
+
+
+func _beat_max_cycles(b: Dictionary) -> int:
+	var trig: Dictionary = b.get("trigger", {}) as Dictionary
+	var fallback: int = maxi(1, int(b.get("cycles", BEAT_DEFAULT_CYCLES)))
+	return maxi(1, int(trig.get("max_cycles", fallback)))
 
 
 func reset() -> void:
@@ -608,6 +779,13 @@ func reset() -> void:
 	cycles_in_beat = 0
 	beat_target_cycles = BEAT_DEFAULT_CYCLES
 	_last_action_summary = ""
+	_guidance_accum = 0.0
+	_trigger_accum = 0.0
+	_beat_start_time = 0.0
+	_beat_start_friendly_mag = 0
+	_beat_start_sw_lost = 0
+	_beat_start_hostiles_alive = 0
+	_pending_cycle_advance = false
 
 
 func is_active() -> bool:
@@ -634,25 +812,34 @@ func resume_from_beat() -> void:
 		return
 	paused_on_beat = false
 	cycles_in_beat = 0
+	_pending_cycle_advance = false
 	var b := current_beat()
-	beat_target_cycles = maxi(1, int(b.get("cycles", BEAT_DEFAULT_CYCLES)))
+	beat_target_cycles = _beat_max_cycles(b)
 
 
-func on_cycle_finished() -> String:
-	# Returns "continue" (auto-commit next cycle), "pause_beat" (show next beat), or "free_run" (finished all beats, keep playing out battle).
+func on_cycle_finished(g = null) -> String:
+	# Returns "continue" (auto-commit next cycle) or "pause_beat" (show next beat).
 	if not is_active():
 		return ""
 	cycles_in_beat += 1
-	if cycles_in_beat < beat_target_cycles:
+	if is_final_beat():
 		return "continue"
-	if beat_index + 1 < beats.size():
-		beat_index += 1
-		cycles_in_beat = 0
-		beat_target_cycles = maxi(1, int((beats[beat_index] as Dictionary).get("cycles", BEAT_DEFAULT_CYCLES)))
-		paused_on_beat = true
-		return "pause_beat"
-	# Final beat completed — keep running smoothly until battle ends!
-	return "continue"
+	var b := current_beat()
+	var trig: Dictionary = b.get("trigger", {}) as Dictionary
+	var max_c: int = _beat_max_cycles(b)
+	var min_s: float = float(trig.get("min_s", 0.0))
+	var elapsed: float = (float(g.game_time) - _beat_start_time) if g != null else 999.0
+	var trigger_hit: bool = _pending_cycle_advance or cycles_in_beat >= max_c
+	if not trigger_hit and g != null and not trig.is_empty() and elapsed >= min_s:
+		trigger_hit = _check_trigger(g, trig)
+	if not trigger_hit:
+		return "continue"
+	beat_index += 1
+	cycles_in_beat = 0
+	_pending_cycle_advance = false
+	beat_target_cycles = _beat_max_cycles(current_beat())
+	paused_on_beat = true
+	return "pause_beat"
 
 
 func status() -> Dictionary:
@@ -718,10 +905,10 @@ func issue_friendly_orders(g) -> void:
 		s["overthrust"] = want_overthrust and not want_silent
 		if want_silent:
 			s["silent_wanted"] = true
-			s["silent"] = true
+			SilentRunningType.go_silent(s)
 		else:
 			s["silent_wanted"] = false
-			s["silent"] = false
+			SilentRunningType.go_loud(s, float(g.game_time))
 		if want_pods and bool(s.get("pod_layer", false)):
 			s["auto_roll_pods"] = true
 			s["auto_roll_hold"] = false
@@ -797,9 +984,28 @@ func _compute_beam_intercept(s: Dictionary, tgt: Dictionary, beam_r: float, side
 	var to_tgt: Vector2 = tpos - spos
 	var dist: float = to_tgt.length()
 	var base_ang: float = to_tgt.angle() if dist > 0.01 else float(s.get("facing", 0.0))
-	if dist <= beam_r + 0.5:
-		# Inside point-blank energy range: hold broadside so sidewalls block enemy beams while our grasers/lasers fire
-		var hold_ang: float = base_ang + deg_to_rad(78.0 * side_sign)
+	if dist <= beam_r + 1.5:
+		# Inside point-blank energy range: hold broadside on the fresher sidewall so sidewalls block enemy beams while our grasers/lasers fire
+		var p_left: int = DamageResolverType.sidewall_boxes_left(s, "port")
+		var s_left: int = DamageResolverType.sidewall_boxes_left(s, "starboard")
+		var use_sign: float = side_sign
+		if s_left - p_left >= 2:
+			use_sign = 1.0
+		elif p_left - s_left >= 2:
+			use_sign = -1.0
+		else:
+			var cur_rel: float = wrapf(base_ang - float(s.get("facing", 0.0)), -PI, PI)
+			if absf(cur_rel) > 0.35:
+				var cur_sign: float = 1.0 if cur_rel > 0.0 else -1.0
+				var cur_left: int = s_left if cur_sign > 0.0 else p_left
+				var opp_left: int = p_left if cur_sign > 0.0 else s_left
+				var cur_track: Array = DamageResolverType.sidewall_track(s, "starboard" if cur_sign > 0.0 else "port")
+				var cur_frac: float = float(cur_left) / float(maxi(1, cur_track.size()))
+				if cur_frac < 0.35 and opp_left > cur_left:
+					use_sign = -cur_sign
+				else:
+					use_sign = cur_sign
+		var hold_ang: float = base_ang + deg_to_rad(78.0 * use_sign)
 		var hold_th: float = clampf(tvel.length() / top_spd, 0.25, 0.65)
 		return {"ang": hold_ang, "thrust": hold_th}
 	# Proportional velocity-matching intercept aimed at a 2.0-hex flank offset, angled to protect the forward hammerhead
@@ -821,16 +1027,34 @@ func _compute_beam_intercept(s: Dictionary, tgt: Dictionary, beam_r: float, side
 	return {"ang": ang, "thrust": th}
 
 
-func tick_guidance(g, dt: float) -> void:
+func tick_guidance(g, dt: float) -> String:
 	if not is_active() or paused_on_beat or g == null:
-		return
+		return ""
 	var b := current_beat()
+	# Build 343: Evaluate event-based beat triggers continuously for all showcase modes.
+	if not is_final_beat():
+		_trigger_accum += dt
+		if _trigger_accum >= 0.25:
+			_trigger_accum = 0.0
+			var trig: Dictionary = b.get("trigger", {}) as Dictionary
+			if not trig.is_empty():
+				var min_s: float = float(trig.get("min_s", 0.0))
+				if float(g.game_time) - _beat_start_time >= min_s and _check_trigger(g, trig):
+					var timing: String = str(trig.get("timing", "cycle_end"))
+					if timing == "instant":
+						beat_index += 1
+						cycles_in_beat = 0
+						_pending_cycle_advance = false
+						beat_target_cycles = _beat_max_cycles(current_beat())
+						paused_on_beat = true
+						return "pause_beat"
+					_pending_cycle_advance = true
 	var h_mode: String = str(b.get("heading_mode", "broadside"))
 	if h_mode != "beam_charge" and h_mode != "beam_slash":
-		return
+		return ""
 	_guidance_accum += dt
 	if _guidance_accum < 0.4:
-		return
+		return ""
 	_guidance_accum = 0.0
 	var alive_hostiles: Array = []
 	for h_raw in (g.hostiles as Array):
@@ -838,7 +1062,7 @@ func tick_guidance(g, dt: float) -> void:
 		if bool(hd.get("alive", false)):
 			alive_hostiles.append(hd)
 	if alive_hostiles.is_empty():
-		return
+		return ""
 	var primary_tgt: Dictionary = alive_hostiles[0] as Dictionary
 	for i in range((g.friendlies as Array).size()):
 		var s: Dictionary = g.friendlies[i]
@@ -850,3 +1074,4 @@ func tick_guidance(g, dt: float) -> void:
 		s["plan_facing"] = float(pv["ang"])
 		s["plan_thrust"] = float(pv["thrust"])
 		s["coast"] = false
+	return ""

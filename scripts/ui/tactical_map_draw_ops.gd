@@ -2327,6 +2327,26 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
 	if cad_hull_frac < 0.84 and half_len >= 12.0:
 		_draw_hull_damage_plumes(s, sc, use_facing, half_len, cad_hull_frac)
+	# Build 343: subtle dashed Newtonian drift-vector indicator when heading diverges from velocity
+	if lag_s < 1.0 and bool(s.get("alive", false)) and not StealthType.is_dark(s):
+		var sv: Vector2 = Vector2(s.get("vel", Vector2.ZERO))
+		var spd: float = sv.length()
+		if spd > 0.35 and absf(wrapf(sv.angle() - use_facing, -PI, PI)) > deg_to_rad(10.0):
+			var vdir: Vector2 = sv / spd
+			var v_start: float = maxf(6.0, half_len * 0.45)
+			var v_end: float = clampf(half_len + 10.0 + spd * 4.5, 18.0, 52.0)
+			if v_end > v_start + 6.0:
+				var vcol := Color(1.0, 0.54, 0.36, 0.36) if is_host else Color(0.42, 0.90, 1.0, 0.50)
+				var segs: int = 3 if (v_end - v_start) < 24.0 else 4
+				var step_len: float = (v_end - v_start) / float(segs)
+				for di in range(segs):
+					var p0: Vector2 = sc + vdir * (v_start + float(di) * step_len)
+					var p1: Vector2 = sc + vdir * (v_start + float(di) * step_len + step_len * 0.60)
+					g.draw_line(p0, p1, vcol, 1.3, true)
+				var tip: Vector2 = sc + vdir * v_end
+				var v_perp := Vector2(-vdir.y, vdir.x)
+				g.draw_line(tip, tip - vdir * 5.0 + v_perp * 3.0, vcol, 1.3, true)
+				g.draw_line(tip, tip - vdir * 5.0 - v_perp * 3.0, vcol, 1.3, true)
 	var ring: float = maxf(14.0, half_len + 4.0)
 	if int(s.get("q_alpha_cycles", 0)) > 0:
 		g.draw_arc(sc, ring + 2.5, 0.0, TAU, 36, Color(1.0, 0.86, 0.25, 0.90), 2.0)

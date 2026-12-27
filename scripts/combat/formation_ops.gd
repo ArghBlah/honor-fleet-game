@@ -37,6 +37,16 @@ func _steer_formations(lookup: Dictionary, live: bool, anchors: Dictionary) -> v
 		var offsets: Array = form["offsets"]
 		var form_vel: Vector2 = Vector2(anchor["vel"])
 		var form_heading: float = float(anchor["plan_facing"])
+		var anchor_facing: float = float(anchor["facing"])
+		var slot_facing: float = float(anchor.get("slot_facing", anchor_facing))
+		if bool(anchor.get("coast", false)):
+			slot_facing = anchor_facing
+			anchor["slot_facing"] = slot_facing
+		else:
+			var max_slot_step: float = deg_to_rad(8.0) * float(g.SIM_STEP)
+			var slot_diff: float = wrapf(anchor_facing - slot_facing, -PI, PI)
+			slot_facing = wrapf(slot_facing + clampf(slot_diff, -max_slot_step, max_slot_step), -PI, PI)
+			anchor["slot_facing"] = slot_facing
 		for k in range(mini(members.size(), offsets.size())):
 			var s: Dictionary = members[k]
 			if live and str(g._disabled_reason(s)) != "":
@@ -47,7 +57,7 @@ func _steer_formations(lookup: Dictionary, live: bool, anchors: Dictionary) -> v
 				s["coast"] = true
 				continue
 			s["coast"] = false
-			var station: Vector2 = Vector2(anchor["pos"]) + (offsets[k] as Vector2).rotated(float(anchor["facing"]))
+			var station: Vector2 = Vector2(anchor["pos"]) + (offsets[k] as Vector2).rotated(slot_facing)
 			var to_station: Vector2 = station - Vector2(s["pos"])
 			var d: float = to_station.length()
 			var top: float = maxf(0.001, float(s["max_speed"]))
@@ -641,19 +651,22 @@ func _plan_formation(fid: int, ships: Array, keep_course: bool) -> void:
 	var weakest_accel: float = INF
 	for s in ships:
 		var sd: Dictionary = s
-		if float(g._pivot_fraction(sd)) < float(g._pivot_fraction(slow_turner)):
+		if float(g._pivot_rate_rad(sd, false)) < float(g._pivot_rate_rad(slow_turner, false)):
 			slow_turner = sd
 		weakest_accel = minf(weakest_accel, float(sd["max_accel"]) * float(g._remaining_impeller_fraction(sd)))
 	var cap: float = _formation_speed_cap(ships)
 	var anchor: Dictionary = {
 		"id": "formation-%d" % fid, "name": "%s formation" % lead["name"], "alive": true,
 		"pos": Vector2(result["anchor"]), "vel": mean_vel, "facing": heading,
+		"slot_facing": heading,
 		"plan_facing": float(lead["plan_facing"]), "plan_thrust": clampf(mean_vel.length() / maxf(0.001, cap), 0.0, 1.0),
 		"coast": bool(lead.get("coast", false)),
 		"max_speed": cap, "max_accel": maxf(0.001, weakest_accel * float(g.FORMATION_ACCEL_MARGIN)),
+		"hull_max": int(slow_turner.get("hull_max", 180)),
 		"data": slow_turner["data"], "damage_state": slow_turner.get("damage_state"), "grades": slow_turner.get("grades", {}),
 	}
 	if keep_course:
+		anchor["slot_facing"] = float(old_anchor.get("slot_facing", heading))
 		anchor["plan_facing"] = float(old_anchor.get("plan_facing", anchor["plan_facing"]))
 		anchor["plan_thrust"] = float(old_anchor.get("plan_thrust", anchor["plan_thrust"]))
 		anchor["coast"] = bool(old_anchor.get("coast", false))

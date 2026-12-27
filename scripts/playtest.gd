@@ -201,8 +201,8 @@ const SIM_STEP := 0.05           # physics step in game seconds
 const TIME_SCALE := 1.0          # game seconds per real second (tune this)
 const WHEEL_R := 70.0            # heading wheel radius in pixels
 const HEADING_COUNT := 12        # 30 degree steps on the wheel
-const BASE_TURN_DEG := 8.0       # HOUSE: turn rate at a standstill, degrees per second
-const SPEED_KNEE := 2.0          # HOUSE: turn rate halves at this speed (hexes per second)
+const BASE_TURN_DEG := 8.0       # legacy reference; Build 343 uses ShipMotion.pivot_rate_rad()
+const SPEED_KNEE := 2.0          # legacy reference; retired in Build 343 (vacuum pivot independent of speed)
 const MISSILE_SPEED := 6.0
 const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
 const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start, unless the deployment screen sets another
@@ -241,7 +241,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "342"
+const BUILD_LABEL := "343"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -3446,11 +3446,9 @@ func _maneuver_name(kind: String) -> String:
 	return kind
 
 
-# Seconds a ship needs to turn from one heading to another at its current speed and pivot damage.
+# Seconds a ship needs to turn from one heading to another using its vacuum pivot rate.
 func _turn_seconds(ship: Dictionary, from_heading: float, to_heading: float) -> float:
-	var speed: float = Vector2(ship["vel"]).length()
-	var rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(ship)) / (1.0 + speed / SPEED_KNEE)
-	return absf(wrapf(to_heading - from_heading, -PI, PI)) / maxf(0.0001, rate)
+	return ShipMotionType.turn_seconds(from_heading, to_heading, _pivot_rate_rad(ship, true))
 
 
 # The heading a ship will be steering for at time t, from its current plan plus queued turns.
@@ -4328,7 +4326,13 @@ func _process(delta: float) -> void:
 	if vector_vfx != null:
 		vector_vfx.step(delta, state == "exec")
 	if state == "exec" and showcase_director != null and showcase_director.is_active():
-		showcase_director.tick_guidance(self, delta * sim_speed)
+		var sc_tick: String = showcase_director.tick_guidance(self, delta * sim_speed)
+		if sc_tick == "pause_beat":
+			state = "pause"
+			if showcase_overlay != null:
+				showcase_overlay.sync(showcase_director.status(), sim_speed)
+			_update_status()
+			queue_redraw()
 	# Build 325 (Pass C): Critically damped smooth tactical wheel zoom easing
 	if _zoom_target > 0.0 and absf(_zoom_target - zoom) > 0.001:
 		var old_z_e: float = zoom
@@ -6237,14 +6241,35 @@ func _pivot_fraction(s: Dictionary) -> float:
 	return base * float({"POOR": 0.85, "ELITE": 1.15}.get(_grade(s, "HELM"), 1.0))
 
 
+func _pivot_rating(s: Dictionary) -> int:
+	var d: Dictionary = s.get("data", {}) as Dictionary
+	var track: Array = d.get("movement", {}).get("pivot", {}).get("track", [])
+	if track.is_empty():
+		return 4
+	var damage_state = DamageResolverType.ensure_state(s)
+	var index := mini(int(damage_state.pivot_hits()), track.size() - 1)
+	return maxi(1, int(track[index]))
+
+
+func _pivot_rate_rad(s: Dictionary, include_overthrust: bool = true) -> float:
+	var d: Dictionary = s.get("data", {}) as Dictionary
+	var cls: String = str(d.get("class", d.get("hull_class", "")))
+	var hboxes: int = int(s.get("hull_max", d.get("hull_boxes", 180)))
+	var helm_g: String = str(_grade(s, "HELM"))
+	var tired: bool = _is_tired(s) if s.has("stamina") else false
+	var ot_turn: float = 1.0
+	if include_overthrust and _drive_factor(s) >= 0.99:
+		ot_turn = EngineeringOpsType.overthrust_turn_factor(s, str(_grade(s, "ENG")))
+	return ShipMotionType.pivot_rate_rad(_pivot_rating(s), cls, hboxes, helm_g, tired, ot_turn)
+
+
 func _step_ship(s: Dictionary, dt: float) -> void:
-	# Turn rate falls as speed rises: changing course at speed takes longer.
+	# Build 343: Hull yaw/pivot is vacuum rotational inertia (independent of linear speed),
+	# while linear velocity still carries Newtonian momentum via ShipMotion.next_velocity().
 	var quiet_factor := _drive_factor(s)
 	var eng_g := _grade(s, "ENG")
 	var ot_factor := EngineeringOpsType.overthrust_factor(s, eng_g) if quiet_factor >= 0.99 else 1.0
-	var ot_turn := EngineeringOpsType.overthrust_turn_factor(s, eng_g) if quiet_factor >= 0.99 else 1.0
-	var speed: float = s["vel"].length()
-	var turn_rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(s) * ot_turn) / (1.0 + speed / SPEED_KNEE)
+	var turn_rate: float = _pivot_rate_rad(s, true)
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
 	var step_turn: float = turn_rate * dt
 	# Build 89: a dark ship has no drive to turn with; it holds its heading until the drive is lit.
@@ -6848,7 +6873,7 @@ func _finish_cycle() -> void:
 		time_slider.value = 0.0
 		_sync_launch_spin(_current_launch_capacity(), launch_spin_auto_full)
 		if showcase_director != null and showcase_director.is_active():
-			var sc_step: String = showcase_director.on_cycle_finished()
+			var sc_step: String = showcase_director.on_cycle_finished(self)
 			if sc_step == "continue":
 				showcase_director.issue_friendly_orders(self)
 				if showcase_overlay != null:
@@ -6895,12 +6920,15 @@ func _on_showcase_continue() -> void:
 		return
 	if state == "pause":
 		showcase_director.paused_on_beat = false
+		showcase_director.on_beat_resumed(self)
+		showcase_director.issue_friendly_orders(self)
 		state = "exec"
 		if showcase_overlay != null:
 			showcase_overlay.sync(showcase_director.status(), sim_speed)
 		_update_status()
 		return
 	showcase_director.resume_from_beat()
+	showcase_director.on_beat_resumed(self)
 	showcase_director.issue_friendly_orders(self)
 	if showcase_overlay != null:
 		showcase_overlay.sync(showcase_director.status(), sim_speed)

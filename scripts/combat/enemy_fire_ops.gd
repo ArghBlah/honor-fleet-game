@@ -4,6 +4,7 @@ extends RefCounted
 # Moved out of playtest.gd (Build 80). Same rules, same code; the only change is that it reaches
 # the battle state through `g` (the playtest scene). Calls and variables of playtest.gd read as g.something.
 
+const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
@@ -182,6 +183,15 @@ func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
 	var sw_lost_d: Dictionary = ship.get("sidewall_lost", {}) as Dictionary
 	var port_lost: int = int(sw_lost_d.get("port", 0))
 	var stbd_lost: int = int(sw_lost_d.get("starboard", 0))
+	# Build 343: hysteresis prevents AI ships from spinning 180 deg back and forth on 1-box alternating hits.
+	var cur_rel: float = wrapf(to_at_ang - current, -PI, PI)
+	var cur_side_sign: float = 0.0
+	if absf(cur_rel) > 0.35 and absf(cur_rel) < PI - 0.35:
+		cur_side_sign = 1.0 if cur_rel > 0.0 else -1.0
+	var cur_side_left: int = 99
+	if cur_side_sign != 0.0:
+		cur_side_left = DamageResolverType.sidewall_boxes_left(ship, "starboard" if cur_side_sign > 0.0 else "port")
+	var allow_sw_flip: bool = absi(port_lost - stbd_lost) >= 2 or cur_side_left <= 1
 	var best_score := -9999.0
 	var best_count := -1
 	var best_turn := INF
@@ -194,10 +204,13 @@ func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
 			var hw: float = float(sp["half_rad"])
 			if hw >= PI - 0.001 or absf(wrapf(rel_ang - float(sp["center"]), -PI, PI)) <= hw:
 				count += int(sp["count"])
-		# Prefer presenting the fresher, less-damaged sidewall toward the enemy on equal or near-equal broadsides
+		# Prefer presenting the fresher, less-damaged sidewall toward the enemy when difference is meaningful
 		var sw_pen: float = 0.0
 		if absf(rel_ang) > 0.35 and absf(rel_ang) < PI - 0.35:
-			sw_pen = float(stbd_lost if rel_ang > 0.0 else port_lost) * 0.65
+			if allow_sw_flip:
+				sw_pen = float(stbd_lost if rel_ang > 0.0 else port_lost) * 0.65
+			if cur_side_sign != 0.0 and ((rel_ang > 0.0) == (cur_side_sign > 0.0)):
+				sw_pen -= 0.35
 		var h_score: float = float(count) - sw_pen
 		var turn_amount := absf(wrapf(heading - current, -PI, PI))
 		if h_score > best_score + 0.01 or (absf(h_score - best_score) <= 0.01 and turn_amount < best_turn):
@@ -269,15 +282,37 @@ func _ai_plan(ai: Dictionary) -> void:
 	if str(ai.get("ai_escort_of", "")) == "" and g._formation_of(ai).is_empty():
 		# Escorts are steered every tick by _ai_steer; everyone else closes to doctrinal hold range.
 		var doc_hold_range: float = float(g.AI_HOLD_RANGE) * float(doc.get("hold_mult", 1.0))
-		ai["plan_facing"] = (believed - Vector2(ai["pos"])).angle()
-		ai["plan_thrust"] = 1.0 if range_to_target > doc_hold_range else float(doc.get("hold_thrust", g.AI_HOLD_THRUST))
-		# Build 83: close enough to shoot, the captain turns broadside and coasts (as the player's Broadside does).
-		var setup := _ai_broadside_setup(ai, target, range_to_target)
-		if bool(setup["active"]):
-			ai["plan_facing"] = float(setup["heading"])
-			ai["coast"] = true
-			ai["ai_bs_count"] = int(setup["count"])
-			_note_broadside(ai, target, setup)
+		var bow_ang: float = (believed - Vector2(ai["pos"])).angle()
+		if range_to_target <= 18.0 or (int(ai["magazine"]) <= 0 and range_to_target <= 40.0):
+			# Build 343: Close-range or out-of-ammo slashing broadside pass (protects unshielded throat).
+			var p_left: int = DamageResolverType.sidewall_boxes_left(ai, "port")
+			var s_left: int = DamageResolverType.sidewall_boxes_left(ai, "starboard")
+			var cur_rel_ai: float = wrapf(bow_ang - float(ai["facing"]), -PI, PI)
+			var side_sign: float = 1.0 if cur_rel_ai >= 0.0 else -1.0
+			if p_left - s_left >= 2:
+				side_sign = -1.0
+			elif s_left - p_left >= 2:
+				side_sign = 1.0
+			elif (side_sign > 0.0 and s_left <= 1 and p_left > s_left) or (side_sign < 0.0 and p_left <= 1 and s_left > p_left):
+				side_sign = -side_sign
+			var slash_deg: float = 72.0 if range_to_target <= 10.0 else 48.0
+			ai["plan_facing"] = wrapf(bow_ang + deg_to_rad(slash_deg * side_sign), -PI, PI)
+			ai["coast"] = false
+			if range_to_target <= 10.0:
+				var tgt_spd: float = Vector2(target.get("vel", Vector2.ZERO)).length()
+				ai["plan_thrust"] = clampf(tgt_spd / maxf(0.1, float(ai["max_speed"])), 0.35, 0.70)
+			else:
+				ai["plan_thrust"] = 0.75
+		else:
+			ai["plan_facing"] = bow_ang
+			ai["plan_thrust"] = 1.0 if range_to_target > doc_hold_range else float(doc.get("hold_thrust", g.AI_HOLD_THRUST))
+			# Build 83: close enough to shoot, the captain turns broadside and coasts (as the player's Broadside does).
+			var setup := _ai_broadside_setup(ai, target, range_to_target)
+			if bool(setup["active"]):
+				ai["plan_facing"] = float(setup["heading"])
+				ai["coast"] = true
+				ai["ai_bs_count"] = int(setup["count"])
+				_note_broadside(ai, target, setup)
 	elif not g._formation_of(ai).is_empty():
 		# A formation member follows its anchor's heading; it knows how many tubes the turn should give it.
 		var member_setup := _ai_broadside_setup(ai, target, range_to_target)

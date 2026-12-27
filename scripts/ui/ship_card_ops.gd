@@ -164,9 +164,12 @@ func _subsystems_card_data(sh: Dictionary, intel: String, launcher_status: Dicti
 	var l_used: int = int(link_budget.get("used", 0))
 	var l_cap: int = maxi(1, int(link_budget.get("pool_cap", 1)))
 	var fc_f: float = 0.0 if not alive else (1.0 if l_used <= l_cap else clampf(float(l_cap) / float(maxi(1, l_used)), 0.25, 0.90))
+	var piv_deg: float = rad_to_deg(float(g._pivot_rate_rad(sh, true))) if alive else 0.0
+	var t90: float = 90.0 / maxf(1.0, piv_deg)
+	var imp_tip: String = ("Impeller Drive Nodes: %d%% thrust · Pivot %.0f°/s (90° in %.1fs)" % [roundi(imp_f * 100.0), piv_deg, t90]) if alive else "Impeller Drive Nodes: offline"
 	return [
 		{"name": "Hull Integrity", "frac": hull_f, "val": "%d/%d" % [hull_cur, hull_max], "tip": "Hull Integrity: %d / %d (%d%%)" % [hull_cur, hull_max, roundi(hull_f * 100.0)]},
-		{"name": "Impellers", "frac": imp_f, "val": "%d%%" % roundi(imp_f * 100.0), "tip": "Impeller Drive Nodes: %d%% remaining thrust" % roundi(imp_f * 100.0)},
+		{"name": "Impellers", "frac": imp_f, "val": "%d%%" % roundi(imp_f * 100.0), "tip": imp_tip},
 		{"name": "Sidewalls", "frac": sw_f, "val": "OFF" if sw_down else "P%+d S%+d" % [int(sw.get("port", 0)), int(sw.get("starboard", 0))], "tip": "Sidewall Emitters: Port %+d · Stbd %+d" % [int(sw.get("port", 0)), int(sw.get("starboard", 0))]},
 		{"name": "Launchers", "frac": tubes_f, "val": "%d/%d" % [r_tubes, total_tubes], "tip": "Missile Launchers Ready: %d / %d" % [r_tubes, total_tubes]},
 		{"name": "Missile Bays", "frac": msl_f, "val": "%d/%d" % [msl_cur, msl_max], "tip": "Missile Magazine Stock: %d / %d (%d%%)" % [msl_cur, msl_max, roundi(msl_f * 100.0)]},
