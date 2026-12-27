@@ -94,10 +94,13 @@ func draw_map() -> void:
 				g.vector_vfx.back_buffer_copy.visible = false
 			if g.vector_vfx.shockwave_canvas != null:
 				g.vector_vfx.shockwave_canvas.visible = false
+	var l_dir: Vector2 = _backdrop.get_light_dir() if _backdrop != null else Vector2(0.75, -0.55).normalized()
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null:
 		g.vector_vfx.ship_sprite_layer.visible = show_battle_layers
-		var l_dir: Vector2 = _backdrop.get_light_dir() if _backdrop != null else Vector2(0.75, -0.55).normalized()
 		g.vector_vfx.ship_sprite_layer.begin_frame(l_dir, float(g.game_time), bool(g.vector_vfx.bloom_enabled))
+	if g.vector_vfx != null and g.vector_vfx.ship_3d_layer != null:
+		g.vector_vfx.ship_3d_layer.visible = show_battle_layers
+		g.vector_vfx.ship_3d_layer.begin_frame(g_size, l_dir)
 	var fleet_arr: Array = g.fleet
 	var framed: Array = g._living(fleet_arr)
 	if framed.is_empty():
@@ -997,6 +1000,8 @@ func draw_map() -> void:
 		g.draw_string(font, Vector2(g_size.x - 590.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 580.0, 11, perf_color)
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null:
 		g.vector_vfx.ship_sprite_layer.commit_frame()
+	if g.vector_vfx != null and g.vector_vfx.ship_3d_layer != null:
+		g.vector_vfx.ship_3d_layer.commit_frame()
 	if g.vector_vfx != null and not bool(g.replay_mode):
 		g.vector_vfx.sync_gpu_vfx(g.titanic_vfx_layer, mid_world, mid_screen, px, map_h, view)
 	if g.titanic_vfx_layer != null:
@@ -1205,9 +1210,15 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 		var cid: String = str(data_d.get("id", s.get("class_id", "")))
 		var dmg_seed: float = float(str(s.get("id", "")).hash() & 1023) * 0.13
 		if GameSettingsType.ship_render_mode() == "roll3d":
+			var r_deg: float = _ship_visual_roll_deg(s)
+			if g.vector_vfx.ship_3d_layer != null and bool(g.vector_vfx.ship_3d_layer.visible):
+				var m3d_path: String = ShipSpriteLibraryType.resolve_model_path(fac, tier, cid)
+				if m3d_path != "":
+					var draw_len: float = ShipSpriteLibraryType.model3d_draw_length(tier, half_len)
+					if g.vector_vfx.ship_3d_layer.add_ship(m3d_path, sc, facing, r_deg, draw_len, hull_frac, hit_flash):
+						return true
 			var roll_tex: Texture2D = ShipSpriteLibraryType.load_roll3d_sheet(fac, tier, cid)
 			if roll_tex != null:
-				var r_deg: float = _ship_visual_roll_deg(s)
 				var r_rect: Rect2 = ShipSpriteLibraryType.roll3d_region_rect(roll_tex, r_deg)
 				var r_dims: Vector2 = ShipSpriteLibraryType.roll3d_draw_dims(tier, r_rect.size, half_len)
 				g.vector_vfx.ship_sprite_layer.add_ship(roll_tex, sc, facing, r_dims, tint_col, hull_frac, hit_flash, dmg_seed, half_len, r_rect)

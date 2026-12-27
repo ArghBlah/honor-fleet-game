@@ -7,6 +7,7 @@ const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 const ShipBreakupVfxType = preload("res://scripts/combat/ship_breakup_vfx.gd")
 const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const ShipSpriteLayerType = preload("res://scripts/ui/ship_sprite_layer.gd")
+const Ship3DLayerType = preload("res://scripts/ui/ship_3d_layer.gd")
 const SHOCKWAVE_SHADER = preload("res://shaders/shockwave_overlay.gdshader")
 
 const MAX_BREACHES_PER_SHIP := 14
@@ -48,6 +49,7 @@ class LabelOverlayCanvas:
 var g: Control
 var world_env: WorldEnvironment
 var ship_sprite_layer: ShipSpriteLayerType
+var ship_3d_layer: Ship3DLayerType
 var neon_canvas: NeonCanvas
 var back_buffer_copy: BackBufferCopy
 var shockwave_canvas: ShockwaveCanvas
@@ -116,6 +118,8 @@ func reset() -> void:
 		breakup_vfx.reset()
 	if ship_sprite_layer != null:
 		ship_sprite_layer.clear_all()
+	if ship_3d_layer != null:
+		ship_3d_layer.clear_all()
 	if back_buffer_copy != null:
 		back_buffer_copy.visible = false
 	if shockwave_canvas != null:
@@ -156,6 +160,10 @@ func setup_gpu_bloom() -> void:
 		ship_sprite_layer = ShipSpriteLayerType.new()
 		ship_sprite_layer.name = "ShaderShipSpriteLayer"
 		g.add_child(ship_sprite_layer)
+	if ship_3d_layer == null:
+		ship_3d_layer = Ship3DLayerType.new()
+		ship_3d_layer.name = "Ship3DLayer"
+		g.add_child(ship_3d_layer)
 	if neon_canvas == null:
 		neon_canvas = NeonCanvas.new()
 		neon_canvas.owner_vfx = self
@@ -183,9 +191,10 @@ func setup_gpu_bloom() -> void:
 		label_overlay_canvas.host_ctrl = g
 		g.add_child(label_overlay_canvas)
 	# Deterministic z-order strictly behind all HUD Controls (all z_index = 0):
-	# 0: ship_sprite_layer | 1: titanic_vfx_layer | 2: neon_canvas | 3: BackBufferCopy | 4: ShockwaveOverlay | 5: LabelOverlayCanvas
+	# 0: ship_sprite_layer | 1: ship_3d_layer | 2: titanic_vfx_layer | 3: neon_canvas | 4: BackBufferCopy | 5: ShockwaveOverlay | 6: LabelOverlayCanvas
 	g.move_child(ship_sprite_layer, 0)
-	var next_idx: int = 1
+	g.move_child(ship_3d_layer, 1)
+	var next_idx: int = 2
 	if g.titanic_vfx_layer != null and g.titanic_vfx_layer.get_parent() == g:
 		g.move_child(g.titanic_vfx_layer, next_idx)
 		next_idx += 1
@@ -221,6 +230,8 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 	var show_battle_vfx: bool = not bool(g.replay_mode) and str(g.state) != "edit_scenario" and (g.main_menu_ui == null or not bool(g.main_menu_ui.visible)) and (g.strategic_ui == null or not bool(g.strategic_ui.visible))
 	if ship_sprite_layer != null:
 		ship_sprite_layer.visible = show_battle_vfx
+	if ship_3d_layer != null:
+		ship_3d_layer.visible = show_battle_vfx
 	if neon_canvas != null:
 		neon_canvas.visible = show_battle_vfx
 		if neon_canvas.visible:

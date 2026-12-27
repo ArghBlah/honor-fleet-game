@@ -8,6 +8,7 @@ const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SPRITE_ROOT := "res://assets/ship_sprites/"
 const ROLL3D_ROOT := "res://assets/ship_sprites_3d/"
+const MODEL3D_ROOT := "res://assets/ship_models/"
 const ROLL3D_COLS := 6
 const ROLL3D_ROWS := 6
 const ROLL3D_FRAMES := 36
@@ -15,11 +16,13 @@ const EXTENSIONS := [".webp", ".png"]
 
 static var _tex_cache: Dictionary = {}
 static var _roll3d_cache: Dictionary = {}
+static var _model3d_path_cache: Dictionary = {}
 
 
 static func clear_cache() -> void:
 	_tex_cache.clear()
 	_roll3d_cache.clear()
+	_model3d_path_cache.clear()
 
 
 static func sanitize_token(raw: String) -> String:
@@ -283,6 +286,43 @@ static func roll3d_draw_dims(tier: String, region_size: Vector2, half_len: float
 	elif tier == "lac":
 		draw_w = half_len * 2.25
 	return Vector2(draw_w, draw_w * (region_size.y / region_size.x))
+
+
+static func _model3d_exists(res_path: String) -> bool:
+	if _model3d_path_cache.has(res_path):
+		return bool(_model3d_path_cache[res_path])
+	var ok: bool = ResourceLoader.exists(res_path) or FileAccess.file_exists(ProjectSettings.globalize_path(res_path))
+	_model3d_path_cache[res_path] = ok
+	return ok
+
+
+# Build 354: Resolve real-time .glb warship model for faction/class or faction/tier.
+# Returns "" if no .glb exists yet so unbuilt classes cleanly use their 2D roll atlas.
+static func resolve_model_path(faction_id: String, tier_id: String, class_id: String = "") -> String:
+	var fac: String = _normalize_navy_key(faction_id.strip_edges().to_lower())
+	if fac == "":
+		fac = "manticore"
+	var tier: String = sanitize_token(tier_id)
+	var cid: String = sanitize_token(class_id)
+	if cid != "":
+		var exact_p: String = "%s%s/%s.glb" % [MODEL3D_ROOT, fac, cid]
+		if _model3d_exists(exact_p):
+			return exact_p
+	if tier != "":
+		var tier_p: String = "%s%s/%s.glb" % [MODEL3D_ROOT, fac, tier]
+		if _model3d_exists(tier_p):
+			return tier_p
+	return ""
+
+
+static func model3d_draw_length(tier: String, half_len: float) -> float:
+	if tier == "station":
+		return half_len * 2.85
+	elif tier == "platform":
+		return half_len * 1.85
+	elif tier == "lac":
+		return half_len * 1.95
+	return half_len * 2.20
 
 
 static func draw_ship(
