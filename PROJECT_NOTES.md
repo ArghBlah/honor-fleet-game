@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 345 (**Build 345: 3D Roll-Sprite Pipeline (Wave 0) & RMN 7-Hull 3D Roll Roster (Wave 1)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `345`).
+- Latest build: 346 (**Build 346: Wave 2 Havenite Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `346`).
+
+### Build 346 — Wave 2 Havenite Navy 7-Hull 3D Roll-Sprite Roster
+- Built the headless Blender Cycles CPU builder and atlas packer for the Republic / People's Republic of Haven (`tools/blender_ships/haven_wave2_builder.py`, `tools/blender_ships/pack_wave2.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Havenite Navy hull classes (`assets/ship_sprites_3d/haven/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `14/52` complete) using industrial dark slate/cast-steel gunmetal armor, weathered crimson Republican livery, and fiery orange-amber impeller channels grounded in Havenite 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"prn"` / `"rhn"` / `"haven"` / `"pn"` factions by `ShipSpriteLibrary`.
 
 ### Build 345 — 3D Roll-Sprite Pipeline (Wave 0) & RMN 7-Hull 3D Roll Roster (Wave 1)
 - Built the headless Blender Cycles CPU 3D roll-sprite pipeline (`tools/blender_ships/rmn_wave1_builder.py`, `tools/blender_ships/pack_wave1.py`), rendered and packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Royal Manticoran Navy hull classes (`assets/ship_sprites_3d/manticore/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `7/52` complete) using concept-art-faithful weathered ivory-stone/emerald-slate/gold/cerulean shaders, and integrated the new `"roll3d"` (**3D Roll**) Tactical Graphics mode alongside **Sprites**, **Vector (CAD)**, and **Legacy** (`scripts/ui/{game_settings,settings_overlay,ship_sprite_library,ship_sprite_layer,tactical_map_draw_ops,tactical_terrain_ops}.gd`, `scripts/combat/pod_ops.gd`) with smooth continuous wedge-roll and turn-banking animation plus automatic 2D sprite fallback for factions awaiting future waves.
