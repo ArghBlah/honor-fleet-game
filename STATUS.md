@@ -3,7 +3,7 @@
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
 - **Live Build:** 343
-- **Last Feature Commit:** Build 343 (`main` → `ssh-origin/main`)
+- **Last Feature Commit:** Build 343 (`9d5c43d`, `main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (strict `1024px` max edge) · `4/4` ordnance sprites (`1024px`) · `3/3` terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `16` mastered orchestral soundtrack tracks (`3 Intro`, `5 4X`, `8 Battle`; `assets/music/*.mp3`)
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,16 +12,19 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 343** on `main` & `ssh-origin/main` (pending commit).
+- **Current Build & Commit:** **Build 343 (`9d5c43d`)** on `main` & `ssh-origin/main` (pushed cleanly).
 - **Verified / Half-Done:**
-  - **Build 343 — Honorverse Ship Maneuvering Overhaul & Event-Triggered Showcase Beats:** Decoupled hull yaw/pivot speed from linear velocity via pure `ShipMotion.pivot_rate_rad()` using authentic SITS `pivot.track` ratings + hull-class rotational inertia (`DD`~25–35°/s, `CA`~20–23°/s, `BC`~13–16°/s, `SD(P)`~9°/s) while keeping Newtonian flight-vector momentum via `ShipMotion.next_velocity()`. Added AI sidewall-flip hysteresis + close-range slashing broadside passes (`enemy_fire_ops.gd`), formation anchor slowest-pivot pacing + smoothed slot-frame rotation under thrust (`formation_ops.gd`), subtle dashed drift-vector indicator (`tactical_map_draw_ops.gd`), live pivot tooltip (`ship_card_ops.gd`), and hybrid event-triggered Watch & Learn beats with mid-cycle `"instant"` pause-frames and `SilentRunningType` fix (`showcase_director.gd`, `playtest.gd`).
+  - **Build 343 (`9d5c43d`) — Complete, Pushed & Live-Verified:** Verified via `tools/check_build.py`, existing `scripts/tests/headless_tests.gd` (`738 passed, 0 failed`), and live Godot playtesting of **Book Spectacle: Battle of Basilisk** (owner confirmed fleets feel far nimbler, positioning matters, and Basilisk played much better overall).
+  - **Nothing half-done** — clean stopping point between milestones.
 - **Exact Next Step + Files to Touch:**
-  - **Live Godot Verification (Build 343):** Playtest **Book Spectacle: Battle of Basilisk** (`HMS Fearless` vs. `PNS Sirius`) to verify crisp broadside snaps, drift-vector arrows, and synced Beat 2 → 3 → 4 event triggers, plus a cruiser/waller skirmish for formation slot cohesion.
-  - **Queued Next Milestone (`[Antigravity · Milestone]`):** **Major Portrait Roster Expansion (`74 → 150+` Portraits)** (at least doubling the current 74-portrait library across all empires, minor polities, civilians, and pirates).
-  - Optional Playtest Inbox item: **ECM / PD / CM Combat VFX Polish Pass** (`scripts/ui/light_show_ops.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/combat/countermissile_ops.gd`).
+  - **Next Queued Milestone (`[Antigravity · Milestone]`):** **Major Portrait Roster Expansion (`74 → 150+` Portraits)** — generate & wire `320×400` WEBP chiaroscuro portraits across `assets/portraits/{manticore,haven,andermani,silesia,solarian,polities,civilians,pirates}/` and register them in `scripts/ui/portrait_library.gd` (plus any faction/polity/civilian/pirate pools referencing it).
+  - **Optional Playtest Inbox / Polish Items:**
+    - **ECM / PD / CM Combat VFX Polish Pass** (`scripts/ui/light_show_ops.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/combat/countermissile_ops.gd`).
+    - Optional Basilisk spectacle tuning (`scripts/scenarios/showcase_director.gd`): `PNS Sirius` currently starts at `hull_pct: 68` (from Build 342); optionally bump back to `100%` now that `HMS Fearless` snaps broadsides cleanly.
 - **Open Bugs / Decisions:**
+  - **Decision for next chat:** Pick whether to start **Major Portrait Roster Expansion (`74 → 150+`)**, tackle the **ECM / PD / CM VFX Polish Pass**, tune **Basilisk / SITS balance** under Build 343 maneuvering, or add new roadmap items.
   - **Temp raw backup:** `/tmp/hf_music_raw_backup` holds copies of the 10 original Build 337 raw MP3s plus the 6 Build 339 raw MP3s if needed before reboot.
-  - **Live Godot Verification:** Build 343 awaiting live Godot confirmation (all builds through Build 339 confirmed live; Builds 340–342 partially verified).
+  - **Note:** `data/rmn/daedalus_pilot.json` remains modified unstaged locally (never commit per `AGENTS.md`).
 
 ---
 
