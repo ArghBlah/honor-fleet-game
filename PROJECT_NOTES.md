@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 347 (**Build 347: Wave 3 Imperial Andermani Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `347`).
+- Latest build: 348 (**Build 348: Wave 4 Silesian Confederacy Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `348`).
+
+### Build 348 — Wave 4 Silesian Confederacy Navy 7-Hull 3D Roll-Sprite Roster
+- Built the headless Blender Cycles CPU builder and atlas packer for the Silesian Confederacy Navy (`tools/blender_ships/silesia_wave4_builder.py`, `tools/blender_ships/pack_wave4.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Silesian Confederacy Navy hull classes (`assets/ship_sprites_3d/silesia/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `28/52` complete) using weathered olive-drab / khaki-gunmetal armor with organic rust/grime, ochre-yellow hazard stripes and bronze trim, seafoam-mint impeller drums/collars/rings, amber+cyan waller slits, catamaran podnought outriggers, and open-well gantry CLAC with 4 corner impeller pods grounded in Silesian 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"scn"` / `"silesia"` factions by `ShipSpriteLibrary`.
 
 ### Build 347 — Wave 3 Imperial Andermani Navy 7-Hull 3D Roll-Sprite Roster
 - Built the headless Blender Cycles CPU builder and atlas packer for the Imperial Andermani Navy (`tools/blender_ships/andermani_wave3_builder.py`, `tools/blender_ships/pack_wave3.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Imperial Andermani Navy hull classes (`assets/ship_sprites_3d/andermani/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `21/52` complete) using beveled Prussian steel-grey angular armor, Imperial crimson-burgundy + burnished brass-gold parallel racing stripes and chevrons, ice-cyan impeller rings/edge strips, and warm amber CLAC lateral hangar bays grounded in Andermani 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"ian"` / `"andermani"` factions by `ShipSpriteLibrary`.
