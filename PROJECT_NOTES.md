@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 346 (**Build 346: Wave 2 Havenite Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `346`).
+- Latest build: 347 (**Build 347: Wave 3 Imperial Andermani Navy 7-Hull 3D Roll-Sprite Roster**; `BUILD_LABEL` in `scripts/playtest.gd` reads `347`).
+
+### Build 347 — Wave 3 Imperial Andermani Navy 7-Hull 3D Roll-Sprite Roster
+- Built the headless Blender Cycles CPU builder and atlas packer for the Imperial Andermani Navy (`tools/blender_ships/andermani_wave3_builder.py`, `tools/blender_ships/pack_wave3.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Imperial Andermani Navy hull classes (`assets/ship_sprites_3d/andermani/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `21/52` complete) using beveled Prussian steel-grey angular armor, Imperial crimson-burgundy + burnished brass-gold parallel racing stripes and chevrons, ice-cyan impeller rings/edge strips, and warm amber CLAC lateral hangar bays grounded in Andermani 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"ian"` / `"andermani"` factions by `ShipSpriteLibrary`.
 
 ### Build 346 — Wave 2 Havenite Navy 7-Hull 3D Roll-Sprite Roster
 - Built the headless Blender Cycles CPU builder and atlas packer for the Republic / People's Republic of Haven (`tools/blender_ships/haven_wave2_builder.py`, `tools/blender_ships/pack_wave2.py`), and rendered + packed 36-frame (`6×6` grid, 10° step) `.webp` longitudinal-roll atlases for all 7 Havenite Navy hull classes (`assets/ship_sprites_3d/haven/{escort,cruiser,battlecruiser,waller,podnought,clac,lac}.webp`, `14/52` complete) using industrial dark slate/cast-steel gunmetal armor, weathered crimson Republican livery, and fiery orange-amber impeller channels grounded in Havenite 2D reference sprites — automatically discovered in **`3D Roll`** mode for `"prn"` / `"rhn"` / `"haven"` / `"pn"` factions by `ShipSpriteLibrary`.
