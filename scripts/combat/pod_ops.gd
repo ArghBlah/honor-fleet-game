@@ -49,6 +49,7 @@ var _line_pts := PackedVector2Array()
 var _line_cols := PackedColorArray()
 var _hex_pts := PackedVector2Array()
 var _det_cache_accum: float = 0.0
+var _intercept_accum: float = 0.0
 
 const _HEX_COS := [1.0, 0.5, -0.5, -1.0, -0.5, 0.5]
 const _HEX_SIN := [0.0, 0.8660254, 0.8660254, 0.0, -0.8660254, -0.8660254]
@@ -63,6 +64,7 @@ func reset() -> void:
 	active_pods = []
 	queued_pod_rolls = []
 	queued_pod_ignitions = []
+	_intercept_accum = 0.0
 	pod_launch_streaks = []
 	_next_pod_id = 1
 	_next_roll_id = 1
@@ -742,7 +744,10 @@ func step(dt: float, sim_t: float) -> void:
 
 	# 4. Close-range enemy PD/laser interception of un-ignited drifting pods (<= 12 hexes).
 	if g != null and not active_pods.is_empty():
-		_step_pod_interceptions(sim_t)
+		_intercept_accum += dt
+		if _intercept_accum >= 0.15:
+			_intercept_accum = 0.0
+			_step_pod_interceptions(sim_t)
 
 	# 5. Simultaneous wave ignition: group pods sharing (side, ship_id, target_id, missile_type)
 	#    igniting within IGNITE_WINDOW_S into 1-2 crisp wave salvos!
@@ -789,37 +794,43 @@ func _pod_group_key(pod: Dictionary) -> String:
 
 func _step_pod_interceptions(sim_t: float) -> void:
 	var r_sq: float = POD_INTERCEPT_RANGE * POD_INTERCEPT_RANGE
-	for s_item in g.fleet:
-		var defender: Dictionary = s_item
-		if not bool(defender.get("alive", false)):
+	var kills_by_def: Dictionary = {}
+	var def_by_id: Dictionary = {}
+	var grid_f = g.spatial_grid_friendly
+	var grid_h = g.spatial_grid_hostile
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)):
 			continue
-		var def_id: String = str(defender.get("id", ""))
-		if sim_t < float(_pod_intercept_cd.get(def_id, 0.0)):
+		var pst: String = str(pod.get("state", ""))
+		if pst != "ejecting" and pst != "drifting":
 			continue
-		var def_side: String = str(defender.get("side", "friendly"))
-		var def_pos: Vector2 = Vector2(defender.get("pos", Vector2.ZERO))
-		var killed_here: int = 0
-		for p_item in active_pods:
-			if killed_here >= POD_INTERCEPT_MAX_PER_TICK:
-				break
-			var pod: Dictionary = p_item
-			if bool(pod.get("dead", false)):
+		if float(pod.get("eject_age", 0.0)) < 0.0:
+			continue
+		var pod_side: String = str(pod.get("side", "friendly"))
+		var def_side: String = "hostile" if pod_side == "friendly" else "friendly"
+		var ppos: Vector2 = Vector2(pod.get("pos", Vector2.ZERO))
+		var opp_grid = grid_h if pod_side == "friendly" else grid_f
+		var candidates: Array = opp_grid.query_radius(ppos, POD_INTERCEPT_RANGE) if (opp_grid != null and opp_grid.size() > 0) else (g.hostiles if pod_side == "friendly" else g.friendlies)
+		for s_item in candidates:
+			var defender: Dictionary = s_item
+			if not bool(defender.get("alive", false)):
 				continue
-			var pst: String = str(pod.get("state", ""))
-			if pst != "ejecting" and pst != "drifting":
+			var def_id: String = str(defender.get("id", ""))
+			if sim_t < float(_pod_intercept_cd.get(def_id, 0.0)):
 				continue
-			if float(pod.get("eject_age", 0.0)) < 0.0:
+			var cur_kills: int = int(kills_by_def.get(def_id, 0))
+			if cur_kills >= POD_INTERCEPT_MAX_PER_TICK:
 				continue
-			if str(pod.get("side", "friendly")) == def_side:
-				continue
-			var ppos: Vector2 = Vector2(pod.get("pos", Vector2.ZERO))
+			var def_pos: Vector2 = Vector2(defender.get("pos", Vector2.ZERO))
 			if def_pos.distance_squared_to(ppos) > r_sq:
 				continue
 			# POD_INTERCEPT_RANGE (12 hx) is strictly inside close detection unless defender sensors are fouled.
 			if bool(g._sensors_fouled(defender)) and not is_pod_detected_by_side(pod, def_side):
 				continue
 			pod["dead"] = true
-			killed_here += 1
+			kills_by_def[def_id] = cur_kills + 1
+			def_by_id[def_id] = defender
 			var beam_col: Color = Color(0.45, 0.95, 1.0) if def_side == "friendly" else Color(1.0, 0.42, 0.28)
 			pod_launch_streaks.append({
 				"from": def_pos,
@@ -833,13 +844,18 @@ func _step_pod_interceptions(sim_t: float) -> void:
 				g._fx_ring({}, ppos, Vector2.ZERO, Color(1.0, 0.72, 0.3), 6, 2.0, 12.0, 0.35, 3.0, 0.0, 1.6)
 			if g.has_method("_fx_burst"):
 				g._fx_burst({}, ppos, Vector2.ZERO, 6, 30.0, 110.0, [Color.WHITE, beam_col, Color(1.0, 0.72, 0.25)], 0.35, 1.4)
-		if killed_here > 0:
-			_pod_intercept_cd[def_id] = sim_t + POD_INTERCEPT_INTERVAL
-			if g.tactical_audio != null and (def_side == "friendly" or bool(g._detected_ship(defender))):
-				g.tactical_audio.play("pd_chatter", def_pos, 0.85)
-			if def_side == "friendly" or bool(g._detected_ship(defender)):
-				g._log("[color=#ffd27a]%s close-in PD/lasers destroy %d drifting enemy missile pod%s before ignition![/color]" % [
-					str(g._shown_name(defender)), killed_here, "" if killed_here == 1 else "s"])
+			break
+	for def_id_k in kills_by_def.keys():
+		var killed_here: int = int(kills_by_def[def_id_k])
+		var defender: Dictionary = def_by_id[def_id_k] as Dictionary
+		var def_side: String = str(defender.get("side", "friendly"))
+		var def_pos: Vector2 = Vector2(defender.get("pos", Vector2.ZERO))
+		_pod_intercept_cd[def_id_k] = sim_t + POD_INTERCEPT_INTERVAL
+		if g.tactical_audio != null and (def_side == "friendly" or bool(g._detected_ship(defender))):
+			g.tactical_audio.play("pd_chatter", def_pos, 0.85)
+		if def_side == "friendly" or bool(g._detected_ship(defender)):
+			g._log("[color=#ffd27a]%s close-in PD/lasers destroy %d drifting enemy missile pod%s before ignition![/color]" % [
+				str(g._shown_name(defender)), killed_here, "" if killed_here == 1 else "s"])
 
 
 func _ignite_pod_group(group: Array) -> void:

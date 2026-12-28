@@ -1212,6 +1212,7 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 	var enemies_c = g._centroid(g.friendlies if side_s == "hostile" else g.hostiles)
 	var face = (enemies_c - origin).angle()
 	var spawned_names := PackedStringArray()
+	var spawned_ships: Array = []
 	for i in range(paths.size()):
 		var off := (float(i) - float(paths.size() - 1) / 2.0) * 10.0
 		var pos = origin + Vector2(0.0, off).rotated(face)
@@ -1264,7 +1265,9 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 		g.deployment_ops._make_names_unique()
 		g.ship_index[str(s["id"])] = s
 		g.trails[str(s["id"])] = []
+		spawned_ships.append(s)
 		spawned_names.append(str(s["name"]))
+	g._prewarm_fleet_3d_models(spawned_ships)
 	g._record_event("reinforcement_arrival", {"wave": str(wave.get("name", "")), "side": side_s, "count": spawned_names.size()})
 	var col_tag := "#80f0ff" if side_s == "friendly" else "#ff8060"
 	g._log("[color=%s]HYPER TRANSLATION! %s (%s) arrives: %s.[/color]" % [col_tag, str(wave.get("name", "Reinforcements")), side_s.to_upper(), ", ".join(spawned_names)])

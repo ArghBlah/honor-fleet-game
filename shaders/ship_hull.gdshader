@@ -42,7 +42,8 @@ float lum_of(vec3 c) {
 
 void fragment() {
 	vec4 tex = texture(TEXTURE, UV);
-	if (tex.a < 0.04) {
+	// Anything <= 0.08 evaluates to 0.0 in smoothstep(0.08, 0.72, tex.a) below; discard early to skip 4 Sobel taps.
+	if (tex.a <= 0.08) {
 		discard;
 	}
 

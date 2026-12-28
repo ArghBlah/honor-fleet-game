@@ -16,6 +16,9 @@ static func reset_host(g: Control) -> void:
 	g.tick_queued_leakers.clear()
 	g.tick_threat_auto_cm.clear()
 	g.tick_threat_screen_pd.clear()
+	g.tick_salvos_by_target.clear()
+	g.tick_enemy_salvos_for_friendly.clear()
+	g.tick_enemy_salvos_for_hostile.clear()
 	g.tick_caches_valid = false
 	g.frame_detected_cache.clear()
 	g.frame_detected_frame = -1
@@ -150,6 +153,9 @@ static func reset_host(g: Control) -> void:
 	g.approach_cycles = 0
 	g.approach_prev_speed = 1.0
 	g.status_refresh_accum = 0.0
+	g._audio_threat_accum = 0.0
+	g._cached_live_msl_n = 0
+	g._cached_threat_close = false
 	g.event_sample_accum = 0.0
 	g.cm_decision_accum = g.CM_DECISION_INTERVAL
 	g.contact_update_accum = g.CONTACT_UPDATE_INTERVAL
@@ -160,6 +166,17 @@ static func reset_host(g: Control) -> void:
 	g.fire_aiming = false
 	g.board_aiming = false
 	g.solo_pick = ""
+	g.strike_armed_ship = ""
+	g.box_pending = false
+	g.box_active = false
+	g.move_pending = false
+	g.drag_key = ""
+	g._both_cam_pan = false
+	g._pod_ui_ship_id = ""
+	g.gravitic_pulse_override = false
+	g.swap_broadside_ordered = false
+	g.clear_view_active = false
+	g.replay_cleanup_done = false
 	g.cam_follow = true
 	g.selected_id = -1
 	g.sync_launch_enabled = true

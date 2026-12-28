@@ -1566,6 +1566,24 @@ func _draw_station_label(c: Vector2, half_h: float, label_txt: String, col: Colo
 	var box_w: float = txt_sz.x + pad_x * 2.0
 	var box_h: float = 16.0
 	var box_pos := Vector2(c.x - box_w * 0.5, c.y + half_h + 6.0)
+	var frame_lbls_var = g.get("_frame_ship_labels")
+	if frame_lbls_var is Array:
+		(frame_lbls_var as Array).append({
+			"id": "st:" + label_txt,
+			"kind": "station",
+			"anchor": c,
+			"ring": half_h,
+			"pos": Vector2(box_pos.x, box_pos.y + 13.0),
+			"alt_x": c.x - half_h - box_w - 10.0,
+			"text": label_txt,
+			"w": box_w,
+			"h": box_h,
+			"font_size": 11,
+			"color": col,
+			"priority": 75,
+			"droppable": false,
+		})
+		return
 	var br := Rect2(box_pos, Vector2(box_w, box_h))
 	g.draw_rect(br, Color(0.016, 0.042, 0.066, 0.84), true)
 	g.draw_rect(br, Color(col.r, col.g, col.b, 0.42), false, 1.0)
@@ -1613,16 +1631,41 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 					var perim_a: float = 0.38 if bool(g.get("arcs_pinned")) else 0.24
 					for ni in range(0, n_pts, 2):
 						g.draw_line(outer[ni], outer[(ni + 1) % n_pts], Color(0.58, 0.78, 0.96, perim_a), 1.0, true)
-				var smult: int = roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
-				var beam_pen_n: int = roundi((1.0 - ScenarioDataType.terrain_beam_accuracy_mult("nebula", dens)) * 100.0)
-				var mql_pen_n: int = ScenarioDataType.terrain_mql_penalty("nebula", dens)
-				var los_tag_n: String = " · LOS block" if dens == "dense" else ""
-				var mql_tag_n: String = (" · +%d MQL" % mql_pen_n) if mql_pen_n > 0 else ""
-				var n_lbl: String = "%s (%s Nebula · %d%% sens%s · -%d%% beam%s)" % [str(t_item["name"]), dens.capitalize(), smult, los_tag_n, beam_pen_n, mql_tag_n]
-				var n_sz: Vector2 = font.get_string_size(n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
-				var n_pos: Vector2 = c + Vector2(-n_sz.x * 0.5, -r_px.y - 6.0)
-				g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.76), true)
-				g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.86, 0.98, 0.88))
+				var ov_p_n: String = str(g.map_overlay.preset) if g.get("map_overlay") != null else "clean"
+				var show_full_n: bool = hov_neb or bool(g.get("arcs_pinned")) or ov_p_n == "full"
+				if show_full_n or (ov_p_n != "minimal" and max_r_px >= 28.0):
+					var n_lbl: String = str(t_item["name"]).to_upper()
+					if show_full_n:
+						var smult: int = roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
+						var beam_pen_n: int = roundi((1.0 - ScenarioDataType.terrain_beam_accuracy_mult("nebula", dens)) * 100.0)
+						var mql_pen_n: int = ScenarioDataType.terrain_mql_penalty("nebula", dens)
+						var los_tag_n: String = " · LOS block" if dens == "dense" else ""
+						var mql_tag_n: String = (" · +%d MQL" % mql_pen_n) if mql_pen_n > 0 else ""
+						n_lbl = "%s (%s Nebula · %d%% sens%s · -%d%% beam%s)" % [str(t_item["name"]), dens.capitalize(), smult, los_tag_n, beam_pen_n, mql_tag_n]
+					var n_sz: Vector2 = font.get_string_size(n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+					var n_w: float = n_sz.x + 10.0
+					var n_pos: Vector2 = c + Vector2(-n_w * 0.5, -r_px.y - 6.0)
+					var n_col := Color(0.76, 0.86, 0.98, 0.90 if show_full_n else 0.72)
+					var fl_n = g.get("_frame_ship_labels")
+					if fl_n is Array:
+						(fl_n as Array).append({
+							"id": "ter:neb:" + str(t_item["name"]),
+							"kind": "terrain",
+							"anchor": c,
+							"ring": r_px.y,
+							"pos": n_pos,
+							"text": n_lbl,
+							"w": n_w,
+							"h": 15.0,
+							"font_size": 10,
+							"color": n_col,
+							"priority": 85 if hov_neb else 20,
+							"droppable": not hov_neb,
+							"max_disp": 48.0,
+						})
+					else:
+						g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.76), true)
+						g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, n_col)
 			"asteroid":
 				var ast_d: Dictionary = _get_asteroid_cluster_data(t_item)
 				var d_tex: GradientTexture2D = _ensure_asteroid_dust_tex()
@@ -1682,13 +1725,39 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						var mid_raw: Vector2 = pa_e + pb_e
 						if mid_raw.length_squared() > 1e-6 and mid_raw.normalized().dot(l_dir_a) > 0.25:
 							g.draw_line(_scratch_poly[ei], _scratch_poly[(ei + 1) % bv_n], Color(0.78, 0.76, 0.72, 0.64), 1.35, true)
-				var mql_p: int = ScenarioDataType.terrain_mql_penalty("asteroid", dens)
-				var beam_pen_a: int = roundi((1.0 - ScenarioDataType.terrain_beam_accuracy_mult("asteroid", dens)) * 100.0)
-				var a_lbl: String = "%s (%s · +%d MQL · -%d%% beam)" % [str(t_item["name"]).to_upper(), dens.capitalize(), mql_p, beam_pen_a]
-				var a_sz: Vector2 = font.get_string_size(a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
-				var a_pos: Vector2 = c + Vector2(-a_sz.x * 0.5, -r_px.y - 6.0)
-				g.draw_rect(Rect2(a_pos.x - 4.0, a_pos.y - 11.0, a_sz.x + 8.0, 14.0), Color(0.016, 0.040, 0.062, 0.76), true)
-				g.draw_string(font, a_pos, a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.80, 0.74, 0.88))
+				var hov_ast: bool = Vector2(g.map_hover).distance_to(c) <= max_r_px * 1.05
+				var ov_p_a: String = str(g.map_overlay.preset) if g.get("map_overlay") != null else "clean"
+				var show_full_a: bool = hov_ast or bool(g.get("arcs_pinned")) or ov_p_a == "full"
+				if show_full_a or (ov_p_a != "minimal" and max_r_px >= 28.0):
+					var a_lbl: String = str(t_item["name"]).to_upper()
+					if show_full_a:
+						var mql_p: int = ScenarioDataType.terrain_mql_penalty("asteroid", dens)
+						var beam_pen_a: int = roundi((1.0 - ScenarioDataType.terrain_beam_accuracy_mult("asteroid", dens)) * 100.0)
+						a_lbl = "%s (%s · +%d MQL · -%d%% beam)" % [str(t_item["name"]).to_upper(), dens.capitalize(), mql_p, beam_pen_a]
+					var a_sz: Vector2 = font.get_string_size(a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+					var a_w: float = a_sz.x + 10.0
+					var a_pos: Vector2 = c + Vector2(-a_w * 0.5, -r_px.y - 6.0)
+					var a_col := Color(0.84, 0.80, 0.74, 0.90 if show_full_a else 0.72)
+					var fl_a = g.get("_frame_ship_labels")
+					if fl_a is Array:
+						(fl_a as Array).append({
+							"id": "ter:ast:" + str(t_item["name"]),
+							"kind": "terrain",
+							"anchor": c,
+							"ring": r_px.y,
+							"pos": a_pos,
+							"text": a_lbl,
+							"w": a_w,
+							"h": 15.0,
+							"font_size": 10,
+							"color": a_col,
+							"priority": 85 if hov_ast else 20,
+							"droppable": not hov_ast,
+							"max_disp": 48.0,
+						})
+					else:
+						g.draw_rect(Rect2(a_pos.x - 4.0, a_pos.y - 11.0, a_sz.x + 8.0, 14.0), Color(0.016, 0.040, 0.062, 0.76), true)
+						g.draw_string(font, a_pos, a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, a_col)
 			"station":
 				var ship_sc: float = float(g._ship_scale(px))
 				var rad_mult: float = clampf(maxf(radii.x, radii.y) / 16.0, 0.88, 1.22)

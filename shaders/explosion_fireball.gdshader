@@ -79,11 +79,13 @@ void fragment() {
 		COLOR = vec4(ramp * hdr * (0.85 + core * 0.95) * COLOR.rgb, a);
 	} else {
 		// Mode 0: Multi-stage turbulent blackbody plasma fireball
+		// Optimized for Apple Silicon M3 GPU: 3-octave primary fbm + single-octave high-freq detail
+		// cuts fragment noise ALU by ~40% during simultaneous detonations with minimal visual delta.
 		vec2 swirl_dir = r > 0.001 ? d / r : vec2(1.0, 0.0);
 		vec2 n_uv = d * (2.65 - t * 0.45) - swirl_dir * (t * 0.85) + vec2(seed * 2.13, seed * 1.37);
 		float n = fbm3(n_uv);
-		float n2 = fbm3(n_uv * 1.9 + vec2(seed * 0.7, -t * 1.2));
-		float turb = mix(n, n2, 0.42);
+		float n2 = vnoise(n_uv * 2.1 + vec2(seed * 0.7, -t * 1.2));
+		float turb = mix(n, n2, 0.36);
 		float shell = r + (turb - 0.5) * (0.48 + t * 0.26);
 		float body = smoothstep(0.98 - t * 0.22, 0.26 - t * 0.08, shell);
 		float temp = clamp((1.0 - shell) * 1.35 * (1.0 - t * 0.72) + (turb - 0.45) * 0.35, 0.0, 1.0);

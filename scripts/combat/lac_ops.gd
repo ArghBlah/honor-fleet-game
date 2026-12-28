@@ -729,7 +729,19 @@ func step(dt: float) -> void:
 func ai_step() -> void:
 	if g == null:
 		return
-	var r_sq := AI_LAUNCH_RANGE_HEX * AI_LAUNCH_RANGE_HEX
+	var r_sq: float = AI_LAUNCH_RANGE_HEX * AI_LAUNCH_RANGE_HEX
+	const SALVO_THREAT_R2: float = 42.0 * 42.0
+	var passive_r: float = float(g.PASSIVE_SHIP_RANGE) * 1.1
+	var passive_r2: float = passive_r * passive_r
+	var salvos_by_carrier: Dictionary = {}
+	for m_item in g.missiles:
+		var m: Dictionary = m_item
+		if not bool(m.get("dead", false)) and str(m.get("side", "")) == "friendly":
+			var mt_id: String = str((m.get("target", {}) as Dictionary).get("id", ""))
+			if mt_id != "":
+				if not salvos_by_carrier.has(mt_id):
+					salvos_by_carrier[mt_id] = []
+				(salvos_by_carrier[mt_id] as Array).append(m)
 	for s_item in g.hostiles:
 		var c: Dictionary = s_item
 		if not bool(c.get("alive", false)) or not bool(c.get("clac_carrier", false)):
@@ -738,26 +750,24 @@ func ai_step() -> void:
 		var cid := str(c.get("id", ""))
 		# Determine smart hostile CLAC wing doctrine
 		var threatened_salvo := false
-		for m_item in g.missiles:
+		for m_item in (salvos_by_carrier.get(cid, []) as Array):
 			var m: Dictionary = m_item
-			if not bool(m.get("dead", false)) and str(m.get("side", "")) == "friendly":
-				var mt: Dictionary = m.get("target", {})
-				if str(mt.get("id", "")) == cid and cpos.distance_to(Vector2(m.get("pos", Vector2.ZERO))) <= 42.0:
-					threatened_salvo = true
-					break
-		var nearest_f_d := INF
+			if cpos.distance_squared_to(Vector2(m.get("pos", Vector2.ZERO))) <= SALVO_THREAT_R2:
+				threatened_salvo = true
+				break
+		var nearest_f_d2: float = INF
 		var any_f_detected := false
 		for f_item in g.friendlies:
 			var f: Dictionary = f_item
 			if not bool(f.get("alive", false)):
 				continue
-			var fd := cpos.distance_to(Vector2(f.get("pos", Vector2.ZERO)))
-			if fd < nearest_f_d:
-				nearest_f_d = fd
-			if fd <= float(g.PASSIVE_SHIP_RANGE) * 1.1:
+			var fd2: float = cpos.distance_squared_to(Vector2(f.get("pos", Vector2.ZERO)))
+			if fd2 < nearest_f_d2:
+				nearest_f_d2 = fd2
+			if fd2 <= passive_r2:
 				any_f_detected = true
 		var want_doc := "alpha_strike"
-		if threatened_salvo or nearest_f_d <= 48.0:
+		if threatened_salvo or nearest_f_d2 <= 48.0 * 48.0:
 			want_doc = "cap_screen"
 		elif not any_f_detected:
 			want_doc = "standoff_recon"
@@ -767,7 +777,7 @@ func ai_step() -> void:
 			continue
 		var emb: Array = c.get("lac_embarked", [])
 		if not emb.is_empty():
-			var in_rng := nearest_f_d * nearest_f_d <= r_sq
+			var in_rng: bool = nearest_f_d2 <= r_sq
 			if in_rng or want_doc == "standoff_recon":
 				launch_squadrons(c)
 

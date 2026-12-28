@@ -15,6 +15,14 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const OniType = preload("res://scripts/strategic/oni_system.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
+static var _lc_cache: Script = null
+
+
+static func _logistics_convoys_cached() -> Script:
+	if _lc_cache == null:
+		_lc_cache = load("res://scripts/strategic/logistics_convoys.gd") as Script
+	return _lc_cache
+
 
 class _LeanTugBar extends Control:
 	var score: float = 0.0  # -100 (Old Guard) .. 0 (Balanced) .. +100 (Reformers)
@@ -1997,7 +2005,7 @@ func _refresh_minor_polities(pf: String) -> void:
 			q_hb.add_child(ql)
 
 			if quest_ready:
-				var lc_mod = load("res://scripts/strategic/logistics_convoys.gd")
+				var lc_mod: Script = state.LogisticsConvoysType if (state != null and "LogisticsConvoysType" in state) else _logistics_convoys_cached()
 				var active_del: Dictionary = lc_mod.active_polity_delivery_convoy(state, state.player_faction, cap_sid)
 				var del_btn := Button.new()
 				if not active_del.is_empty():

@@ -4710,16 +4710,19 @@ func _sync_top_bureau_highlights() -> void:
 			continue
 		var is_active := (str(tid) == active_tid and active_tid != "")
 		if is_active:
-			var acc: Color = rec.get("accent", Color(0.55, 0.92, 1.0))
-			var sb := StyleBoxFlat.new()
-			sb.bg_color = Color(acc.r * 0.24, acc.g * 0.24, acc.b * 0.24, 0.92)
-			sb.border_color = Color(acc.r, acc.g, acc.b, 0.98)
-			sb.set_border_width_all(2)
-			sb.set_corner_radius_all(4)
-			sb.content_margin_left = 8.0
-			sb.content_margin_right = 8.0
-			sb.content_margin_top = 4.0
-			sb.content_margin_bottom = 4.0
+			var sb: StyleBoxFlat = rec.get("active_sb", null) as StyleBoxFlat
+			if sb == null:
+				var acc: Color = rec.get("accent", Color(0.55, 0.92, 1.0))
+				sb = StyleBoxFlat.new()
+				sb.bg_color = Color(acc.r * 0.24, acc.g * 0.24, acc.b * 0.24, 0.92)
+				sb.border_color = Color(acc.r, acc.g, acc.b, 0.98)
+				sb.set_border_width_all(2)
+				sb.set_corner_radius_all(4)
+				sb.content_margin_left = 8.0
+				sb.content_margin_right = 8.0
+				sb.content_margin_top = 4.0
+				sb.content_margin_bottom = 4.0
+				rec["active_sb"] = sb
 			btn.add_theme_stylebox_override("normal", sb)
 			btn.add_theme_stylebox_override("hover", sb)
 			btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))

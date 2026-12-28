@@ -483,8 +483,15 @@ func play_chatter(entry: Dictionary) -> void:
 	if chosen_vpath != "":
 		var vstream: Variant = _voice_cache.get(chosen_vpath, null)
 		if not _voice_cache.has(chosen_vpath):
-			vstream = ResourceLoader.load(chosen_vpath)
-			_voice_cache[chosen_vpath] = vstream if vstream is AudioStream else null
+			var load_st: int = ResourceLoader.load_threaded_get_status(chosen_vpath)
+			if load_st == ResourceLoader.THREAD_LOAD_LOADED:
+				vstream = ResourceLoader.load_threaded_get(chosen_vpath)
+				_voice_cache[chosen_vpath] = vstream if vstream is AudioStream else null
+			elif load_st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				vstream = null
+			else:
+				ResourceLoader.load_threaded_request(chosen_vpath)
+				vstream = null
 		if vstream is AudioStream:
 			var vprio := 3 if sev == "critical" else (2 if sev == "warning" else 1)
 			var vidx := _pick_voice_index(vprio)

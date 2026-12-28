@@ -3610,25 +3610,50 @@ func naval_history_summary(faction_id: String = "") -> Dictionary:
 
 
 func _save_to_path(path: String) -> bool:
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	var payload: String = JSON.stringify(to_dict())
+	if payload.is_empty():
+		return false
+	var tmp_path: String = path + ".tmp"
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify(to_dict()))
+	f.store_string(payload)
+	var write_err: Error = f.get_error()
 	f.close()
+	if write_err != OK:
+		return false
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	var abs_dst: String = ProjectSettings.globalize_path(path)
+	var abs_bak: String = ProjectSettings.globalize_path(path + ".bak")
+	if FileAccess.file_exists(path):
+		DirAccess.copy_absolute(abs_dst, abs_bak)
+	var rename_err: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if rename_err != OK:
+		# Fallback: copy directly if cross-filesystem rename fails, then clean up tmp.
+		if DirAccess.copy_absolute(abs_tmp, abs_dst) != OK:
+			return false
+		DirAccess.remove_absolute(abs_tmp)
 	return true
 
 
-func _load_from_path(path: String) -> bool:
+func _load_json_dict(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
-		return false
+		return null
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
-		return false
-	var parsed = JSON.parse_string(f.get_as_text())
+		return null
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	f.close()
+	return parsed if typeof(parsed) == TYPE_DICTIONARY else null
+
+
+func _load_from_path(path: String) -> bool:
+	var parsed: Variant = _load_json_dict(path)
+	if parsed == null:
+		parsed = _load_json_dict(path + ".bak")
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
-	return from_dict(parsed)
+	return from_dict(parsed as Dictionary)
 
 
 func save_to_disk() -> bool:

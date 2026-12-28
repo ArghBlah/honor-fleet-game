@@ -55,6 +55,16 @@ func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
 	return _terrain_ops.is_los_blocked(from_world, to_world)
 
 
+func poll_backdrop_bake() -> void:
+	if _backdrop != null and g != null:
+		_backdrop.poll_bake(g)
+
+
+func shutdown() -> void:
+	if _backdrop != null:
+		_backdrop.shutdown()
+
+
 func draw_map() -> void:
 	var draw_start_us: int = Time.get_ticks_usec()
 	var cur_gt: float = float(g.game_time)
@@ -87,7 +97,27 @@ func draw_map() -> void:
 			(_frame_pds_by_ship[pid] as Array).append(fxp)
 	var g_size: Vector2 = g.size
 	var map_h: float = g_size.y - float(g._cmd_panel_h())
-	var show_battle_layers: bool = (g.main_menu_ui == null or not bool(g.main_menu_ui.visible)) and (g.strategic_ui == null or not bool(g.strategic_ui.visible)) and not bool(g.replay_mode) and str(g.state) != "edit_scenario"
+	var overlay_covers_map: bool = (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible))
+	var show_battle_layers: bool = (not overlay_covers_map) and not bool(g.replay_mode) and str(g.state) != "edit_scenario"
+	if overlay_covers_map:
+		if g.titanic_vfx_layer != null:
+			g.titanic_vfx_layer.visible = false
+			g.titanic_vfx_layer.clear_all()
+		if g.vector_vfx != null:
+			if g.vector_vfx.neon_canvas != null:
+				g.vector_vfx.neon_canvas.visible = false
+			if g.vector_vfx.label_overlay_canvas != null:
+				g.vector_vfx.label_overlay_canvas.visible = false
+			if g.vector_vfx.back_buffer_copy != null:
+				g.vector_vfx.back_buffer_copy.visible = false
+			if g.vector_vfx.shockwave_canvas != null:
+				g.vector_vfx.shockwave_canvas.visible = false
+			if g.vector_vfx.ship_sprite_layer != null:
+				g.vector_vfx.ship_sprite_layer.visible = false
+			if g.vector_vfx.ship_3d_layer != null:
+				g.vector_vfx.ship_3d_layer.visible = false
+				g.vector_vfx.ship_3d_layer.clear_all()
+		return
 	if g.titanic_vfx_layer != null:
 		g.titanic_vfx_layer.visible = show_battle_layers
 		g.titanic_vfx_layer.begin_frame()
@@ -147,6 +177,10 @@ func draw_map() -> void:
 				g.vector_vfx.back_buffer_copy.visible = false
 			if g.vector_vfx.shockwave_canvas != null:
 				g.vector_vfx.shockwave_canvas.visible = false
+			if g.vector_vfx.ship_3d_layer != null:
+				g.vector_vfx.ship_3d_layer.clear_all()
+		if g.titanic_vfx_layer != null:
+			g.titanic_vfx_layer.clear_all()
 		_draw_replay_snapshot(map_h, mid_screen, px, font)
 		return
 
@@ -229,6 +263,7 @@ func draw_map() -> void:
 				if sig_r_hex * px >= 32.0:
 					_draw_range_ring(active, sig_r_hex, sig_col, sig_lbl, active_screen, mid_world, mid_screen, px, font)
 
+	(g._frame_ship_labels as Array).clear()
 	for p_item in (g.pings as Array):
 		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
 	_draw_probes_clustered(mid_world, mid_screen, px, font)
@@ -776,7 +811,6 @@ func draw_map() -> void:
 		g.vector_vfx.draw_impact_puffs(g, mid_world, mid_screen, px, view)
 
 	var frame_lbls: Array = g._frame_ship_labels
-	frame_lbls.clear()
 	var friendlies_arr: Array = g.friendlies
 	var hostiles_arr: Array = g.hostiles
 	for s_fr in friendlies_arr:
@@ -842,11 +876,28 @@ func draw_map() -> void:
 					g.draw_line(lost_screen + g_dir * dr, lost_screen + g_dir * (dr + 10.0), ghost_col, 1.3)
 				var los_hid: bool = (not active.is_empty()) and is_los_blocked(Vector2(active["pos"]), est_w)
 				var lost_lbl: String = "GHOST: %s (-%ds · ±%d hx)%s" % [g._shown_name(e), g_age_s, roundi(g_unc_hx), " [LOS SHADOW]" if los_hid else ""]
-				g.draw_string(font, lost_screen + Vector2(10, -10), lost_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.70, 0.44, 0.88 * g_alpha))
+				var g_lsz: Vector2 = font.get_string_size(lost_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+				var g_bw: float = g_lsz.x + 10.0
+				frame_lbls.append({
+					"id": "ghost:" + e_id,
+					"kind": "ghost",
+					"anchor": lost_screen,
+					"ring": 10.0,
+					"pos": lost_screen + Vector2(10.0, -10.0),
+					"alt_x": lost_screen.x - g_bw - 10.0,
+					"text": lost_lbl,
+					"w": g_bw,
+					"h": 16.0,
+					"font_size": 11,
+					"color": Color(1.0, 0.70, 0.44, 0.90 * g_alpha),
+					"priority": 55,
+					"droppable": false,
+				})
 	_deferred_labels.clear()
 	_deferred_placed.clear()
 	if not frame_lbls.is_empty():
-		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls)
+		var safe_bounds := Rect2(8.0, 44.0, maxf(120.0, g_size.x - 16.0), maxf(120.0, map_h - 56.0))
+		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls, 4.0, 10, safe_bounds)
 		_deferred_labels = frame_lbls.duplicate()
 		_deferred_placed = placed_lbls
 		_deferred_font = font
@@ -1029,49 +1080,70 @@ func _paint_ship_labels(canvas: CanvasItem, frame_lbls: Array, placed_lbls: Dict
 	for lbl_raw in frame_lbls:
 		var litem: Dictionary = lbl_raw
 		var lid: String = str(litem["id"])
-		var lpos: Vector2 = Vector2(placed_lbls.get(lid, litem["pos"]))
+		if not placed_lbls.has(lid):
+			continue
+		var lpos: Vector2 = Vector2(placed_lbls[lid])
 		var ltxt: String = str(litem["text"])
 		var lfsize: int = int(litem["font_size"])
 		var lcol: Color = litem["color"] as Color
-		if is_frontier_lbl:
-			var box_w: float = float(litem.get("w", 80.0)) + 10.0
-			var box_h: float = float(litem.get("h", 16.0)) + 4.0
-			var box_rect := Rect2(lpos.x - 5.0, lpos.y - box_h + 4.0, box_w, box_h)
-			var is_host_l: bool = bool(litem.get("is_hostile", false))
-			var is_sel_l: bool = bool(litem.get("selected", false))
-			var pill_bg: Color = Color(0.11, 0.03, 0.04, 0.88) if is_host_l else Color(0.035, 0.086, 0.110, 0.88)
-			var pill_bdr: Color = Color(0.94, 0.29, 0.26, 0.90) if is_host_l else (Color(0.56, 0.96, 0.94, 0.96) if is_sel_l else Color(0.43, 0.89, 0.84, 0.72))
-			var txt_col: Color = Color(1.0, 0.62, 0.57, 0.98) if is_host_l else (Color(0.95, 0.99, 0.99, 1.0) if is_sel_l else Color(0.88, 0.96, 0.96, 0.95))
-			var anc: Vector2 = Vector2(litem.get("anchor", lpos))
-			var anc_r: float = float(litem.get("ring", 14.0))
-			var box_mid_l := Vector2(box_rect.position.x, box_rect.position.y + box_rect.size.y * 0.5)
-			if anc.distance_to(box_mid_l) > anc_r + 4.0 and anc.distance_to(box_mid_l) < 180.0:
-				var to_box: Vector2 = (box_mid_l - anc).normalized()
-				var stem_start: Vector2 = anc + to_box * (anc_r * 0.72)
-				var knee := Vector2(box_mid_l.x - 8.0, box_mid_l.y)
-				var stem_col := Color(pill_bdr.r, pill_bdr.g, pill_bdr.b, 0.62)
-				canvas.draw_line(stem_start, knee, stem_col, 1.0, true)
-				canvas.draw_line(knee, box_mid_l, stem_col, 1.0, true)
-				canvas.draw_circle(stem_start, 1.8, pill_bdr)
-			canvas.draw_rect(box_rect, pill_bg)
-			canvas.draw_rect(box_rect, pill_bdr, false, 1.15 if is_sel_l else 1.0)
-			canvas.draw_string(font, Vector2(box_rect.position.x + 5.0, lpos.y), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, txt_col)
-			if is_sel_l and not is_host_l and px >= 8.5:
-				var hp_pct: int = int(litem.get("hull_pct", 100))
-				var sw_pos := Vector2(anc.x + anc_r + 10.0, anc.y + anc_r * 0.72 + 12.0)
-				var sw_rect := Rect2(sw_pos.x, sw_pos.y - 12.0, 92.0, 20.0)
-				var sw_start := anc + Vector2(anc_r * 0.5, anc_r * 0.55)
-				canvas.draw_line(sw_start, Vector2(sw_rect.position.x - 6.0, sw_rect.position.y + 10.0), Color(0.56, 0.94, 0.90, 0.62), 1.0, true)
-				canvas.draw_line(Vector2(sw_rect.position.x - 6.0, sw_rect.position.y + 10.0), Vector2(sw_rect.position.x, sw_rect.position.y + 10.0), Color(0.56, 0.94, 0.90, 0.62), 1.0, true)
-				canvas.draw_circle(sw_start, 1.8, Color(0.56, 0.94, 0.90, 0.92))
-				canvas.draw_rect(sw_rect, Color(0.03, 0.07, 0.09, 0.86))
-				canvas.draw_rect(sw_rect, Color(0.45, 0.78, 0.76, 0.78), false, 1.0)
-				canvas.draw_string(font, Vector2(sw_rect.position.x + 5.0, sw_rect.position.y + 10.0), "HULL %d%%" % hp_pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.96, 0.95, 0.95))
-				canvas.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0, 3.0), Color(0.12, 0.22, 0.24, 0.90))
-				var hp_col: Color = Color(0.44, 0.92, 0.86, 0.95) if hp_pct >= 55 else (Color(0.95, 0.72, 0.24, 0.95) if hp_pct >= 25 else Color(0.95, 0.34, 0.28, 0.95))
-				canvas.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0 * clampf(float(hp_pct) / 100.0, 0.0, 1.0), 3.0), hp_col)
+		var lkind: String = str(litem.get("kind", "ship"))
+		var box_w: float = float(litem.get("w", 80.0))
+		var box_h: float = float(litem.get("h", 16.0))
+		var box_rect := Rect2(lpos.x, lpos.y - box_h + 3.0, box_w, box_h)
+		var anc: Vector2 = Vector2(litem.get("anchor", lpos))
+		var anc_r: float = float(litem.get("ring", 14.0))
+		if lkind == "ship":
+			if is_frontier_lbl:
+				var is_host_l: bool = bool(litem.get("is_hostile", false))
+				var is_sel_l: bool = bool(litem.get("selected", false))
+				var is_hulk_l: bool = bool(litem.get("is_hulk", false))
+				var pill_bg: Color = Color(0.06, 0.06, 0.07, 0.80) if is_hulk_l else (Color(0.11, 0.03, 0.04, 0.88) if is_host_l else Color(0.035, 0.086, 0.110, 0.88))
+				var pill_bdr: Color = Color(lcol.r, lcol.g, lcol.b, 0.52) if is_hulk_l else (Color(0.94, 0.29, 0.26, 0.90) if is_host_l else (Color(0.56, 0.96, 0.94, 0.96) if is_sel_l else Color(0.43, 0.89, 0.84, 0.72)))
+				var txt_col: Color = lcol if is_hulk_l else (Color(1.0, 0.62, 0.57, 0.98) if is_host_l else (Color(0.95, 0.99, 0.99, 1.0) if is_sel_l else Color(0.88, 0.96, 0.96, 0.95)))
+				var flipped_left: bool = (box_rect.position.x + box_rect.size.x * 0.5) < anc.x
+				var box_edge_pt := Vector2(box_rect.end.x if flipped_left else box_rect.position.x, box_rect.position.y + box_rect.size.y * 0.5)
+				if anc.distance_to(box_edge_pt) > anc_r + 4.0 and anc.distance_to(box_edge_pt) < 200.0:
+					var to_box: Vector2 = (box_edge_pt - anc).normalized()
+					var stem_start: Vector2 = anc + to_box * (anc_r * 0.72)
+					var knee := Vector2(box_edge_pt.x + (8.0 if flipped_left else -8.0), box_edge_pt.y)
+					var stem_col := Color(pill_bdr.r, pill_bdr.g, pill_bdr.b, 0.62)
+					canvas.draw_line(stem_start, knee, stem_col, 1.0, true)
+					canvas.draw_line(knee, box_edge_pt, stem_col, 1.0, true)
+					canvas.draw_circle(stem_start, 1.8, pill_bdr)
+				canvas.draw_rect(box_rect, pill_bg)
+				canvas.draw_rect(box_rect, pill_bdr, false, 1.15 if is_sel_l else 1.0)
+				canvas.draw_string(font, Vector2(box_rect.position.x + 6.0, lpos.y), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, txt_col)
+				if is_sel_l and not is_host_l and not is_hulk_l and px >= 8.5:
+					var hp_pct: int = int(litem.get("hull_pct", 100))
+					var sw_pos := Vector2(anc.x + anc_r + 10.0, anc.y + anc_r * 0.72 + 12.0)
+					var sw_rect := Rect2(sw_pos.x, sw_pos.y - 12.0, 92.0, 20.0)
+					var sw_start := anc + Vector2(anc_r * 0.5, anc_r * 0.55)
+					canvas.draw_line(sw_start, Vector2(sw_rect.position.x - 6.0, sw_rect.position.y + 10.0), Color(0.56, 0.94, 0.90, 0.62), 1.0, true)
+					canvas.draw_line(Vector2(sw_rect.position.x - 6.0, sw_rect.position.y + 10.0), Vector2(sw_rect.position.x, sw_rect.position.y + 10.0), Color(0.56, 0.94, 0.90, 0.62), 1.0, true)
+					canvas.draw_circle(sw_start, 1.8, Color(0.56, 0.94, 0.90, 0.92))
+					canvas.draw_rect(sw_rect, Color(0.03, 0.07, 0.09, 0.86))
+					canvas.draw_rect(sw_rect, Color(0.45, 0.78, 0.76, 0.78), false, 1.0)
+					canvas.draw_string(font, Vector2(sw_rect.position.x + 5.0, sw_rect.position.y + 10.0), "HULL %d%%" % hp_pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.96, 0.95, 0.95))
+					canvas.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0, 3.0), Color(0.12, 0.22, 0.24, 0.90))
+					var hp_col: Color = Color(0.44, 0.92, 0.86, 0.95) if hp_pct >= 55 else (Color(0.95, 0.72, 0.24, 0.95) if hp_pct >= 25 else Color(0.95, 0.34, 0.28, 0.95))
+					canvas.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0 * clampf(float(hp_pct) / 100.0, 0.0, 1.0), 3.0), hp_col)
+			else:
+				canvas.draw_string(font, lpos, ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, lcol)
+		elif lkind == "station":
+			var st_bdr := Color(lcol.r, lcol.g, lcol.b, 0.52)
+			var st_center := box_rect.position + box_rect.size * 0.5
+			if anc.distance_to(st_center) > anc_r + 22.0 and anc.distance_to(st_center) < 180.0:
+				var st_dir: Vector2 = (st_center - anc).normalized()
+				canvas.draw_line(anc + st_dir * (anc_r * 0.85), st_center - st_dir * (box_h * 0.55), Color(st_bdr.r, st_bdr.g, st_bdr.b, 0.45), 1.0, true)
+			canvas.draw_rect(box_rect, Color(0.016, 0.042, 0.066, 0.86), true)
+			canvas.draw_rect(box_rect, st_bdr, false, 1.0)
+			canvas.draw_string(font, Vector2(box_rect.position.x + 6.0, lpos.y - 1.0), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, lcol)
 		else:
-			canvas.draw_string(font, lpos, ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, lcol)
+			var tag_bg_a: float = 0.72 if lkind == "terrain" else 0.80
+			var tag_bdr_a: float = 0.24 if lkind == "terrain" else 0.36
+			canvas.draw_rect(box_rect, Color(0.014, 0.036, 0.056, tag_bg_a), true)
+			canvas.draw_rect(box_rect, Color(lcol.r, lcol.g, lcol.b, tag_bdr_a), false, 1.0)
+			canvas.draw_string(font, Vector2(box_rect.position.x + 5.0, lpos.y - 1.0), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, lcol)
 
 
 func _draw_probes_clustered(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
@@ -1426,7 +1498,23 @@ func _draw_initial_bearing_cone(mid_world: Vector2, mid_screen: Vector2, px: flo
 	g.draw_dashed_line(origin_s, right_tip, ray_c, 1.2, 6.0)
 	g.draw_arc(origin_s, cone_r_px, bearing - half_a, bearing + half_a, 24, arc_c, 1.4, true)
 	var lbl_pos: Vector2 = origin_s + Vector2.from_angle(bearing) * (cone_r_px * 0.62)
-	g.draw_string(font, lbl_pos + Vector2(-96.0, -6.0), lbl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_c)
+	var ib_sz: Vector2 = font.get_string_size(lbl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+	var ib_w: float = ib_sz.x + 10.0
+	(g._frame_ship_labels as Array).append({
+		"id": "sys:intel_bearing",
+		"kind": "intel",
+		"anchor": lbl_pos,
+		"ring": 6.0,
+		"pos": lbl_pos + Vector2(-ib_w * 0.5, -6.0),
+		"alt_x": lbl_pos.x + 12.0,
+		"text": lbl_txt,
+		"w": ib_w,
+		"h": 16.0,
+		"font_size": 11,
+		"color": lbl_c,
+		"priority": 35,
+		"droppable": false,
+	})
 
 
 func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
@@ -1508,8 +1596,25 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		var anc_sc: Vector2 = mid_screen + (Vector2(anchor_d["pos"]) - mid_world) * px
 		var coh_col: Color = Color(0.52, 0.96, 0.78, 0.82) if bool(coh.get("formed", false)) else Color(1.0, 0.82, 0.36, 0.88)
 		var coh_lbl: String = str(coh.get("label", ""))
-		if coh_lbl != "":
-			g.draw_string(font, anc_sc + Vector2(12, 22), coh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, coh_col)
+		if coh_lbl != "" and str(g.map_overlay.preset) != "minimal":
+			var coh_sz: Vector2 = font.get_string_size(coh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+			var coh_w: float = coh_sz.x + 10.0
+			(g._frame_ship_labels as Array).append({
+				"id": "form:coh:%d" % fid_int,
+				"kind": "tactical",
+				"anchor": anc_sc,
+				"ring": 14.0,
+				"pos": anc_sc + Vector2(12.0, 22.0),
+				"alt_x": anc_sc.x - coh_w - 12.0,
+				"text": coh_lbl,
+				"w": coh_w,
+				"h": 15.0,
+				"font_size": 10,
+				"color": coh_col,
+				"priority": 38,
+				"droppable": true,
+				"max_disp": 56.0,
+			})
 	for entry_m in (g._friendly_move_orders() as Array):
 		var m_arr: Array = entry_m
 		var h: Dictionary = m_arr[0]
@@ -2284,7 +2389,26 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		var hulk_hov: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, hulk_ring + 8.0)
 		if bool(g.map_overlay.show_ship_label(sel_ship == str(s["id"]), hulk_hov)):
 			var tag: String = "captured" if bool(s.get("captured", false)) else "struck"
-			g.draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)%s" % [g._shown_name(s), tag, lag_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
+			var h_txt: String = "%s (%s)%s" % [g._shown_name(s), tag, lag_note]
+			var h_sz: Vector2 = font.get_string_size(h_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+			var h_w: float = h_sz.x + 12.0
+			(g._frame_ship_labels as Array).append({
+				"id": "hulk:" + str(s["id"]),
+				"kind": "ship",
+				"is_hulk": true,
+				"is_hostile": is_host,
+				"selected": sel_ship == str(s["id"]),
+				"anchor": sc,
+				"ring": hulk_ring,
+				"pos": sc + Vector2(hulk_ring + 6.0, 4.0),
+				"alt_x": sc.x - hulk_ring - 6.0 - h_w,
+				"text": h_txt,
+				"w": h_w,
+				"h": 18.0,
+				"font_size": 12,
+				"color": Color(dim, 0.9),
+				"priority": 95 if sel_ship == str(s["id"]) else (85 if hulk_hov else 50),
+			})
 		return
 	if not bool(s["alive"]):
 		if g.vector_vfx != null and bool(g.vector_vfx.has_wreck(str(s["id"]))):
@@ -2292,7 +2416,27 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		g.draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
 		var dead_hov: bool = Vector2(g.map_hover).distance_to(sc) <= 24.0
 		if bool(g.map_overlay.show_ship_label(sel_ship == str(s["id"]), dead_hov)):
-			g.draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % g._shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
+			var d_txt: String = "%s (destroyed)" % g._shown_name(s)
+			var d_sz: Vector2 = font.get_string_size(d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+			var d_w: float = d_sz.x + 12.0
+			(g._frame_ship_labels as Array).append({
+				"id": "dead:" + str(s["id"]),
+				"kind": "ship",
+				"is_hulk": true,
+				"is_hostile": is_host,
+				"selected": sel_ship == str(s["id"]),
+				"anchor": sc,
+				"ring": 10.0,
+				"pos": sc + Vector2(12.0, 4.0),
+				"alt_x": sc.x - 12.0 - d_w,
+				"text": d_txt,
+				"w": d_w,
+				"h": 18.0,
+				"font_size": 12,
+				"color": Color(0.6, 0.6, 0.6),
+				"priority": 45,
+				"droppable": not dead_hov,
+			})
 		return
 	var ship_scale: float = float(g._ship_scale(l_px))
 	var ship_key: String = str(s["id"])
@@ -2313,7 +2457,27 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			g.draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
 		var mark_hov: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, mark_ring + 8.0)
 		if bool(g.map_overlay.show_ship_label(sel_ship == ship_key or (ship_key in lg), mark_hov)):
-			g.draw_string(font, sc + Vector2(maxf(14.0, mark_ring + 8.0), 4), str(g._shown_name(s)) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+			var m_txt: String = str(g._shown_name(s)) + lag_note
+			var m_fsize: int = 12 if CicThemeType.active_palette() == "frontier" else 14
+			var m_sz: Vector2 = font.get_string_size(m_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, m_fsize)
+			var m_w: float = m_sz.x + 12.0
+			var m_dx: float = maxf(14.0, mark_ring + 8.0)
+			(g._frame_ship_labels as Array).append({
+				"id": ship_key,
+				"kind": "ship",
+				"is_hostile": is_host,
+				"selected": sel_ship == ship_key,
+				"anchor": sc,
+				"ring": mark_ring,
+				"pos": sc + Vector2(m_dx, 4.0),
+				"alt_x": sc.x - m_dx - m_w,
+				"text": m_txt,
+				"w": m_w,
+				"h": float(m_fsize) + 6.0,
+				"font_size": m_fsize,
+				"color": col,
+				"priority": 100 if sel_ship == ship_key else (90 if mark_hov else (80 if (ship_key in lg) else 65)),
+			})
 		return
 	var tons: int = int(g._ship_tons(s))
 	var half_len: float = float(g._ship_half_length(tons, ship_scale))
@@ -2518,20 +2682,24 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		var full_lbl: String = (g_badge + str(g._shown_name(s)) + cls_sfx + q_tag + lag_note).to_upper() if CicThemeType.active_palette() == "frontier" else (g_badge + str(g._shown_name(s)) + q_tag + lag_note)
 		var f_sz: int = 12 if CicThemeType.active_palette() == "frontier" else 14
 		var lsz: Vector2 = font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, f_sz)
+		var pill_w: float = lsz.x + 12.0
+		var pill_h: float = float(f_sz) + 6.0
 		(g._frame_ship_labels as Array).append({
 			"id": ship_key,
+			"kind": "ship",
 			"anchor": sc,
 			"ring": ring,
 			"is_hostile": is_host,
 			"selected": sel_ship == ship_key,
 			"hull_pct": roundi(cad_hull_frac * 100.0),
 			"pos": sc + Vector2(label_dx, -maxf(12.0, ring * 0.62) if CicThemeType.active_palette() == "frontier" else 4.0),
+			"alt_x": sc.x - label_dx - pill_w,
 			"text": full_lbl,
-			"w": lsz.x + 6.0,
-			"h": 16.0,
+			"w": pill_w,
+			"h": pill_h,
 			"font_size": f_sz,
 			"color": label_col,
-			"priority": 3 if sel_ship == ship_key else (2 if is_hov_s else (1 if is_sel_s else 0)),
+			"priority": 100 if sel_ship == ship_key else (90 if is_hov_s else (80 if is_sel_s else 60)),
 		})
 	if bool(g.map_overlay.show_stamina_bar(float(g._stamina(s)), sel_ship == ship_key)):
 		g._draw_stamina(s, sc)
@@ -2566,7 +2734,26 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 					for ui in range(umb_segs):
 						var ua0: float = float(ui) * (TAU / float(umb_segs))
 						g.draw_arc(sc, umb_px, ua0, ua0 + (TAU / float(umb_segs)) * 0.52, 4, umb_col, 1.35)
-					g.draw_string(font, sc + Vector2(-umb_px * 0.68, -umb_px * 0.68), "JAM UMBRELLA +1 ECM (%d)" % int(DefenseResolverType.EW_UMBRELLA_RANGE), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.80, 0.38, 0.86))
+					var u_txt: String = "JAM UMBRELLA +1 ECM (%d)" % int(DefenseResolverType.EW_UMBRELLA_RANGE)
+					var u_sz: Vector2 = font.get_string_size(u_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+					var u_w: float = u_sz.x + 10.0
+					var u_pt: Vector2 = sc + Vector2(-umb_px * 0.68, -umb_px * 0.68)
+					(g._frame_ship_labels as Array).append({
+						"id": "aura:jam:" + ship_key,
+						"kind": "aura",
+						"anchor": u_pt,
+						"ring": 4.0,
+						"pos": u_pt,
+						"alt_x": sc.x + umb_px * 0.68,
+						"text": u_txt,
+						"w": u_w,
+						"h": 15.0,
+						"font_size": 10,
+						"color": Color(1.0, 0.80, 0.38, 0.88),
+						"priority": 32,
+						"droppable": true,
+						"max_disp": 72.0,
+					})
 		elif ewm == "burn_through":
 			var eb_col := Color(0.32, 0.90, 1.0, 0.76)
 			for ebi in range(2):
@@ -2609,7 +2796,25 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 					var aa0: float = float(ai) * (TAU / float(segs))
 					g.draw_arc(sc, aura_px, aa0, aa0 + (TAU / float(segs)) * 0.52, 4, aura_col, 1.35)
 				var albl: String = "FLAG AURA · %s (%d)" % [str(faura_d.get("name", "")).to_upper(), int(OfficerPersonalityType.FLAGSHIP_AURA_RANGE)]
-				g.draw_string(font, sc + Vector2(aura_px * 0.68, -aura_px * 0.68), albl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.88, 0.44, 0.82))
+				var a_sz: Vector2 = font.get_string_size(albl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+				var a_w: float = a_sz.x + 10.0
+				var a_pt: Vector2 = sc + Vector2(aura_px * 0.68, -aura_px * 0.68)
+				(g._frame_ship_labels as Array).append({
+					"id": "aura:flag:" + ship_key,
+					"kind": "aura",
+					"anchor": a_pt,
+					"ring": 4.0,
+					"pos": a_pt,
+					"alt_x": sc.x - aura_px * 0.68 - a_w,
+					"text": albl,
+					"w": a_w,
+					"h": 15.0,
+					"font_size": 10,
+					"color": Color(1.0, 0.88, 0.44, 0.86),
+					"priority": 32,
+					"droppable": true,
+					"max_disp": 72.0,
+				})
 		var cm_d: Dictionary = g._active_command_moment(s)
 		if not cm_d.is_empty():
 			var cm_tag: String = str(cm_d.get("tag", ""))

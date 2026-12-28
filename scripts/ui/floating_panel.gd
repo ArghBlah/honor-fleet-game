@@ -221,12 +221,13 @@ func _process(_delta: float) -> void:
 				break
 		if visible != any_shown:
 			visible = any_shown
-	if not visible:
+	if not visible or not is_visible_in_tree():
 		return
 	if _drag != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_drag = ""
 		_save()
 	var th := _title_h()
+	var need_fit := _drag != ""
 	if not is_equal_approx(th, _last_title_h):
 		_last_title_h = th
 		if _min_btn != null:
@@ -234,6 +235,7 @@ func _process(_delta: float) -> void:
 		if _lock_btn != null:
 			_lock_btn.custom_minimum_size = Vector2(th, th)
 		queue_redraw()
+		need_fit = true
 	var want := size
 	if minimized:
 		want.y = th
@@ -241,7 +243,8 @@ func _process(_delta: float) -> void:
 		var c := _content_size()
 		want.x = maxf(default_w, c.x + 4.0)
 		want.y = minf(th + c.y + 4.0, max_auto_h)
-	_fit(want)
+	if need_fit or not want.is_equal_approx(size):
+		_fit(want)
 
 
 # Applies a size and keeps the frame on screen (its title bar at least).

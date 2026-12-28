@@ -173,10 +173,16 @@ func show_stamina_bar(stamina_pct: float, is_selected: bool) -> bool:
 	return layer_enabled("healthy_stamina")
 
 
-# Fast screen-space label de-collision so nearby ships in tight formations never draw overlapping
-# name text. Each item: {"id": String, "pos": Vector2, "w": float, "h": float, "priority": int}.
-# Returns Dictionary mapping id -> adjusted Vector2 baseline position.
-static func layout_non_overlapping_labels(items: Array, pad: float = 2.0, max_iters: int = 6) -> Dictionary:
+# Fast screen-space label de-collision so nearby ships, stations, terrain, and tactical tags never
+# draw overlapping text.
+# Each item:
+#   {"id": String, "pos": Vector2, "w": float, "h": float, "priority": int}
+# Optional keys:
+#   "alt_x": float      — alternate X coordinate (e.g. flipped left of anchor) tried before far vertical stacking
+#   "droppable": bool   — if true, omit from output when no collision-free slot exists within max_iters / max_disp
+#   "max_disp": float   — max allowed pixel displacement from base_pos for droppable labels (default 72.0)
+# Returns Dictionary mapping id -> adjusted Vector2 baseline position (dropped items are omitted).
+static func layout_non_overlapping_labels(items: Array, pad: float = 3.0, max_iters: int = 8, bounds: Rect2 = Rect2()) -> Dictionary:
 	var ordered: Array = items.duplicate()
 	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var pa := int(a.get("priority", 0))
@@ -188,6 +194,11 @@ static func layout_non_overlapping_labels(items: Array, pad: float = 2.0, max_it
 		return ya < yb
 	)
 	var half_pad: float = pad * 0.5
+	var has_bounds: bool = bounds.size.x > 0.0 and bounds.size.y > 0.0
+	var b_left: float = bounds.position.x
+	var b_top: float = bounds.position.y
+	var b_right: float = bounds.position.x + bounds.size.x
+	var b_bottom: float = bounds.position.y + bounds.size.y
 	var placed_x0 := PackedFloat32Array()
 	var placed_y0 := PackedFloat32Array()
 	var placed_x1 := PackedFloat32Array()
@@ -203,33 +214,56 @@ static func layout_non_overlapping_labels(items: Array, pad: float = 2.0, max_it
 		var h := maxf(12.0, float(it.get("h", 16.0)))
 		var step_y := h + pad + 1.0
 		var orig_top := base_pos.y - h + 3.0
-		var cx0 := base_pos.x
-		var cx1 := cx0 + w
+		var primary_x := base_pos.x
+		var has_alt_x: bool = it.has("alt_x")
+		var alt_x: float = float(it.get("alt_x", primary_x)) if has_alt_x else primary_x
+		var droppable: bool = bool(it.get("droppable", false))
+		var max_disp: float = float(it.get("max_disp", 72.0))
+		if has_bounds:
+			primary_x = clampf(primary_x, b_left, maxf(b_left, b_right - w))
+			alt_x = clampf(alt_x, b_left, maxf(b_left, b_right - w))
+			orig_top = clampf(orig_top, b_top, maxf(b_top, b_bottom - h))
+		var chosen_x := primary_x
 		var chosen_y := orig_top
 		var found_free := false
 		var p_cnt := placed_x0.size()
+		var x_cands := PackedFloat32Array([primary_x])
+		if has_alt_x and absf(alt_x - primary_x) >= 12.0:
+			x_cands.append(alt_x)
 		for k in range(max_iters + 1):
 			var tries: int = 1 if k == 0 else 2
-			for ti in range(tries):
-				var dy: float = 0.0 if k == 0 else (float(k) * step_y if ti == 0 else -float(k) * step_y)
-				var cy0: float = orig_top + dy
-				var cy1: float = cy0 + h
-				var collides := false
-				for pi in range(p_cnt):
-					if cx0 < placed_x1[pi] and cx1 > placed_x0[pi] and cy0 < placed_y1[pi] and cy1 > placed_y0[pi]:
-						collides = true
+			for xi in range(x_cands.size()):
+				var cx0: float = x_cands[xi]
+				var cx1: float = cx0 + w
+				for ti in range(tries):
+					var dy: float = 0.0 if k == 0 else (float(k) * step_y if ti == 0 else -float(k) * step_y)
+					var cy0: float = orig_top + dy
+					if has_bounds:
+						cy0 = clampf(cy0, b_top, maxf(b_top, b_bottom - h))
+					if droppable and Vector2(cx0 - primary_x, cy0 - orig_top).length() > max_disp:
+						continue
+					var cy1: float = cy0 + h
+					var collides := false
+					for pi in range(p_cnt):
+						if cx0 < placed_x1[pi] and cx1 > placed_x0[pi] and cy0 < placed_y1[pi] and cy1 > placed_y0[pi]:
+							collides = true
+							break
+					if not collides:
+						chosen_x = cx0
+						chosen_y = cy0
+						found_free = true
 						break
-				if not collides:
-					chosen_y = cy0
-					found_free = true
+				if found_free:
 					break
 			if found_free:
 				break
-		placed_x0.append(cx0 - half_pad)
+		if not found_free and droppable:
+			continue
+		placed_x0.append(chosen_x - half_pad)
 		placed_y0.append(chosen_y - half_pad)
-		placed_x1.append(cx1 + half_pad)
+		placed_x1.append(chosen_x + w + half_pad)
 		placed_y1.append(chosen_y + h + half_pad)
-		out[lid] = Vector2(cx0, chosen_y + h - 3.0)
+		out[lid] = Vector2(chosen_x, chosen_y + h - 3.0)
 	return out
 
 

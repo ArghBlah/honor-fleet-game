@@ -892,8 +892,12 @@ func _sample_target_history(dt: float) -> void:
 			t_hist[tid] = []
 		var arr: Array = t_hist[tid]
 		arr.append({"t": gt, "pos": Vector2(s["pos"]), "facing": float(s["facing"])})
-		while arr.size() > 2 and float((arr[0] as Dictionary)["t"]) < cutoff:
-			arr.pop_front()
+		var trim_n: int = 0
+		var max_trim: int = arr.size() - 2
+		while trim_n < max_trim and float((arr[trim_n] as Dictionary)["t"]) < cutoff:
+			trim_n += 1
+		if trim_n >= 8 or (trim_n > 0 and trim_n == max_trim):
+			t_hist[tid] = arr.slice(trim_n)
 
 
 func _enemy_state_at(target: Dictionary, at_t: float) -> Dictionary:

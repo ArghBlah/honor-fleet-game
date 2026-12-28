@@ -41,10 +41,15 @@ const STANDARD_TRAIT_CHANCE := 0.20
 const FAST_LEARNER_BONUS_XP := 1
 
 
+static var _lc_cache: Script = null
+
+
 static func _logistics_convoys(state):
 	if state != null and "LogisticsConvoysType" in state:
 		return state.LogisticsConvoysType
-	return load("res://scripts/strategic/logistics_convoys.gd")
+	if _lc_cache == null:
+		_lc_cache = load("res://scripts/strategic/logistics_convoys.gd") as Script
+	return _lc_cache
 
 
 static func capital_of(state, faction_id: String) -> String:

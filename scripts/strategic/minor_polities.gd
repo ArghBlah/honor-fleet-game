@@ -7,6 +7,16 @@ extends RefCounted
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
+static var _lc_cache: Script = null
+
+
+static func _logistics_convoys(state) -> Script:
+	if state != null and "LogisticsConvoysType" in state:
+		return state.LogisticsConvoysType
+	if _lc_cache == null:
+		_lc_cache = load("res://scripts/strategic/logistics_convoys.gd") as Script
+	return _lc_cache
+
 const POLITY_ORDER := ["grayson", "erewhon", "zanzibar", "alizon", "trevors_star", "torch"]
 
 const FRIENDLY_THRESHOLD := 50.0
@@ -375,7 +385,7 @@ static func fulfill_delivery_quest(state, faction_id: String, sys_id: String) ->
 	var q_title := str(q.get("title", "Patron Request"))
 	var res_kind := "spares" if qk == "deliver_spares" else "missiles"
 	# Build 359: Dispatch a physical, interceptable transport from the nearest depot (or consolidate across depots).
-	var lc_script = load("res://scripts/strategic/logistics_convoys.gd")
+	var lc_script: Script = _logistics_convoys(state)
 	return lc_script.dispatch_polity_fulfillment(state, faction_id, sys_id, res_kind, need, q_title)
 
 

@@ -101,11 +101,11 @@ func _ai_salvo_cap(s: Dictionary, _target_pos: Vector2 = Vector2.INF) -> int:
 
 # Missiles an enemy ship would put out this cycle (as _ai_plan plans its salvos).
 func _ai_cycle_volley(s: Dictionary) -> int:
-	var per_salvo = _ai_salvo_cap(s)
-	var ammo = int(s["magazine"])
-	var total = 0
+	var per_salvo: int = _ai_salvo_cap(s)
+	var ammo: int = int(s["magazine"])
+	var total: int = 0
 	for _t in g.AI_SALVO_TIMES:
-		var n = mini(per_salvo, ammo)
+		var n: int = mini(per_salvo, ammo)
 		if n <= 0:
 			break
 		total += n
@@ -116,15 +116,15 @@ func _ai_cycle_volley(s: Dictionary) -> int:
 # the enemy holds, the commander's focus (or the most common pick) first.
 func _ai_spread_fire() -> void:
 	var volley: Array = []
-	var picks = {}
+	var picks: Dictionary = {}
 	for s in g.hostiles:
 		if not bool(s["alive"]) or bool(s.get("ai_withdraw", false)) or bool(g._bridge_state(s)["gone"]):
 			continue
-		var n = _ai_cycle_volley(s)
+		var n: int = _ai_cycle_volley(s)
 		if n <= 0:
 			continue
 		volley.append({"ship": s, "missiles": n})
-		var pick = str(s.get("ai_target_id", ""))
+		var pick: String = str(s.get("ai_target_id", ""))
 		picks[pick] = int(picks.get(pick, 0)) + 1
 	var known: Array = []
 	for f in g.friendlies:
@@ -133,7 +133,7 @@ func _ai_spread_fire() -> void:
 	if volley.size() < 2 or known.size() < 2:
 		return
 	var lead_doc: Dictionary = _ai_doctrine((volley[0] as Dictionary)["ship"] as Dictionary)
-	var chosen = g._ship(str(g.commander_plan.get("focus_id", "")))
+	var chosen: Dictionary = g._ship(str(g.commander_plan.get("focus_id", "")))
 	if bool(lead_doc.get("prefer_crippled", false)):
 		# Raiders & pirates opportunistically focus the most damaged detected target
 		var weakest_hp: float = 2.0
@@ -143,21 +143,21 @@ func _ai_spread_fire() -> void:
 				weakest_hp = khp
 				chosen = kf as Dictionary
 	if chosen.is_empty() or not bool(chosen["alive"]):
-		var best_pick = ""
+		var best_pick: String = ""
 		for pick in picks.keys():
 			if best_pick == "" or int(picks[pick]) > int(picks[best_pick]):
 				best_pick = str(pick)
 		chosen = g._ship(best_pick)
-	var plan = g._spread_fire(volley, known, chosen, float(lead_doc.get("spread_share", g.FIRE_SPREAD_SHARE)))
+	var plan: Dictionary = g._spread_fire(volley, known, chosen, float(lead_doc.get("spread_share", g.FIRE_SPREAD_SHARE)))
 	if plan.is_empty():
 		return
-	var pairs = PackedStringArray()
+	var pairs := PackedStringArray()
 	for v in volley:
 		var sh: Dictionary = v["ship"]
 		if plan.has(str(sh["id"])):
 			sh["ai_target_id"] = str(plan[str(sh["id"])])
 			pairs.append("%s on %s" % [g._shown_name(sh), g._ship(str(sh["ai_target_id"])).get("name", "?")])
-	var note = ", ".join(pairs)
+	var note: String = ", ".join(pairs)
 	if FireDistributionType.targets_engaged(plan) > 1 and note != g.ai_spread_note:
 		g._log("[color=#ff9070]Enemy commander spreads fire: %s.[/color]" % note)
 	g.ai_spread_note = note
@@ -261,13 +261,13 @@ func _ai_plan(ai: Dictionary) -> void:
 		return
 	if bool(ai.get("withdrawing", false)):
 		return   # Build 85: the fleet is withdrawing: no salvos, and the helm stays set for the map edge
-	var target = g._target_of(ai)
+	var target: Dictionary = g._target_of(ai)
 	if target.is_empty():
 		return
 	ai["ai_target_id"] = str(target["id"])
 	# Steering goes for where the enemy believes the target is (it may be hiding or lost).
 	var doc: Dictionary = _ai_doctrine(ai)
-	var believed = g._ai_believed_pos(target)
+	var believed: Vector2 = g._ai_believed_pos(target)
 	var range_to_target: float = Vector2(ai["pos"]).distance_to(believed)
 	ai["coast"] = false
 	if not bool(ai.get("ai_withdraw", false)) and float(g._health_fraction(ai)) <= float(doc.get("retreat_hp", 0.30)):
@@ -326,26 +326,26 @@ func _ai_plan(ai: Dictionary) -> void:
 	if bool(g._bridge_state(ai)["gone"]) or not StealthType.weapons_on(ai):
 		return
 	var range_now: int = int(round(Vector2(ai["pos"]).distance_to(Vector2(target["pos"]))))
-	var target_contact = g.contact_manager.quality_name("hostile", str(target["id"]))
+	var target_contact: String = g.contact_manager.quality_name("hostile", str(target["id"]))
 	if not g.contact_manager.can_target("hostile", str(target["id"])):
 		if range_now <= g.AI_FIRE_RANGE:
 			g._log("%s holds missile fire: %s contact quality is %s, not TARGET QUALITY." % [g._shown_name(ai), g._shown_name(target), target_contact])
 		return
 	# Build 79: the captain judges whether and how to fire (_ai_fire_decision).
-	var decision = _ai_fire_decision(ai, target, float(range_now))
+	var decision: Dictionary = _ai_fire_decision(ai, target, float(range_now))
 	if not bool(decision["fire"]):
 		ai["ai_hold_reason"] = str(decision["why"])
 		return
 	ai["ai_hold_reason"] = ""
-	var salvo_cap = _ai_salvo_cap(ai, Vector2(target["pos"]))
-	var remaining_ammo = int(ai["magazine"])
-	var use_ballistic = bool(decision["ballistic"])
-	var drift_s = float(decision["delay"])
+	var salvo_cap: int = _ai_salvo_cap(ai, Vector2(target["pos"]))
+	var remaining_ammo: int = int(ai["magazine"])
+	var use_ballistic: bool = bool(decision["ballistic"])
+	var drift_s: float = float(decision["delay"])
 	for fire_time in g.AI_SALVO_TIMES:
-		var salvo_size = mini(salvo_cap, remaining_ammo)
+		var salvo_size: int = mini(salvo_cap, remaining_ammo)
 		if salvo_size <= 0:
 			break
-		var activation_delay = maxf(0.5, drift_s - float(fire_time)) if use_ballistic else 0.0
+		var activation_delay: float = maxf(0.5, drift_s - float(fire_time)) if use_ballistic else 0.0
 		plan.append({
 			"t": float(fire_time),
 			"target_id": str(target["id"]),
@@ -386,10 +386,10 @@ func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> 
 	var drift: float = (range_now - g.AI_FIRE_RANGE * 0.9) / maxf(0.5, closing + g.BALLISTIC_LAUNCH_SPEED * 0.5)
 	if drift > g.AI_LONG_DRIFT_MAX:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "too far even for a ballistic shot (%.0f s drift)" % drift}
-	var full = float(maxi(1, int(ai.get("magazine_max", ai["magazine"]))))
+	var full: float = float(maxi(1, int(ai.get("magazine_max", ai["magazine"]))))
 	if float(ai["magazine"]) / full < g.AI_LONG_SHOT_MAG:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "saving missiles for a closer shot"}
-	var salvo = _ai_salvo_cap(ai, Vector2(target["pos"]))
+	var salvo: int = _ai_salvo_cap(ai, Vector2(target["pos"]))
 	var est_hits: int = int(g._estimate(ai, target, maxi(1, salvo))["hits"])
 	var through: float = float(est_hits) / float(maxi(1, salvo))
 	if not under_fire and through < LONG_SHOT_MIN_THROUGH:
@@ -403,7 +403,7 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 		if bool(order["fired"]) or g.cycle_t + g.QUEUE_EPSILON < float(order["t"]):
 			continue
 		order["fired"] = true
-		var target = g._ship(str(order["target_id"]))
+		var target: Dictionary = g._ship(str(order["target_id"]))
 		if target.is_empty() or not bool(target.get("alive", false)):
 			target = g._nearest_enemy(ai, false, true)
 			if target.is_empty():
@@ -441,11 +441,11 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 		# The enemy crew can fumble too: a late salvo goes back on the plan, a botched one is lost.
 		if not bool(order.get("fumble_checked", false)):
 			order["fumble_checked"] = true
-			var slip = g._crew_fumble(ai, "TAC", "a salvo")
+			var slip: String = str(g._crew_fumble(ai, "TAC", "a salvo"))
 			if slip == "fail":
 				continue
 			if slip.begins_with("delay:"):
-				var late = g.cycle_t + float(slip.trim_prefix("delay:"))
+				var late: float = g.cycle_t + float(slip.trim_prefix("delay:"))
 				if late < g.CYCLE_SECONDS - g.QUEUE_EPSILON:
 					order["t"] = late
 					order["fired"] = false
@@ -458,9 +458,9 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 func _ai_plan_all() -> void:
 	# Before the enemy has seen anything, it expects your fleet where it was when the battle began.
 	if g.ai_search_point == null:
-		var living_friends = g._living(g.friendlies)
+		var living_friends: Array = g._living(g.friendlies)
 		if not living_friends.is_empty():
-			var centre = Vector2.ZERO
+			var centre := Vector2.ZERO
 			for fr in living_friends:
 				centre += Vector2(fr["pos"])
 			g.ai_search_point = centre / float(living_friends.size())
@@ -476,7 +476,7 @@ func _ai_plan_all() -> void:
 		friendly_views.append({"id": str(s["id"]), "pos": g._ai_believed_pos(s), "alive": bool(s["alive"]),
 			"hull_frac": g._apparent_health(s), "known": g.contact_manager.is_currently_detected("hostile", str(s["id"])),
 			"threat": g._apparent_threat(s)})
-	var previous = g.commander_plan
+	var previous: Dictionary = g.commander_plan
 	g.commander_plan = FleetCommanderType.plan(hostile_views, friendly_views, previous)
 	g._log_commander(previous, g.commander_plan)
 	g._ai_consider_ping()
@@ -484,7 +484,7 @@ func _ai_plan_all() -> void:
 	var escort: Dictionary = g.commander_plan["escort"]
 	var withdraw: Dictionary = g.commander_plan["withdraw"]
 	for s in g.hostiles:
-		var sid = str(s["id"])
+		var sid: String = str(s["id"])
 		if assign.has(sid):
 			s["ai_target_id"] = str(assign[sid])
 		s["ai_escort_of"] = str(escort.get(sid, ""))
@@ -562,7 +562,7 @@ func _ai_assign_special_missiles() -> void:
 		var is_light: bool = int(s.get("hull_max", 200)) <= 160
 		for order in s.get("ai_fire_plan", []):
 			var tid: String = str(order.get("target_id", ""))
-			var tgt = g._ship(tid)
+			var tgt: Dictionary = g._ship(tid)
 			if tgt.is_empty():
 				continue
 			var r_now: float = Vector2(s["pos"]).distance_to(Vector2(tgt["pos"]))
@@ -631,6 +631,17 @@ func _ai_manage_stealth_and_escorts() -> void:
 func _ai_manage_ew_modes() -> void:
 	var p_range: float = float(g.PASSIVE_SHIP_RANGE)
 	var fire_r: float = float(g.AI_FIRE_RANGE)
+	const EW_THREAT_R2: float = 45.0 * 45.0
+	var friendly_salvos_by_target: Dictionary = {}
+	for m_item in (g.missiles as Array):
+		var m: Dictionary = m_item
+		if bool(m.get("dead", false)) or bool(g._is_hostile_salvo(m)):
+			continue
+		var mtgt_id: String = str((m.get("target", {}) as Dictionary).get("id", ""))
+		if mtgt_id != "":
+			if not friendly_salvos_by_target.has(mtgt_id):
+				friendly_salvos_by_target[mtgt_id] = []
+			(friendly_salvos_by_target[mtgt_id] as Array).append(m)
 	for s_item in (g.hostiles as Array):
 		var s: Dictionary = s_item
 		if not bool(s["alive"]):
@@ -646,12 +657,9 @@ func _ai_manage_ew_modes() -> void:
 			var burn_pref: bool = bool(doc.get("ew_burn_pref", false))
 			var s_pos: Vector2 = Vector2(s["pos"])
 			var inbound_n: int = 0
-			for m_item in (g.missiles as Array):
+			for m_item in (friendly_salvos_by_target.get(sid, []) as Array):
 				var m: Dictionary = m_item
-				if bool(m.get("dead", false)) or bool(g._is_hostile_salvo(m)):
-					continue
-				var mtgt: Dictionary = m.get("target", {}) as Dictionary
-				if str(mtgt.get("id", "")) == sid and s_pos.distance_to(Vector2(m["pos"])) <= 45.0:
+				if s_pos.distance_squared_to(Vector2(m["pos"])) <= EW_THREAT_R2:
 					inbound_n += int(m.get("n", 0))
 			var withdrawing_ship: bool = bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false))
 			var hp_frac: float = float(g._health_fraction(s))
@@ -703,7 +711,7 @@ func _ai_coordinate_linked_salvos() -> void:
 		if entries.size() < 2:
 			continue
 		var lead_ship: Dictionary = entries[0]["ship"]
-		var target = g._ship(str(entries[0]["order"]["target_id"]))
+		var target: Dictionary = g._ship(str(entries[0]["order"]["target_id"]))
 		if target.is_empty() or not bool(target.get("alive", false)):
 			continue
 		var joined: Array = []

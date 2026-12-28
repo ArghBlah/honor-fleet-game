@@ -995,9 +995,10 @@ func _step_cms(dt: float) -> void:
 			var ts_arr: Array = cm.get("trail_times", []) as Array
 			tr_arr.append(Vector2(cm["pos"]))
 			ts_arr.append(float(g.game_time))
-			while tr_arr.size() > 14:
-				tr_arr.remove_at(0)
-				ts_arr.remove_at(0)
+			if tr_arr.size() > 14:
+				var drop_cm: int = tr_arr.size() - 14
+				tr_arr = tr_arr.slice(drop_cm)
+				ts_arr = ts_arr.slice(drop_cm)
 			cm["trail"] = tr_arr
 			cm["trail_times"] = ts_arr
 		cm["trail_accum"] = t_acc

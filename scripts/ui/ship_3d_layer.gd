@@ -301,17 +301,33 @@ void fragment() {
 		_plume_quad.size = Vector2(0.36, 0.14)
 
 
+func prewarm_models(model_paths: Array) -> void:
+	for p_raw in model_paths:
+		var mp: String = str(p_raw)
+		if mp == "" or _proto_cache.has(mp):
+			continue
+		if ResourceLoader.exists(mp):
+			ResourceLoader.load_threaded_request(mp)
+
+
 func _load_prototype(model_path: String) -> Node3D:
 	if _proto_cache.has(model_path):
 		return _proto_cache[model_path] as Node3D
 	var proto: Node3D = null
-	# 1. Fast path: Godot-imported PackedScene
+	# 1. Fast path: Godot-imported PackedScene (prefer pre-warmed threaded load if ready)
 	if ResourceLoader.exists(model_path):
-		var res: Resource = ResourceLoader.load(model_path)
+		var res: Resource = null
+		var tstatus: int = ResourceLoader.load_threaded_get_status(model_path)
+		if tstatus == ResourceLoader.THREAD_LOAD_LOADED:
+			res = ResourceLoader.load_threaded_get(model_path)
+		else:
+			res = ResourceLoader.load(model_path)
 		if res is PackedScene:
 			var inst: Node = (res as PackedScene).instantiate()
 			if inst is Node3D:
 				proto = inst as Node3D
+			elif inst != null:
+				inst.free()
 	# 2. Runtime GLTFDocument fallback (works even before editor re-import)
 	if proto == null:
 		var abs_path: String = ProjectSettings.globalize_path(model_path)
@@ -323,6 +339,8 @@ func _load_prototype(model_path: String) -> Node3D:
 				var gen: Node = doc.generate_scene(state)
 				if gen is Node3D:
 					proto = gen as Node3D
+				elif gen != null:
+					gen.free()
 	_proto_cache[model_path] = proto
 	return proto
 
@@ -585,7 +603,7 @@ func commit_frame() -> void:
 			(pool[i] as Node3D).visible = false
 	var has_ships: bool = _frame_total > 0 and visible
 	_display_sprite.visible = has_ships
-	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if has_ships else SubViewport.UPDATE_DISABLED
+	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ONCE if has_ships else SubViewport.UPDATE_DISABLED
 
 
 func clear_all() -> void:

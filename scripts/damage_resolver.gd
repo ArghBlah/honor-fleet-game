@@ -89,7 +89,7 @@ static func _path_has_aim_code(path: Array, codes: Array) -> bool:
 	return false
 
 
-static func ensure_state(ship: Dictionary):
+static func ensure_state(ship: Dictionary) -> ShipDamageState:
 	if not ship.has("damage_state") or ship["damage_state"] == null:
 		ship["damage_state"] = ShipDamageStateType.new()
 	return ship["damage_state"]

@@ -241,7 +241,7 @@ static func active_kills(active_rows: Array, missiles_n: int, probable: float, q
 static func ecm_strength(ship: Dictionary, ewo_grade: String = "AVG", alert_mod: int = 0) -> int:
 	# Build 105: index ecm_track directly instead of duplicating & pop_front()ing on every call.
 	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0])
-	var damage_state = DamageResolverType.ensure_state(ship)
+	var damage_state := DamageResolverType.ensure_state(ship)
 	var losses: int = int(damage_state.defense_box_losses("ecm_track"))
 	if losses >= track.size():
 		return 0
@@ -257,12 +257,12 @@ static func ecm_status(ship: Dictionary, game_time: float) -> Dictionary:
 static func sum_mount_track(ship: Dictionary, key: String) -> float:
 	var boxes: Array[float] = []
 	for mname in ship["data"].get("mounts", {}).keys():
-		var track = ship["data"]["mounts"][mname].get(key, [])
+		var track: Array = ship["data"]["mounts"][mname].get(key, [])
 		for value in track:
 			boxes.append(parse_fraction_any(value))
 	boxes.sort()
 	boxes.reverse()
-	var damage_state = DamageResolverType.ensure_state(ship)
+	var damage_state := DamageResolverType.ensure_state(ship)
 	var losses: int = int(damage_state.defense_box_losses(key))
 	while losses > 0 and not boxes.is_empty():
 		boxes.pop_front()
@@ -275,7 +275,7 @@ static func sum_mount_track(ship: Dictionary, key: String) -> float:
 
 static func effective_pd_boxes(ship: Dictionary) -> Array:
 	var boxes: Array = ship.get("pd_boxes", [])
-	var damage_state = DamageResolverType.ensure_state(ship)
+	var damage_state := DamageResolverType.ensure_state(ship)
 	var losses: int = int(damage_state.defense_box_losses("pd_track"))
 	var usable_count := maxi(0, boxes.size() - losses)
 	return boxes.slice(0, usable_count)
@@ -530,7 +530,7 @@ static func cm_boxes(ship: Dictionary) -> Array:
 static func cm_probable(ship: Dictionary, share_pct: float, ato_grade: String = "AVG") -> float:
 	# Lost boxes are removed from the end, as point defense already does.
 	var boxes: Array = cm_boxes(ship)
-	var damage_state = DamageResolverType.ensure_state(ship)
+	var damage_state := DamageResolverType.ensure_state(ship)
 	var losses: int = int(damage_state.defense_box_losses("cm_track"))
 	var usable := maxi(0, boxes.size() - losses)
 	var total := 0.0
@@ -566,7 +566,7 @@ static func cm_lock_time(ship: Dictionary, salvo_powered: bool, ato_grade: Strin
 			t -= 0.5
 		"ELITE":
 			t -= 1.0
-	var damage_state = DamageResolverType.ensure_state(ship)
+	var damage_state := DamageResolverType.ensure_state(ship)
 	t += 0.5 * float(int(damage_state.hit_count("ECM")) + int(damage_state.fire_control_penalty()))
 	t -= 0.5 * float(alert_mod)
 	if has_hawkeye:

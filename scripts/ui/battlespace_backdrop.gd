@@ -43,6 +43,24 @@ var _context_cache_order: Array[String] = []
 var _bake_task_id: int = -1
 var _bake_key: String = ""
 var _bake_result: Dictionary = {}
+var _shutdown_requested: bool = false
+
+
+func shutdown() -> void:
+	_shutdown_requested = true
+	if _bake_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_bake_task_id)
+		_bake_task_id = -1
+	_bake_result = {}
+
+
+func poll_bake(g: Control) -> bool:
+	if _bake_task_id < 0:
+		return false
+	if not WorkerThreadPool.is_task_completed(_bake_task_id):
+		return false
+	_poll_pending_bake(g)
+	return true
 
 
 func get_spec() -> Dictionary:
@@ -304,12 +322,17 @@ func _rebuild_for_context(g: Control) -> void:
 
 	var spec_copy: Dictionary = _spec.duplicate(true)
 	var target_key: String = _context_key
+	if _shutdown_requested:
+		return
 	var out_imgs: Dictionary = {}
 	_bake_key = target_key
 	_bake_result = out_imgs
-	var host_ref: Control = g
 	_bake_task_id = WorkerThreadPool.add_task(func() -> void:
+		if _shutdown_requested:
+			return
 		out_imgs["nebula"] = _paint_nebula_and_galaxy_img(seed_val, spec_copy)
+		if _shutdown_requested:
+			return
 		var vista_mode: String = str(spec_copy.get("vista_mode", "standard"))
 		var has_planet: bool = bool(spec_copy.get("has_planet", false))
 		if vista_mode == "ring_horizon":
@@ -318,20 +341,22 @@ func _rebuild_for_context(g: Control) -> void:
 			var scale_tier: String = str(spec_copy.get("scale_tier", "mid_system"))
 			var tex_sz: int = 640 if scale_tier == "close_orbit" else 420
 			out_imgs["planet"] = _paint_planet_img(seed_val + 77, tex_sz, spec_copy)
+		if _shutdown_requested:
+			return
 		if vista_mode == "wormhole_junction" or bool(spec_copy.get("has_wormhole", false)):
 			out_imgs["vista_wh"] = _paint_wormhole_vista_img(seed_val + 617, spec_copy)
 		if bool(spec_copy.get("has_moon", false)):
 			out_imgs["moon"] = _paint_moon_img(seed_val + 313, 144, spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
 		if bool(spec_copy.get("has_moon2", false)):
 			out_imgs["moon2"] = _paint_moon_img(seed_val + 521, 96, spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
+		if _shutdown_requested:
+			return
 		if bool(spec_copy.get("has_asteroids", false)):
 			var l2: Vector2 = spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2
 			var dens: float = float(spec_copy.get("asteroid_density", 1.0))
 			out_imgs["asteroid_far"] = _paint_asteroid_belt_layer_img(seed_val + 881, l2, dens * 1.15, 0)
 			out_imgs["asteroid"] = _paint_asteroid_belt_layer_img(seed_val + 911, l2, dens, 1)
 			out_imgs["asteroid_near"] = _paint_asteroid_belt_layer_img(seed_val + 947, l2, dens * 0.72, 2)
-		if is_instance_valid(host_ref):
-			host_ref.call_deferred("queue_redraw")
 	)
 
 

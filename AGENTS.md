@@ -31,6 +31,7 @@ Honor of the Fleet is a Godot 4.8 2D Honorverse naval warfare game combining a S
 - **Keep strategic UI modular:** Place Bureau overlays and sub-panels in `scripts/strategic/ui/` rather than inflating `scripts/strategic/strategic_map_ui.gd`.
 - **Protect `scripts/playtest.gd`:** Avoid growing `scripts/playtest.gd` except for minimal integration hooks (wiring strategic signals, tactical battle bridge sync, bumping `BUILD_LABEL`). Extract non-trivial logic into `scripts/combat/` or `scripts/strategic/`.
 - **Single-owner concurrency rule:** Never let two parallel agents edit `scripts/playtest.gd` or `scripts/strategic/strategic_state.gd` at the same time. Treat both as single-owner files.
+- **Dual-Mode Tactical Testing (`10s WeGo` + `Continuous Pause-and-Order`):** Tactical combat supports both classic `10s WeGo` (pause at each 10s cycle boundary) and `Continuous Pause-and-Order` (a thin Auto-Continue layer sharing the same 10s tactical heartbeat). Every future tactical combat, UI, pause/auto-pause, or order-execution change MUST be verified in **both** modes — confirming manual Space pause/resume, mid-cycle order edits, auto-pause interrupts, and battle-end transitions work cleanly with zero mode-specific regressions.
 
 ## 4. Build Verification, Git & Mandatory Closeout Checklist
 - **No new headless tests (Owner standing rule):** Keep pure strategic/combat logic decoupled, but do **not** write new headless test scripts or list headless test runs in playtest checklists.
@@ -42,4 +43,4 @@ Before marking ANY build complete:
 3. Prepend a 1-bullet summary and update `Latest build:` in `PROJECT_NOTES.md` (update `docs/MASTER_ROADMAP.md` only when a major milestone finishes).
 4. Run `python3 tools/check_build.py` (verifies build-number sync, LF/tabs hygiene, clean staging, and Godot `--check-only`) and fix any failure.
 5. Commit strictly intended files and push via `git push ssh-origin main`.
-6. Present a short plain-English closeout receipt: what changed, `check_build.py` result + commit hash, and a **"What to check in Godot"** list (explicitly noting visual/runtime behavior is confirmed once run live in Godot).
+6. Present a short plain-English closeout receipt: what changed, `check_build.py` result + commit hash, and a **"What to check in Godot"** list (explicitly noting visual/runtime behavior is confirmed once run live in Godot, and including checks for both `10s WeGo` and `Continuous Pause-and-Order` whenever tactical combat or pause UX is touched).

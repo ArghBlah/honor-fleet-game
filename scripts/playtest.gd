@@ -109,6 +109,7 @@ const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89: run
 const SpatialGridType = preload("res://scripts/combat/spatial_grid.gd")   # Build 140: Titanic 2D spatial hash grid
 const TitanicMultiMeshLayerType = preload("res://scripts/ui/titanic_multimesh_layer.gd")   # Build 140: GPU MultiMesh glow pass
 const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")   # Build 180: Cached procedural CAD ship meshes
+const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const SensorContactOpsType = preload("res://scripts/combat/sensor_contact_ops.gd")   # Build 190
 const TacticalMapDrawOpsType = preload("res://scripts/ui/tactical_map_draw_ops.gd")   # Build 190
 const ReplayOpsType = preload("res://scripts/replay/replay_ops.gd")   # Build 197
@@ -240,7 +241,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "362"
+const BUILD_LABEL := "363"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -489,6 +490,10 @@ var last_click_ship_id := ""              # Build 124: double-click whole-group 
 var last_click_ship_ms := 0
 var sync_launch_enabled := true
 var status_refresh_accum := 0.0
+var _audio_threat_accum: float = 0.0
+var _cached_live_msl_n: int = 0
+var _cached_threat_close: bool = false
+var _boot_initializing: bool = false
 var battle_end_pending := false
 var stand_down_resolve_until := -1.0
 var contact_manager = ContactManagerType.new()
@@ -898,7 +903,9 @@ func _ready() -> void:
 	strategic_state = StrategicStateType.new()
 	_sync_audio_volume_from_settings()
 	deployment_ops._restore_deploy()
+	_boot_initializing = true
 	_new_game()
+	_boot_initializing = false
 	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
 	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
@@ -1074,6 +1081,7 @@ func _new_game() -> void:
 	start_range = float(deploy.get("range", DEFAULT_START_RANGE))
 	battle_stakes = str(deploy.get("stakes", "ordinary"))
 	_build_fleet()
+	_prewarm_fleet_3d_models(fleet)
 	active_friendly_admiral = {}
 	active_hostile_admiral = {}
 	if campaign == null:
@@ -4272,22 +4280,60 @@ func _step_timed_effects(arr: Array, dt: float, max_age: float = -1.0) -> bool:
 	return true
 
 
+func _exit_tree() -> void:
+	if tactical_map_draw_ops != null:
+		tactical_map_draw_ops.shutdown()
+
+
+func _prewarm_fleet_3d_models(ships: Array) -> void:
+	if vector_vfx == null or vector_vfx.ship_3d_layer == null:
+		return
+	if GameSettingsType.ship_render_mode() != "roll3d":
+		return
+	var paths: Array = []
+	var seen: Dictionary = {}
+	for s_raw in ships:
+		var s: Dictionary = s_raw as Dictionary
+		if s.is_empty():
+			continue
+		var fac: String = ShipSpriteLibraryType.resolve_faction(s, _side_faction(_is_hostile(s)))
+		var data_d: Dictionary = s.get("data", {}) as Dictionary
+		var cid: String = str(data_d.get("id", s.get("class_id", "")))
+		var tier: String = ShipSpriteLibraryType.resolve_tier(s, _ship_tons(s), QShipOpsType.is_disguised(s))
+		var mp: String = ShipSpriteLibraryType.resolve_model_path(fac, tier, cid)
+		if mp != "" and not seen.has(mp):
+			seen[mp] = true
+			paths.append(mp)
+	if not paths.is_empty():
+		vector_vfx.ship_3d_layer.prewarm_models(paths)
+
+
 func _process(delta: float) -> void:
 	var overlay_blocks_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
 	if tactical_audio != null:
 		var in_tac_audio: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario" and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
-		var live_msl_n: int = 0
-		var threat_close: bool = false
-		if in_tac_audio:
+		_audio_threat_accum += delta
+		if not in_tac_audio:
+			_cached_live_msl_n = 0
+			_cached_threat_close = false
+		elif _audio_threat_accum >= 0.20:
+			_audio_threat_accum = 0.0
+			var live_msl_n_scan: int = 0
+			var threat_close_scan: bool = false
+			const THREAT_R2: float = 35.0 * 35.0
 			for m_a in missiles:
 				var ma: Dictionary = m_a as Dictionary
 				if bool(ma["dead"]):
 					continue
-				live_msl_n += 1
-				if not threat_close and _is_hostile_salvo(ma):
+				live_msl_n_scan += 1
+				if not threat_close_scan and _is_hostile_salvo(ma):
 					var mt: Dictionary = ma.get("target", {}) as Dictionary
-					if not mt.is_empty() and not _is_hostile(mt) and Vector2(ma["pos"]).distance_to(Vector2(mt.get("pos", Vector2.ZERO))) <= 35.0:
-						threat_close = true
+					if not mt.is_empty() and not _is_hostile(mt) and Vector2(ma["pos"]).distance_squared_to(Vector2(mt.get("pos", Vector2.ZERO))) <= THREAT_R2:
+						threat_close_scan = true
+			_cached_live_msl_n = live_msl_n_scan
+			_cached_threat_close = threat_close_scan
+		var live_msl_n: int = _cached_live_msl_n
+		var threat_close: bool = _cached_threat_close
 		var combat_heat: float = 0.0
 		if in_tac_audio and state == "exec":
 			combat_heat = 0.25
@@ -4318,41 +4364,20 @@ func _process(delta: float) -> void:
 		estimate_strip.visible = false
 	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open():
 		return
-	status_refresh_accum += delta
-	var status_interval := 0.25 if state == "exec" else 0.30
-	if status_refresh_accum >= status_interval:
-		status_refresh_accum = 0.0
-		_update_status()
+	if tactical_map_draw_ops != null:
+		tactical_map_draw_ops.poll_backdrop_bake()
+	if state == "exec":
+		status_refresh_accum += delta
+		if status_refresh_accum >= 0.25:
+			status_refresh_accum = 0.0
+			_update_status()
 	var need_fx_redraw := false
-	if _step_timed_effects(ew_burst_effects, delta):
-		need_fx_redraw = true
-	if _step_timed_effects(shimmer_effects, delta):
-		need_fx_redraw = true
-	if _step_timed_effects(explosion_effects, delta):
-		need_fx_redraw = true
 	if bridge_chatter != null and bridge_chatter.step_callouts(delta):
-		need_fx_redraw = true
-	if _step_timed_effects(beam_effects, delta):
-		need_fx_redraw = true
-	if _step_timed_effects(laser_head_effects, delta):
-		need_fx_redraw = true
-	if _step_timed_effects(ecm_effects, delta):
-		need_fx_redraw = true
-	if _step_timed_effects(pd_effects, delta):
 		need_fx_redraw = true
 	if need_fx_redraw:
 		queue_redraw()
-	light_show_ops._fx_step(delta)
 	if vector_vfx != null:
 		vector_vfx.step(delta, state == "exec")
-	if state == "exec" and showcase_director != null and showcase_director.is_active():
-		var sc_tick: String = showcase_director.tick_guidance(self, delta * sim_speed)
-		if sc_tick == "pause_beat":
-			state = "pause"
-			if showcase_overlay != null:
-				showcase_overlay.sync(showcase_director.status(), sim_speed)
-			_update_status()
-			queue_redraw()
 	# Build 325 (Pass C): Critically damped smooth tactical wheel zoom easing
 	if _zoom_target > 0.0 and absf(_zoom_target - zoom) > 0.001:
 		var old_z_e: float = zoom
@@ -4391,7 +4416,6 @@ func _process(delta: float) -> void:
 	if state != "exec":
 		return
 	var exec_dt := minf(delta, 0.1) * TIME_SCALE * sim_speed
-	_step_timed_effects(flash, exec_dt, 2.5)
 	var remaining := exec_dt
 	var frame_sim_start := Time.get_ticks_usec()
 	var steps_run := 0
@@ -4404,6 +4428,25 @@ func _process(delta: float) -> void:
 		perf_sim_ms = lerpf(perf_sim_ms, float(Time.get_ticks_usec() - step_start) / 1000.0, 0.1)
 		remaining -= dt
 		steps_run += 1
+	var actual_exec_dt: float = maxf(0.0, exec_dt - remaining)
+	if actual_exec_dt > 0.0:
+		var vfx_dt: float = actual_exec_dt / maxf(0.001, TIME_SCALE)
+		_step_timed_effects(flash, actual_exec_dt, 2.5)
+		_step_timed_effects(ew_burst_effects, vfx_dt)
+		_step_timed_effects(shimmer_effects, vfx_dt)
+		_step_timed_effects(explosion_effects, vfx_dt)
+		_step_timed_effects(beam_effects, vfx_dt)
+		_step_timed_effects(laser_head_effects, vfx_dt)
+		_step_timed_effects(ecm_effects, vfx_dt)
+		_step_timed_effects(pd_effects, vfx_dt)
+		light_show_ops._fx_step(vfx_dt)
+		if showcase_director != null and showcase_director.is_active():
+			var sc_tick: String = showcase_director.tick_guidance(self, vfx_dt)
+			if sc_tick == "pause_beat":
+				state = "pause"
+				if showcase_overlay != null:
+					showcase_overlay.sync(showcase_director.status(), sim_speed)
+				_update_status()
 	_flush_log()
 	queue_redraw()
 
@@ -4529,16 +4572,19 @@ func _side_faction(is_hostile_side: bool) -> String:
 func _assign_captains() -> void:
 	var f_fac := _side_faction(false)
 	var h_fac := _side_faction(true)
+	var captains_dirty := false
 	for s in friendlies:
 		var record: Dictionary = campaign.ship(wardroom_campaign_ops._campaign_key(s))
 		var cap: Dictionary = record.get("captain", {})
 		if cap.is_empty():
 			cap = {"name": CampaignStateType.random_name(f_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
 			record["captain"] = cap
+			captains_dirty = true
 			_log("%s: %s %s takes command (%s)." % [s["name"], _captain_rank(s, friendlies), cap["name"], OfficerPersonalityType.display_name(str(cap["personality"]))])
 		cap["casualty"] = ""
 		s["captain"] = cap
-	campaign.save()
+	if captains_dirty and not _boot_initializing:
+		campaign.save()
 	var enemy_flag := _side_decider(hostiles)
 	var enemy_flag_id := str(enemy_flag.get("id", ""))
 	for s in hostiles:
@@ -5564,7 +5610,7 @@ func _order_should_wait(q: Dictionary) -> bool:
 		return false
 	var shooter: Dictionary = _ship(str(q.get("shooter", "")))
 	var wait_target := _order_target(q)
-	if not bool(shooter["alive"]) or wait_target.is_empty():
+	if shooter.is_empty() or not bool(shooter.get("alive", false)) or wait_target.is_empty():
 		return false
 	var reserved: Array = q.get("launcher_ids", [])
 	var ready_bearing := 0
@@ -5584,8 +5630,8 @@ func _add_trail(who: String, pos: Vector2) -> void:
 		trails[who] = []
 	var t: Array = trails[who]
 	t.append(pos)
-	if t.size() > TRAIL_MAX:
-		t.remove_at(0)
+	if t.size() > TRAIL_MAX + 16:
+		trails[who] = t.slice(t.size() - TRAIL_MAX)
 
 
 # Build 75: missile drive trails. A powered salvo keeps its last MISSILE_TRAIL_MAX positions; once
@@ -5616,7 +5662,8 @@ func _run_queue() -> void:
 			if not bool(q.get("holding", false)):
 				q["holding"] = true
 				var hold_ship: Dictionary = _ship(str(q.get("shooter", "")))
-				_log("%s holds order #%d until its tubes bear on %s (fires by T+%.0f regardless)." % [hold_ship["name"], int(q.get("order_id", 0)), _shown_name(_order_target(q)), CYCLE_SECONDS])
+				if not hold_ship.is_empty():
+					_log("%s holds order #%d until its tubes bear on %s (fires by T+%.0f regardless)." % [str(hold_ship.get("name", "Ship")), int(q.get("order_id", 0)), _shown_name(_order_target(q)), CYCLE_SECONDS])
 			rest.append(q)
 		else:
 			firing.append(q)
@@ -6628,6 +6675,31 @@ func _ai_wedge(ai: Dictionary) -> void:
 # Build 96: standing orders ("engage", "screen", "standoff") for friendly ships.
 # Manual destinations and queued salvos always take priority.
 func _step_standing_orders() -> void:
+	# Pre-bucket screening escorts by ward ID and detected hostile salvos by target ID in O(F + M).
+	var escorts_by_ward: Dictionary = {}
+	var any_screen := false
+	for f_esc in friendlies:
+		var fe: Dictionary = f_esc
+		if not bool(fe.get("alive", false)) or str(fe.get("standing_order", "none")) != "screen":
+			continue
+		var fe_ward: Dictionary = _escort_partner(fe)
+		var fw_id: String = str(fe_ward.get("id", ""))
+		if fw_id != "":
+			if not escorts_by_ward.has(fw_id):
+				escorts_by_ward[fw_id] = []
+			(escorts_by_ward[fw_id] as Array).append(str(fe.get("id", "")))
+			any_screen = true
+	var salvos_by_ward: Dictionary = {}
+	if any_screen:
+		for m_item in missiles:
+			var ms_d: Dictionary = m_item
+			if bool(ms_d.get("dead", false)) or bool(ms_d.get("lost", false)) or not _is_hostile_salvo(ms_d) or not _detected(ms_d):
+				continue
+			var mt_id: String = str((ms_d.get("target", {}) as Dictionary).get("id", ""))
+			if escorts_by_ward.has(mt_id):
+				if not salvos_by_ward.has(mt_id):
+					salvos_by_ward[mt_id] = []
+				(salvos_by_ward[mt_id] as Array).append(ms_d)
 	for s in friendlies:
 		if not bool(s["alive"]) or bool(s.get("withdrawing", false)) or StealthType.active(s):
 			continue
@@ -6651,7 +6723,7 @@ func _step_standing_orders() -> void:
 							_order_wedge(s, ip_side)
 				# Build 277: Maintain automatic +1 EW Jamming Umbrella within 6 hexes of the screened consort.
 				var ward_pos: Vector2 = Vector2(ward["pos"])
-				if not SilentRunningType.is_silent(s) and Vector2(s["pos"]).distance_to(ward_pos) <= DefenseResolverType.EW_UMBRELLA_RANGE:
+				if not SilentRunningType.is_silent(s) and Vector2(s["pos"]).distance_squared_to(ward_pos) <= DefenseResolverType.EW_UMBRELLA_RANGE * DefenseResolverType.EW_UMBRELLA_RANGE:
 					if DefenseResolverType.ew_mode(s) == "passive":
 						s["ew_mode"] = "jamming"
 				if not s.has("dest"):
@@ -6659,33 +6731,21 @@ func _step_standing_orders() -> void:
 						_leave_formation(s)
 					var ward_id: String = str(ward.get("id", ""))
 					var toward: Vector2 = Vector2.ZERO
-					var best_salvo_d: float = INF
-					for m_item in missiles:
+					var best_salvo_d2: float = INF
+					for m_item in (salvos_by_ward.get(ward_id, []) as Array):
 						var ms_d: Dictionary = m_item
-						if bool(ms_d.get("dead", false)) or bool(ms_d.get("lost", false)) or not _is_hostile_salvo(ms_d) or not _detected(ms_d):
-							continue
-						if str((ms_d.get("target", {}) as Dictionary).get("id", "")) != ward_id:
-							continue
 						var m_vec: Vector2 = Vector2(ms_d["pos"]) - ward_pos
-						var m_len: float = m_vec.length()
-						if m_len > 0.05 and m_len < best_salvo_d:
-							best_salvo_d = m_len
-							toward = m_vec / m_len
+						var m_d2: float = m_vec.length_squared()
+						if m_d2 > 0.0025 and m_d2 < best_salvo_d2:
+							best_salvo_d2 = m_d2
+							toward = m_vec / sqrt(m_d2)
 					if toward == Vector2.ZERO:
 						var threat := _nearest_held(ward)
 						toward = (Vector2(threat["pos"]) - ward_pos).normalized() if not threat.is_empty() else Vector2.RIGHT.rotated(float(ward["facing"]))
 					# Fan out multiple escorts screening the same consort across a +/-26 deg arc.
-					var esc_idx: int = 0
-					var esc_count: int = 0
-					for f_other in friendlies:
-						var fo: Dictionary = f_other
-						if not bool(fo.get("alive", false)) or str(fo.get("standing_order", "none")) != "screen":
-							continue
-						var fo_ward: Dictionary = _escort_partner(fo)
-						if str(fo_ward.get("id", "")) == ward_id:
-							if str(fo.get("id", "")) == str(s.get("id", "")):
-								esc_idx = esc_count
-							esc_count += 1
+					var ward_escs: Array = escorts_by_ward.get(ward_id, []) as Array
+					var esc_count: int = ward_escs.size()
+					var esc_idx: int = maxi(0, ward_escs.find(str(s.get("id", ""))))
 					var fan_angle: float = (float(esc_idx) - float(maxi(1, esc_count) - 1) * 0.5) * deg_to_rad(26.0)
 					var station: Vector2 = ward_pos + toward.rotated(fan_angle) * 2.4
 					var desired: Vector2 = Vector2(ward["vel"]) + (station - Vector2(s["pos"])) * AI_ESCORT_GAIN

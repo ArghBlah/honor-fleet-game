@@ -419,11 +419,37 @@ func _draw_unclosed_sensor_los(g: Control, ship: Dictionary, mid_world: Vector2,
 			g.draw_arc(s_screen, r_px, cursor, TAU, tail_segs, arc_glow, 4.6, true)
 			g.draw_arc(s_screen, r_px, cursor, TAU, tail_segs, arc_col, 1.45, true)
 
-	# Crisp sensor perimeter label near top of ring
+	# Crisp sensor perimeter label near top of ring (routed through unified de-overlap solver)
+	var ov_preset: String = str(g.map_overlay.preset) if g.get("map_overlay") != null else "clean"
+	if ov_preset == "minimal":
+		return
 	var lbl_pt: Vector2 = s_screen + Vector2(8.0, -r_px - 5.0)
 	if view.has_point(lbl_pt):
 		var occ_note: String = "  [%d LOS SHADOWS]" % blocked_intervals.size() if not blocked_intervals.is_empty() else ""
-		g.draw_string(font, lbl_pt, "SENSOR LOS · %d hx%s" % [roundi(r_world), occ_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.85))
+		var los_txt: String = "SENSOR LOS · %d hx%s" % [roundi(r_world), occ_note]
+		var los_col := Color(arc_col.r, arc_col.g, arc_col.b, 0.88)
+		var frame_lbls_var = g.get("_frame_ship_labels")
+		if frame_lbls_var is Array:
+			var lsz: Vector2 = font.get_string_size(los_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+			var box_w: float = lsz.x + 10.0
+			(frame_lbls_var as Array).append({
+				"id": "sys:sensor_los",
+				"kind": "sensor_los",
+				"anchor": s_screen + Vector2(0.0, -r_px),
+				"ring": 4.0,
+				"pos": lbl_pt,
+				"alt_x": s_screen.x - box_w - 8.0,
+				"text": los_txt,
+				"w": box_w,
+				"h": 15.0,
+				"font_size": 10,
+				"color": los_col,
+				"priority": 30,
+				"droppable": true,
+				"max_disp": 64.0,
+			})
+		else:
+			g.draw_string(font, lbl_pt, los_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, los_col)
 
 
 static func _append_wrapped_interval(out: Array, a_lo: float, a_hi: float) -> void:

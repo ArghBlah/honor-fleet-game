@@ -5,7 +5,14 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 362 (**Build 362: Fix 3D Overthrust Engine Alignment & Remove Legacy 2D Hull-Breach Cutouts on 3D Hulls**; `BUILD_LABEL` in `scripts/playtest.gd` reads `362`).
+- Latest build: 363 (**Build 363: Engine Code Review Bug/Perf Pass + AAA Polish #1: Unified Tactical Label De-Overlap & Smart Zoom Declutter**; `BUILD_LABEL` in `scripts/playtest.gd` reads `363`).
+
+### Build 363 — Engine Code Review Bug/Perf Pass + AAA Polish #1 (Tactical Label De-Overlap & Smart Zoom Declutter)
+- **Senior Engine Code Review Fixes (23 files):** Resolved all 18 identified bug, stability, and 60 FPS Apple Silicon performance findings across combat, strategic, UI, audio, and shader scripts (including null/validity guards, floating-point safety, cached hot-path lookups, reduced per-frame allocations, and shader branch cleanup).
+- **AAA Polish #1 — Unified Tactical World-Space Label De-Overlap & Smart Zoom Declutter (`scripts/ui/map_overlay_config.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/scenarios/scenario_runtime.gd`, `scripts/ui/tactical_terrain_ops.gd`):**
+  - Upgraded `MapOverlayConfig.layout_non_overlapping_labels()` with alternate-side left/right flip (`alt_x`), safe viewport clamping (`bounds`), and priority-ordered crowd yielding (`droppable` + `max_disp`) for ambient tags.
+  - Routed all tactical world-space labels (ships, stations, nebulae/asteroids, `SENSOR LOS`, `INTEL EST. BEARING`, `FLAG AURA`, `JAM UMBRELLA`, formation cohesion, ghosts, hulks, and unidentified contacts) through one unified per-frame pass rendered on `label_overlay_canvas`, with bi-directional leader stems and compact-vs-expanded zoom/hover declutter for terrain modifiers.
+- **Guidance Update (`AGENTS.md`):** Added standing Dual-Mode Tactical Testing requirement (`10s WeGo` + `Continuous Pause-and-Order` thin Auto-Continue layer) for all future tactical features.
 
 ### Build 362 — Fix 3D Overthrust Engine Alignment & Legacy 2D Battle-Damage Cleanup
 - **Engine-Bell-Anchored 3D Overthrust Plumes (`scripts/ui/ship_3d_layer.gd`, `scripts/ui/vector_vfx.gd`):**

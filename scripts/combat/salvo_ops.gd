@@ -43,13 +43,19 @@ func _sample_missile_trails(dt: float) -> void:
 		if driving:
 			history.append(Vector2(m["pos"]))
 			times.append(now_t)
-			while history.size() > g.MISSILE_TRAIL_MAX:
-				history.remove_at(0)
-				times.remove_at(0)
+			var max_tr: int = int(g.MISSILE_TRAIL_MAX)
+			if history.size() > max_tr:
+				var drop_n: int = history.size() - max_tr
+				history = history.slice(drop_n)
+				times = times.slice(drop_n)
 		else:
-			while not times.is_empty() and (now_t - float(times[0])) >= trail_life:
-				history.remove_at(0)
-				times.remove_at(0)
+			var drop_off: int = 0
+			var t_sz: int = times.size()
+			while drop_off < t_sz and (now_t - float(times[drop_off])) >= trail_life:
+				drop_off += 1
+			if drop_off > 0:
+				history = history.slice(drop_off)
+				times = times.slice(drop_off)
 		m["trail"] = history
 		m["trail_times"] = times
 	var fading: Array = g.fading_missile_trails
@@ -59,9 +65,13 @@ func _sample_missile_trails(dt: float) -> void:
 			var fd: Dictionary = f_item
 			var f_pts: Array = fd.get("trail", [])
 			var f_ts: Array = fd.get("trail_times", [])
-			while not f_ts.is_empty() and (now_t - float(f_ts[0])) >= trail_life:
-				f_pts.remove_at(0)
-				f_ts.remove_at(0)
+			var f_drop: int = 0
+			var f_sz: int = f_ts.size()
+			while f_drop < f_sz and (now_t - float(f_ts[f_drop])) >= trail_life:
+				f_drop += 1
+			if f_drop > 0:
+				f_pts = f_pts.slice(f_drop)
+				f_ts = f_ts.slice(f_drop)
 			if f_pts.size() >= 2:
 				fd["trail"] = f_pts
 				fd["trail_times"] = f_ts
