@@ -5,7 +5,17 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 361 (**Build 361: 3D Tactical Polish — Procedural Battle Damage, Roll-Synced Wedge Bands & Stern Plumes**; `BUILD_LABEL` in `scripts/playtest.gd` reads `361`).
+- Latest build: 362 (**Build 362: Fix 3D Overthrust Engine Alignment & Remove Legacy 2D Hull-Breach Cutouts on 3D Hulls**; `BUILD_LABEL` in `scripts/playtest.gd` reads `362`).
+
+### Build 362 — Fix 3D Overthrust Engine Alignment & Legacy 2D Battle-Damage Cleanup
+- **Engine-Bell-Anchored 3D Overthrust Plumes (`scripts/ui/ship_3d_layer.gd`, `scripts/ui/vector_vfx.gd`):**
+  - Replaced the legacy 2D screen-space overthrust streaks on active 3D ships (which drew at `-0.90 * half_len` with clamped pixel offsets and drifted inside the aft hull when zoomed in close, since 3D `.glb` engine bells sit at `-1.10 * half_len`) by gating Section B of `VectorVfx.draw_neon_overlay()` via `is_3d_ships_active()` (kept intact for 2D/sprite fallback).
+  - Added `_compute_hull_min_x()` in `Ship3DLayer` to anchor each ship's `SternPlume` node flush at the exact aft engine-bell AABB (`-0.50` local X), with both crossed plume quads offset strictly aft (`-0.5 * quad.size.x`) so the hot nozzle base stays locked to the engine bells at every zoom level and roll angle.
+  - Updated `_apply_tactical_vfx()` so active `overthrust` always drives a vivid golden-amber-white superheated jet (`eff_thrust = maxf(thrust_frac, 1.0)`, `len_scale` up to `1.95`, `wid_scale` up to `1.45`) even during planning/zero-throttle frames.
+- **Clean 3D Object-Space Battle Damage (`scripts/ui/vector_vfx.gd`, `scripts/ui/ship_3d_layer.gd`):**
+  - Suppressed legacy 2D `draw_hull_breaches()` dark-void jagged crater polygons (which protruded outside slender 3D hulls into empty space) and Section D floating 2D breach flame/arc sticks whenever `is_3d_ships_active()` is true, while preserving UV-sliced breakup wreck chunks and trailing debris/embers.
+  - Calibrated `_damage_shader` 2-octave value noise thresholds (`scorch_thresh`, `breach_lvl` below 62% hull, `crit_lvl` below 35% hull) so 3D carbonized scorch, molten breaches, and electrical arcs conform strictly to the 3D hull surface and roll cleanly with damaged and struck ships.
+- Extended `tests/test_ship_3d_layer.gd` with Build 362 regression assertions (AABB stern anchor, aft quad extension, overthrust activation at zero nominal throttle, and `VectorVfx.is_3d_ships_active()` 2D-overlay gating) and verified via Godot 4.8 headless and `python3 tools/check_build.py`.
 
 ### Build 361 — 3D Tactical Polish (Procedural Battle Damage, Roll-Synced Wedge Bands & Stern Plumes)
 - Upgraded `scripts/ui/ship_3d_layer.gd` and wired live ship telemetry in `scripts/ui/tactical_map_draw_ops.gd` and `scripts/scenarios/scenario_runtime.gd`:

@@ -229,10 +229,43 @@ func _initialize() -> void:
 	assert(not (n_station.get_meta("vfx_wedge_top") as MeshInstance3D).visible, "Station wedge should be hidden")
 	assert(not (n_station.get_meta("vfx_plume_root") as Node3D).visible, "Station plume should be hidden")
 
+	# Build 362: Verify AABB-anchored stern plume geometry & overthrust ignition at zero throttle
+	var stern_x: float = float(n_healthy.get_meta("vfx_stern_x", 0.0))
+	assert(absf(stern_x - (-0.5)) < 0.02, "Expected vfx_stern_x near -0.50, got %f" % stern_x)
+	var h_plume_root: Node3D = n_healthy.get_meta("vfx_plume_root") as Node3D
+	assert(absf(h_plume_root.position.x - stern_x) < 0.001, "SternPlume root should anchor flush at vfx_stern_x")
+	assert(h_plume_root.get_child_count() == 2, "SternPlume should have 2 crossed plume planes")
+	var p_quad_a: MeshInstance3D = h_plume_root.get_child(0) as MeshInstance3D
+	assert(p_quad_a.position.x < -0.1, "Plume quad should extend strictly aft (-X) from stern anchor")
+
+	# Overthrust should light the stern plume in gold-white even when nominal thrust_frac is 0.0
+	vfx_layer.begin_frame(Vector2(1280.0, 720.0), Vector2(0.7, -0.5).normalized(), 43.0)
+	assert(vfx_layer.add_ship(test_model, Vector2(640.0, 360.0), 0.0, 90.0, 220.0, 1.0, 0.0, {
+		"dmg_seed": 1.25, "wedge_frac": 1.0, "thrust_frac": 0.0,
+		"is_hostile": false, "coasting": false, "overthrust": true,
+		"impeller_damaged": false, "is_dark": false, "is_station": false,
+	}), "Failed to add overthrust ship for Build 362 VFX test")
+	vfx_layer.commit_frame()
+	assert(h_plume_root.visible, "Overthrust should activate 3D stern plume even at zero nominal thrust_frac")
+	assert(h_plume_root.scale.x >= 1.5, "Overthrust plume should elongate aft, got scale.x=%f" % h_plume_root.scale.x)
+
+	# Verify VectorVfx suppresses legacy 2D overthrust/hull-breach overlays when 3D hulls are active
+	var VectorVfxType = load("res://scripts/ui/vector_vfx.gd")
+	var GameSettingsType = load("res://scripts/ui/game_settings.gd")
+	var vv = VectorVfxType.new()
+	vv.ship_3d_layer = vfx_layer
+	vfx_layer.visible = true
+	var prev_mode: String = GameSettingsType.ship_render_mode()
+	GameSettingsType.set_ship_render_mode("roll3d")
+	assert(vv.is_3d_ships_active(), "VectorVfx should detect active 3D ship layer in roll3d mode")
+	GameSettingsType.set_ship_render_mode("sprites")
+	assert(not vv.is_3d_ships_active(), "VectorVfx should allow 2D overlays when ship_render_mode is sprites")
+	GameSettingsType.set_ship_render_mode(prev_mode)
+
 	vfx_layer.clear_all()
 	vfx_layer.queue_free()
 
-	print("[test_ship_3d_layer] PASS: All 52/52 .glb models + roll-freeze + Astra SD + Gallery + Build 361 3D VFX verified.")
+	print("[test_ship_3d_layer] PASS: All 52/52 .glb models + roll-freeze + Astra SD + Gallery + Build 361/362 3D VFX verified.")
 	quit(0)
 
 

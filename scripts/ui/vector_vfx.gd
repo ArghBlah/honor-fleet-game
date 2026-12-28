@@ -8,6 +8,7 @@ const ShipBreakupVfxType = preload("res://scripts/combat/ship_breakup_vfx.gd")
 const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const ShipSpriteLayerType = preload("res://scripts/ui/ship_sprite_layer.gd")
 const Ship3DLayerType = preload("res://scripts/ui/ship_3d_layer.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SHOCKWAVE_SHADER = preload("res://shaders/shockwave_overlay.gdshader")
 
 const MAX_BREACHES_PER_SHIP := 14
@@ -853,7 +854,15 @@ func draw_warp_grid(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2,
 
 # ---------- 2. Persistent Hull Breaches ("Chunks Blown Out") on Ship Silhouettes ----------
 
+func is_3d_ships_active() -> bool:
+	# Build 362: 3D warships render object-space battle damage and engine-bell-anchored
+	# overthrust plumes directly on the .glb mesh; suppress legacy 2D screen-space overlays.
+	return GameSettingsType.ship_render_mode() == "roll3d" and ship_3d_layer != null and ship_3d_layer.visible
+
+
 func draw_hull_breaches(canvas: CanvasItem, ship: Dictionary, sc: Vector2, facing: float, half_len: float) -> void:
+	if is_3d_ships_active():
+		return
 	if half_len < 7.0:
 		return
 	var sid := str(ship.get("id", ""))
@@ -1161,42 +1170,46 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	if not msl_pts.is_empty():
 		canvas.draw_multiline_colors(msl_pts, msl_cols, 3.0)
 
-	# Build 352: Subtle engine & impeller-emitter anchored overthrust VFX (never overwhelms hull artwork)
-	for s in g.fleet:
-		if not bool(s["alive"]) or not bool(s.get("overthrust", false)):
-			continue
-		if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
-			continue
-		var sc: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
-		if not view.has_point(sc):
-			continue
-		var hl: float = float(g._ship_screen_half_length(s, px))
-		var fac_ot: float = float(s["facing"])
-		var fwd_ot := Vector2(cos(fac_ot), sin(fac_ot))
-		var rgt_ot := Vector2(-fwd_ot.y, fwd_ot.x)
-		var pulse := 0.86 + 0.14 * sin(float(g.game_time) * 14.0)
-		var aft_base: Vector2 = sc - fwd_ot * (hl * 0.90)
-		var plume_len: float = clampf(hl * 0.40, 5.5, 22.0) * pulse
-		var side_off: float = clampf(hl * 0.14, 1.5, 5.5)
-		var core_r: float = clampf(hl * 0.08, 1.3, 3.2)
-		var glow_col := Color(1.35 * hdr_boost, 0.88 * hdr_boost, 0.38 * hdr_boost, 0.24 * pulse)
-		var core_col := Color(1.55 * hdr_boost, 1.28 * hdr_boost, 0.78 * hdr_boost, 0.52 * pulse)
-		var ring_col := Color(1.25 * hdr_boost, 0.95 * hdr_boost, 0.48 * hdr_boost, 0.22 * pulse)
-		# Twin aft thruster exhaust streaks + slim centerline core strictly behind the stern
-		for sgn in [-1.0, 1.0]:
-			var p0: Vector2 = aft_base + rgt_ot * (side_off * float(sgn))
-			var p1: Vector2 = p0 - fwd_ot * (plume_len * 0.82)
-			canvas.draw_line(p0, p1, glow_col, clampf(hl * 0.11, 1.8, 4.2), true)
-			canvas.draw_line(p0, p0 - fwd_ot * (plume_len * 0.48), core_col, clampf(hl * 0.055, 1.0, 2.0), true)
-			canvas.draw_circle(p0, core_r * 0.72, core_col)
-		canvas.draw_line(aft_base, aft_base - fwd_ot * plume_len, glow_col, clampf(hl * 0.09, 1.5, 3.4), true)
-		canvas.draw_line(aft_base, aft_base - fwd_ot * (plume_len * 0.58), core_col, clampf(hl * 0.045, 0.9, 1.8), true)
-		canvas.draw_circle(aft_base, core_r, core_col)
-		# Subtle fore & aft impeller-ring emitter node accents
-		var tick_w: float = clampf(hl * 0.22, 2.2, 7.2)
-		for end_s in [-0.74, 0.74]:
-			var ec: Vector2 = sc + fwd_ot * (hl * float(end_s))
-			canvas.draw_line(ec - rgt_ot * tick_w, ec + rgt_ot * tick_w, ring_col, clampf(hl * 0.04, 1.0, 1.8), true)
+	# Build 362: Suppress legacy 2D overthrust streaks & 2D breach flames when 3D hulls are active.
+	var use_3d_ships: bool = is_3d_ships_active()
+
+	# Build 352: Subtle engine & impeller-emitter anchored overthrust VFX (2D/sprite fallback only)
+	if not use_3d_ships:
+		for s in g.fleet:
+			if not bool(s["alive"]) or not bool(s.get("overthrust", false)):
+				continue
+			if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
+				continue
+			var sc: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+			if not view.has_point(sc):
+				continue
+			var hl: float = float(g._ship_screen_half_length(s, px))
+			var fac_ot: float = float(s["facing"])
+			var fwd_ot := Vector2(cos(fac_ot), sin(fac_ot))
+			var rgt_ot := Vector2(-fwd_ot.y, fwd_ot.x)
+			var pulse := 0.86 + 0.14 * sin(float(g.game_time) * 14.0)
+			var aft_base: Vector2 = sc - fwd_ot * (hl * 0.90)
+			var plume_len: float = clampf(hl * 0.40, 5.5, 22.0) * pulse
+			var side_off: float = clampf(hl * 0.14, 1.5, 5.5)
+			var core_r: float = clampf(hl * 0.08, 1.3, 3.2)
+			var glow_col := Color(1.35 * hdr_boost, 0.88 * hdr_boost, 0.38 * hdr_boost, 0.24 * pulse)
+			var core_col := Color(1.55 * hdr_boost, 1.28 * hdr_boost, 0.78 * hdr_boost, 0.52 * pulse)
+			var ring_col := Color(1.25 * hdr_boost, 0.95 * hdr_boost, 0.48 * hdr_boost, 0.22 * pulse)
+			# Twin aft thruster exhaust streaks + slim centerline core strictly behind the stern
+			for sgn in [-1.0, 1.0]:
+				var p0: Vector2 = aft_base + rgt_ot * (side_off * float(sgn))
+				var p1: Vector2 = p0 - fwd_ot * (plume_len * 0.82)
+				canvas.draw_line(p0, p1, glow_col, clampf(hl * 0.11, 1.8, 4.2), true)
+				canvas.draw_line(p0, p0 - fwd_ot * (plume_len * 0.48), core_col, clampf(hl * 0.055, 1.0, 2.0), true)
+				canvas.draw_circle(p0, core_r * 0.72, core_col)
+			canvas.draw_line(aft_base, aft_base - fwd_ot * plume_len, glow_col, clampf(hl * 0.09, 1.5, 3.4), true)
+			canvas.draw_line(aft_base, aft_base - fwd_ot * (plume_len * 0.58), core_col, clampf(hl * 0.045, 0.9, 1.8), true)
+			canvas.draw_circle(aft_base, core_r, core_col)
+			# Subtle fore & aft impeller-ring emitter node accents
+			var tick_w: float = clampf(hl * 0.22, 2.2, 7.2)
+			for end_s in [-0.74, 0.74]:
+				var ec: Vector2 = sc + fwd_ot * (hl * float(end_s))
+				canvas.draw_line(ec - rgt_ot * tick_w, ec + rgt_ot * tick_w, ring_col, clampf(hl * 0.04, 1.0, 1.8), true)
 
 	# C. Additive HDR Light Show Rings & Sparks (true Geometry Wars neon!)
 	if not (g.fx_rings as Array).is_empty() or not (g.fx_sparks as Array).is_empty():
@@ -1271,41 +1284,42 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	# D. Active Hull Breach Flames, Electrical Arcs & Wreck Secondary Cook-Offs
 	var flame_pts := PackedVector2Array()
 	var flame_cols := PackedColorArray()
-	for sid in breaches_by_ship.keys():
-		var ship: Dictionary = g._ship(str(sid))
-		if ship.is_empty() or bool(ship.get("withdrawn", false)) or (not bool(ship["alive"]) and not bool(ship.get("struck", false))):
-			continue
-		if bool(g._is_hostile(ship)) and not bool(g._detected_ship(ship)):
-			continue
-		var sc: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
-		if not view.has_point(sc):
-			continue
-		var hl: float = float(g._ship_screen_half_length(ship, px))
-		if hl < 6.0:
-			continue
-		var facing := float(ship["facing"])
-		var cos_f := cos(facing)
-		var sin_f := sin(facing)
-		var svel := Vector2(ship["vel"])
-		var sweep := -svel.normalized() if svel.length_squared() > 0.01 else Vector2(-cos_f, -sin_f)
-		for b in breaches_by_ship[sid]:
-			var lpos := Vector2(b["local"])
-			var rot_l := Vector2(lpos.x * cos_f - lpos.y * sin_f, lpos.x * sin_f + lpos.y * cos_f)
-			var bp := sc + rot_l * hl
-			var anim_t: float = float(g.game_time)
-			var flick := 0.65 + 0.35 * sin(anim_t * 24.0 + float(b["phase"]))
-			var flen := clampf(hl * 0.24 * float(b["fire"]) * flick, 3.0, 22.0)
-			var ldir: Vector2 = rot_l.normalized() if rot_l.length_squared() > 0.0001 else Vector2(cos_f, sin_f)
-			var fdir := (sweep * 0.7 + ldir * 0.5).normalized()
-			flame_pts.append(bp)
-			flame_pts.append(bp + fdir * flen)
-			flame_cols.append(Color(2.2 * hdr_boost, 0.95 * hdr_boost, 0.22 * hdr_boost, 0.85 * flick))
-			# Intermittent blue-white electrical arcs along damaged bulkheads
-			if sin(anim_t * 31.0 + float(b["phase"]) * 3.0) > 0.86:
-				var arc_end := bp + Vector2.from_angle(float(b["phase"]) + anim_t * 9.0) * (flen * 0.85)
+	if not use_3d_ships:
+		for sid in breaches_by_ship.keys():
+			var ship: Dictionary = g._ship(str(sid))
+			if ship.is_empty() or bool(ship.get("withdrawn", false)) or (not bool(ship["alive"]) and not bool(ship.get("struck", false))):
+				continue
+			if bool(g._is_hostile(ship)) and not bool(g._detected_ship(ship)):
+				continue
+			var sc: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
+			if not view.has_point(sc):
+				continue
+			var hl: float = float(g._ship_screen_half_length(ship, px))
+			if hl < 6.0:
+				continue
+			var facing := float(ship["facing"])
+			var cos_f := cos(facing)
+			var sin_f := sin(facing)
+			var svel := Vector2(ship["vel"])
+			var sweep := -svel.normalized() if svel.length_squared() > 0.01 else Vector2(-cos_f, -sin_f)
+			for b in breaches_by_ship[sid]:
+				var lpos := Vector2(b["local"])
+				var rot_l := Vector2(lpos.x * cos_f - lpos.y * sin_f, lpos.x * sin_f + lpos.y * cos_f)
+				var bp := sc + rot_l * hl
+				var anim_t: float = float(g.game_time)
+				var flick := 0.65 + 0.35 * sin(anim_t * 24.0 + float(b["phase"]))
+				var flen := clampf(hl * 0.24 * float(b["fire"]) * flick, 3.0, 22.0)
+				var ldir: Vector2 = rot_l.normalized() if rot_l.length_squared() > 0.0001 else Vector2(cos_f, sin_f)
+				var fdir := (sweep * 0.7 + ldir * 0.5).normalized()
 				flame_pts.append(bp)
-				flame_pts.append(arc_end)
-				flame_cols.append(Color(0.8 * hdr_boost, 1.8 * hdr_boost, 2.6 * hdr_boost, 0.9))
+				flame_pts.append(bp + fdir * flen)
+				flame_cols.append(Color(2.2 * hdr_boost, 0.95 * hdr_boost, 0.22 * hdr_boost, 0.85 * flick))
+				# Intermittent blue-white electrical arcs along damaged bulkheads
+				if sin(anim_t * 31.0 + float(b["phase"]) * 3.0) > 0.86:
+					var arc_end := bp + Vector2.from_angle(float(b["phase"]) + anim_t * 9.0) * (flen * 0.85)
+					flame_pts.append(bp)
+					flame_pts.append(arc_end)
+					flame_cols.append(Color(0.8 * hdr_boost, 1.8 * hdr_boost, 2.6 * hdr_boost, 0.9))
 
 	# Glowing molten torn seams & secondary micro-explosions on UV-sliced textured wreck chunks
 	if breakup_vfx != null and not breakup_vfx.wreck_chunks.is_empty():

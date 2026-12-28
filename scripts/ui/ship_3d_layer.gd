@@ -192,37 +192,37 @@ void fragment() {
 		float n2 = vnoise(p * 2.35 + vec3(4.1, 1.7, 2.9));
 		float blotch = n1 * 0.65 + n2 * 0.35;
 
-		// Carbonized scorch patches
-		float scorch_thresh = mix(0.76, 0.34, dmg);
-		float scorch = smoothstep(scorch_thresh, scorch_thresh + 0.14, blotch);
+		// Carbonized scorch patches (calibrated for 2-octave value noise distribution)
+		float scorch_thresh = mix(0.66, 0.38, dmg);
+		float scorch = smoothstep(scorch_thresh, scorch_thresh + 0.11, blotch);
 		if (scorch > 0.01) {
-			vec3 scorch_col = vec3(0.06, 0.04, 0.035);
-			float sa = scorch * (0.28 + 0.56 * dmg);
+			vec3 scorch_col = vec3(0.045, 0.035, 0.032);
+			float sa = scorch * (0.36 + 0.56 * dmg);
 			col = mix(col, scorch_col, clamp(sa, 0.0, 1.0));
 			alpha = max(alpha, sa);
 		}
 
-		// Smoldering molten breach cores (hull < 58%)
-		float breach_lvl = clamp((0.58 - hull_frac) / 0.58, 0.0, 1.0);
+		// Smoldering molten breach cores (hull < 62%)
+		float breach_lvl = clamp((0.62 - hull_frac) / 0.62, 0.0, 1.0);
 		if (breach_lvl > 0.01) {
-			float b_thresh = mix(0.84, 0.64, breach_lvl);
-			float breach = smoothstep(b_thresh, b_thresh + 0.09, blotch);
-			float pulse = 0.72 + 0.28 * sin(sim_time * 4.5 + n1 * 18.0 + dmg_seed);
+			float b_thresh = mix(0.69, 0.54, breach_lvl);
+			float breach = smoothstep(b_thresh, b_thresh + 0.08, blotch);
+			float pulse = 0.74 + 0.26 * sin(sim_time * 4.5 + n1 * 18.0 + dmg_seed);
 			if (breach > 0.01) {
-				vec3 ember = mix(vec3(0.95, 0.26, 0.04), vec3(1.0, 0.72, 0.22), breach) * pulse * 1.65;
-				float ba = breach * (0.48 + 0.45 * breach_lvl);
+				vec3 ember = mix(vec3(0.95, 0.26, 0.04), vec3(1.0, 0.76, 0.24), breach) * pulse * 1.75;
+				float ba = breach * (0.55 + 0.40 * breach_lvl);
 				col = mix(col, ember, clamp(ba, 0.0, 1.0));
 				alpha = max(alpha, ba);
 			}
 		}
 
-		// Intermittent cyan-white electrical arcing on critically crippled hulls (hull < 30%)
-		float crit_lvl = clamp((0.30 - hull_frac) / 0.30, 0.0, 1.0);
+		// Intermittent cyan-white electrical arcing on critically crippled hulls (hull < 35%)
+		float crit_lvl = clamp((0.35 - hull_frac) / 0.35, 0.0, 1.0);
 		if (crit_lvl > 0.01) {
 			float t_step = floor(sim_time * 9.0 + dmg_seed * 4.0);
 			float arc_n = vnoise(v_obj_pos * 19.0 + vec3(t_step * 2.3, t_step * 1.1, dmg_seed));
-			float burst_gate = step(0.68, fract(sin(t_step * 12.9898 + dmg_seed) * 43758.5453));
-			float spark = smoothstep(0.80, 0.90, arc_n) * burst_gate * crit_lvl;
+			float burst_gate = step(0.65, fract(sin(t_step * 12.9898 + dmg_seed) * 43758.5453));
+			float spark = smoothstep(0.74, 0.85, arc_n) * burst_gate * crit_lvl;
 			if (spark > 0.01) {
 				col = mix(col, vec3(0.70, 0.93, 1.0) * 2.1, clamp(spark, 0.0, 1.0));
 				alpha = max(alpha, spark * 0.92);
@@ -275,21 +275,22 @@ uniform float flicker_amt = 0.0;
 uniform float plume_seed = 0.0;
 
 void fragment() {
-	// UV.x = 1.0 at stern nozzle, 0.0 at aft plume tip
+	// UV.x = 1.0 flush at stern engine bells, 0.0 at aft plume tip
 	float along = clamp(UV.x, 0.0, 1.0);
 	float cross_d = abs(UV.y * 2.0 - 1.0);
-	float width_lim = mix(0.18, 0.85, pow(along, 0.65));
+	float width_lim = mix(0.14, 0.88, pow(along, 0.60));
 	float core = smoothstep(width_lim, 0.0, cross_d);
-	float tail = pow(along, 1.35) * smoothstep(1.0, 0.92, along);
+	float tail = pow(along, 1.20) * smoothstep(1.0, 0.975, along);
+	float wave = 0.90 + 0.10 * sin(along * 18.0 + sim_time * 16.0 + plume_seed);
 	float flick = 1.0;
 	if (flicker_amt > 0.01) {
 		float h = fract(sin(floor(sim_time * 14.0 + plume_seed * 7.0) * 78.233 + plume_seed) * 43758.5453);
 		flick = mix(1.0, 0.22 + 0.78 * step(0.32, h), flicker_amt);
 	}
-	float a = core * tail * flick * plume_color.a;
-	vec3 hot_core = mix(plume_color.rgb, vec3(1.0, 0.98, 0.92), core * along * 0.65);
-	ALBEDO = hot_core * (1.1 + 0.4 * along);
-	ALPHA = clamp(a, 0.0, 0.90);
+	float a = core * tail * wave * flick * plume_color.a;
+	vec3 hot_core = mix(plume_color.rgb, vec3(1.0, 0.98, 0.92), core * along * 0.72);
+	ALBEDO = hot_core * (1.35 + 0.65 * along);
+	ALPHA = clamp(a, 0.0, 0.94);
 }
 """
 	if _wedge_quad == null:
@@ -297,7 +298,7 @@ void fragment() {
 		_wedge_quad.size = Vector2(0.88, 0.24)
 	if _plume_quad == null:
 		_plume_quad = QuadMesh.new()
-		_plume_quad.size = Vector2(0.32, 0.13)
+		_plume_quad.size = Vector2(0.36, 0.14)
 
 
 func _load_prototype(model_path: String) -> Node3D:
@@ -361,24 +362,29 @@ func _attach_vfx_children(clone: Node3D) -> void:
 	var plume_mat := ShaderMaterial.new()
 	plume_mat.shader = _plume_shader
 
+	# Build 362: Anchor SternPlume directly to the model's exact local-space aft engine bound
+	# so UV.x = 1.0 stays flush against the engine nozzles at every zoom level, thrust, and roll.
+	var stern_x: float = _compute_hull_min_x(clone, hull_meshes)
+	var half_plume_x: float = _plume_quad.size.x * 0.5
+
 	# Crossed stern plume quads so the thruster glow reads cleanly at every longitudinal roll angle
 	var plume_root := Node3D.new()
 	plume_root.name = "SternPlume"
-	plume_root.position = Vector3(-0.56, 0.0, 0.0)
+	plume_root.position = Vector3(stern_x, 0.0, 0.0)
 	plume_root.visible = false
 	vfx_holder.add_child(plume_root)
 
 	var p_h := MeshInstance3D.new()
 	p_h.mesh = _plume_quad
 	p_h.material_override = plume_mat
-	p_h.position = Vector3(-0.14, 0.0, 0.0)
+	p_h.position = Vector3(-half_plume_x, 0.0, 0.0)
 	p_h.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 	plume_root.add_child(p_h)
 
 	var p_v := MeshInstance3D.new()
 	p_v.mesh = _plume_quad
 	p_v.material_override = plume_mat
-	p_v.position = Vector3(-0.14, 0.0, 0.0)
+	p_v.position = Vector3(-half_plume_x, 0.0, 0.0)
 	plume_root.add_child(p_v)
 
 	clone.set_meta("vfx_wedge_top", w_top)
@@ -386,6 +392,7 @@ func _attach_vfx_children(clone: Node3D) -> void:
 	clone.set_meta("vfx_wedge_mat", wedge_mat)
 	clone.set_meta("vfx_plume_root", plume_root)
 	clone.set_meta("vfx_plume_mat", plume_mat)
+	clone.set_meta("vfx_stern_x", stern_x)
 
 
 func _collect_hull_meshes_recursive(n: Node, out: Array[MeshInstance3D]) -> void:
@@ -393,6 +400,28 @@ func _collect_hull_meshes_recursive(n: Node, out: Array[MeshInstance3D]) -> void
 		out.append(n as MeshInstance3D)
 	for ch in n.get_children():
 		_collect_hull_meshes_recursive(ch, out)
+
+
+func _compute_hull_min_x(root: Node3D, hull_meshes: Array[MeshInstance3D]) -> float:
+	var min_x: float = INF
+	for m in hull_meshes:
+		if m == null or m.mesh == null:
+			continue
+		var aabb: AABB = m.mesh.get_aabb()
+		# Walk local transform chain up to root (works even before entering SceneTree)
+		var xf := Transform3D.IDENTITY
+		var cur: Node = m
+		while cur != null and cur != root:
+			if cur is Node3D:
+				xf = (cur as Node3D).transform * xf
+			cur = cur.get_parent()
+		for ci in range(8):
+			var pt: Vector3 = xf * aabb.get_endpoint(ci)
+			if pt.x < min_x:
+				min_x = pt.x
+	if is_inf(min_x) or min_x > -0.1:
+		return -0.50
+	return min_x
 
 
 func _acquire_instance(model_path: String) -> Node3D:
@@ -524,20 +553,21 @@ func _apply_tactical_vfx(root: Node3D, hull_frac: float, hit_flash: float, vfx: 
 			w_mat.set_shader_parameter("sim_time", _sim_time)
 			w_mat.set_shader_parameter("shimmer_seed", dmg_seed)
 
-	# 3. 3D Stern Thruster Plume (scales with thrust, warms on overthrust, flickers when crippled)
+	# 3. 3D Stern Thruster Plume (scales with thrust, surges golden-white on overthrust, flickers when crippled)
 	var plume_root: Node3D = root.get_meta("vfx_plume_root", null) as Node3D
 	var plume_mat: ShaderMaterial = root.get_meta("vfx_plume_mat", null) as ShaderMaterial
 	if plume_root != null and plume_mat != null:
-		var show_plume: bool = (not is_station) and (not coasting) and (stealth_dim <= 0.01) and (thrust_frac > 0.04)
+		var eff_thrust: float = maxf(thrust_frac, 1.0) if overthrust else thrust_frac
+		var show_plume: bool = (not is_station) and (not coasting) and (stealth_dim <= 0.01) and (eff_thrust > 0.04)
 		plume_root.visible = show_plume
 		if show_plume:
-			var len_scale: float = clampf(0.45 + thrust_frac * 0.85 + (0.28 if overthrust else 0.0), 0.40, 1.75)
-			var wid_scale: float = clampf(0.75 + thrust_frac * 0.35 + (0.15 if overthrust else 0.0), 0.70, 1.35)
+			var len_scale: float = clampf(0.45 + eff_thrust * 0.85 + (0.42 if overthrust else 0.0), 0.40, 1.95)
+			var wid_scale: float = clampf(0.75 + eff_thrust * 0.35 + (0.22 if overthrust else 0.0), 0.70, 1.45)
 			plume_root.scale = Vector3(len_scale, wid_scale, wid_scale)
-			var p_alpha: float = clampf(0.38 + thrust_frac * 0.42, 0.35, 0.88)
+			var p_alpha: float = clampf(0.42 + eff_thrust * 0.44, 0.38, 0.90)
 			var p_col: Color = Color(1.0, 0.56, 0.28, p_alpha) if is_hostile else Color(0.42, 0.88, 1.0, p_alpha)
 			if overthrust:
-				p_col = Color(1.0, 0.78, 0.38, minf(0.92, p_alpha * 1.12))
+				p_col = Color(1.0, 0.80, 0.36, minf(0.96, p_alpha * 1.18))
 			var flick: float = 0.0
 			if impeller_damaged or hull_frac < 0.35:
 				flick = clampf(0.45 + (0.35 - minf(hull_frac, 0.35)) * 1.5, 0.45, 1.0)
