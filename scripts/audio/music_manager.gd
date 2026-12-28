@@ -55,16 +55,23 @@ func setup() -> void:
 	sync_volume_from_settings()
 	if g == null:
 		return
+	var music_bus: StringName = &"Music" if AudioServer.get_bus_index("Music") >= 0 else &"Master"
 	if _deck_a == null:
 		_deck_a = AudioStreamPlayer.new()
 		_deck_a.name = "MusicDeckA"
+		_deck_a.bus = music_bus
 		_deck_a.volume_db = -80.0
 		g.add_child(_deck_a)
+	else:
+		_deck_a.bus = music_bus
 	if _deck_b == null:
 		_deck_b = AudioStreamPlayer.new()
 		_deck_b.name = "MusicDeckB"
+		_deck_b.bus = music_bus
 		_deck_b.volume_db = -80.0
 		g.add_child(_deck_b)
+	else:
+		_deck_b.bus = music_bus
 
 
 static func format_time(sec: float) -> String:

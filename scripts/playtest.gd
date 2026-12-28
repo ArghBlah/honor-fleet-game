@@ -241,7 +241,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "363"
+const BUILD_LABEL := "364"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4349,6 +4349,9 @@ func _process(delta: float) -> void:
 		var in_strat_audio: bool = (strategic_ui != null and strategic_ui.visible) and not (main_menu_ui != null and main_menu_ui.visible) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
 		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta, in_strat_audio)
 		tactical_audio.step_cic_chatter(delta, in_tac_audio, state == "exec", live_msl_n)
+		var in_battle_mix: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario"
+		var tac_paused_mix: bool = (state != "exec") or PauseMenuOverlayType.is_open()
+		tactical_audio.step_mix(delta, tac_paused_mix, in_battle_mix)
 	if music_manager != null:
 		var music_ctx: String = "intro"
 		if main_menu_ui != null and main_menu_ui.visible:

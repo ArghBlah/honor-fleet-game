@@ -5,7 +5,12 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 363 (**Build 363: Engine Code Review Bug/Perf Pass + AAA Polish #1: Unified Tactical Label De-Overlap & Smart Zoom Declutter**; `BUILD_LABEL` in `scripts/playtest.gd` reads `363`).
+- Latest build: 364 (**Build 364: AAA Polish #2 — Audio Bus Architecture, Stereo Panning, Dynamic Ducking & Pause Low-Pass Filter**; `BUILD_LABEL` in `scripts/playtest.gd` reads `364`).
+
+### Build 364 — AAA Polish #2: Audio Bus Architecture, Stereo Panning, Dynamic Ducking & Pause Low-Pass Filter
+- **7-Bus Audio Architecture (`scripts/audio/tactical_audio.gd`, `scripts/audio/music_manager.gd`):** Added idempotent `TacticalAudio.ensure_audio_buses()` configuring `Master` (soft-clip `AudioEffectLimiter`), `Music` (pause LPF), `SFX_Weapons` (glue `AudioEffectCompressor` + pause LPF), `SFX_Explosions` (pause LPF), `SFX_UI` (always crisp), `Ambience` (pause LPF), and `Radio` (always crisp), and routed `MusicManager` decks directly to `Music`.
+- **Stereo Panning for World-Space Combat (`scripts/audio/tactical_audio.gd`):** Added a centered `AudioListener2D` and 14-voice `AudioStreamPlayer2D` spatial pool (`panning_strength = 1.25`) so world-space weapon fire, impacts, and explosions pan smoothly left-to-right across the tactical screen while preserving zoom/off-screen gain curves.
+- **Dynamic Ducking & Tactical Pause Low-Pass Filter (`scripts/audio/tactical_audio.gd`, `scripts/playtest.gd`):** Wired `step_mix(delta, is_paused, in_battle)` in `playtest._process()` to smoothly sweep LPF cutoffs (`20.5 kHz → 1250 Hz` Music, `1650 Hz` Weapons/Explosions, `850 Hz` Ambience) when paused in battle or in the pause menu, while dynamically ducking `Music` and `SFX_Weapons` during capital ship explosions and active CIC radio chatter.
 
 ### Build 363 — Engine Code Review Bug/Perf Pass + AAA Polish #1 (Tactical Label De-Overlap & Smart Zoom Declutter)
 - **Senior Engine Code Review Fixes (23 files):** Resolved all 18 identified bug, stability, and 60 FPS Apple Silicon performance findings across combat, strategic, UI, audio, and shader scripts (including null/validity guards, floating-point safety, cached hot-path lookups, reduced per-frame allocations, and shader branch cleanup).

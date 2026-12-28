@@ -163,6 +163,16 @@ const PRIORITIES := {
 	"missile_disarm": 1,
 }
 
+const BUS_MASTER := "Master"
+const BUS_MUSIC := "Music"
+const BUS_SFX_WEAPONS := "SFX_Weapons"
+const BUS_SFX_EXPLOSIONS := "SFX_Explosions"
+const BUS_SFX_UI := "SFX_UI"
+const BUS_AMBIENCE := "Ambience"
+const BUS_RADIO := "Radio"
+
+const SPATIAL_POOL_SIZE := 14
+
 var g: Control
 var enabled := true
 var master_volume := 0.85
@@ -171,6 +181,8 @@ var chatter_volume := 0.80
 var streams: Dictionary = {}
 var _voice_cache: Dictionary = {}
 var players: Array = []
+var spatial_players: Array = []
+var _audio_listener: AudioListener2D = null
 var ambient_player: AudioStreamPlayer = null
 var _ambient_stream: AudioStreamWAV = null
 var _ambient_active: bool = false
@@ -185,12 +197,115 @@ var _last_chatter_tier: String = ""
 var _last_chatter_idx: Dictionary = {}
 var voice_priority := PackedInt32Array()
 var voice_started_ms := PackedInt64Array()
+var spatial_priority := PackedInt32Array()
+var spatial_started_ms := PackedInt64Array()
 var last_played_ms: Dictionary = {}
 var rng := RandomNumberGenerator.new()
+var _pause_lpf_blend: float = 0.0
+var _explosion_duck: float = 0.0
+var _radio_duck: float = 0.0
+var _radio_voice_player: AudioStreamPlayer = null
 
 
 static func priority_of(kind: String) -> int:
 	return int(PRIORITIES.get(kind, 1))
+
+
+static func bus_for_kind(kind: String) -> String:
+	if kind.begins_with("comms_"):
+		return BUS_RADIO
+	match kind:
+		"ship_explode", "ship_breakup", "hull_impact", "cookoff", "qship_unmask":
+			return BUS_SFX_EXPLOSIONS
+		"ui_commit", "ui_click", "sensor_ping", "flag_signal", "contact_alert", "incoming_alarm", "surrender_chime", "missile_disarm":
+			return BUS_SFX_UI
+		_:
+			return BUS_SFX_WEAPONS
+
+
+static func compute_lpf_cutoff_hz(blend: float, min_hz: float, max_hz: float = 20500.0) -> float:
+	var b: float = clampf(blend, 0.0, 1.0)
+	var lo: float = maxf(120.0, min_hz)
+	var hi: float = maxf(lo + 1.0, max_hz)
+	return lo * pow(hi / lo, 1.0 - b)
+
+
+static func _ensure_bus(bus_name: String, send_to: String = BUS_MASTER) -> int:
+	var idx: int = AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		idx = AudioServer.bus_count
+		AudioServer.add_bus(idx)
+		AudioServer.set_bus_name(idx, bus_name)
+		AudioServer.set_bus_send(idx, send_to)
+	return idx
+
+
+static func _ensure_bus_lpf(bus_idx: int) -> AudioEffectLowPassFilter:
+	if bus_idx < 0:
+		return null
+	var cnt: int = AudioServer.get_bus_effect_count(bus_idx)
+	for ei in range(cnt):
+		var eff: AudioEffect = AudioServer.get_bus_effect(bus_idx, ei)
+		if eff is AudioEffectLowPassFilter:
+			return eff as AudioEffectLowPassFilter
+	var lpf := AudioEffectLowPassFilter.new()
+	lpf.cutoff_hz = 20500.0
+	lpf.resonance = 0.55
+	AudioServer.add_bus_effect(bus_idx, lpf)
+	AudioServer.set_bus_effect_enabled(bus_idx, AudioServer.get_bus_effect_count(bus_idx) - 1, false)
+	return lpf
+
+
+static func _set_bus_lpf_state(bus_name: String, active: bool, cutoff_hz: float) -> void:
+	var idx: int = AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return
+	var cnt: int = AudioServer.get_bus_effect_count(idx)
+	for ei in range(cnt):
+		var eff: AudioEffect = AudioServer.get_bus_effect(idx, ei)
+		if eff is AudioEffectLowPassFilter:
+			(eff as AudioEffectLowPassFilter).cutoff_hz = cutoff_hz
+			AudioServer.set_bus_effect_enabled(idx, ei, active)
+			return
+
+
+static func ensure_audio_buses() -> void:
+	var master_idx: int = AudioServer.get_bus_index(BUS_MASTER)
+	if master_idx >= 0:
+		var has_lim: bool = false
+		for ei in range(AudioServer.get_bus_effect_count(master_idx)):
+			if AudioServer.get_bus_effect(master_idx, ei) is AudioEffectLimiter:
+				has_lim = true
+				break
+		if not has_lim:
+			var lim := AudioEffectLimiter.new()
+			lim.ceiling_db = -0.5
+			lim.threshold_db = -1.5
+			lim.soft_clip_db = 2.0
+			AudioServer.add_bus_effect(master_idx, lim)
+	var music_idx: int = _ensure_bus(BUS_MUSIC, BUS_MASTER)
+	_ensure_bus_lpf(music_idx)
+	var wpn_idx: int = _ensure_bus(BUS_SFX_WEAPONS, BUS_MASTER)
+	if wpn_idx >= 0:
+		var has_comp: bool = false
+		for ei in range(AudioServer.get_bus_effect_count(wpn_idx)):
+			if AudioServer.get_bus_effect(wpn_idx, ei) is AudioEffectCompressor:
+				has_comp = true
+				break
+		if not has_comp:
+			var comp := AudioEffectCompressor.new()
+			comp.threshold = -10.0
+			comp.ratio = 3.0
+			comp.attack_us = 15.0
+			comp.release_ms = 140.0
+			AudioServer.add_bus_effect(wpn_idx, comp)
+	_ensure_bus_lpf(wpn_idx)
+	var exp_idx: int = _ensure_bus(BUS_SFX_EXPLOSIONS, BUS_MASTER)
+	_ensure_bus_lpf(exp_idx)
+	_ensure_bus(BUS_SFX_UI, BUS_MASTER)
+	var amb_idx: int = _ensure_bus(BUS_AMBIENCE, BUS_MASTER)
+	_ensure_bus_lpf(amb_idx)
+	_ensure_bus(BUS_RADIO, BUS_MASTER)
 
 
 func _init(host: Control = null) -> void:
@@ -207,9 +322,16 @@ func _eff_chatter() -> float:
 
 
 func setup() -> void:
+	ensure_audio_buses()
 	sync_volumes_from_settings()
 	if g == null:
 		return
+	if _audio_listener == null:
+		_audio_listener = AudioListener2D.new()
+		_audio_listener.name = "TacticalAudioListener"
+		_audio_listener.position = g.size * 0.5
+		g.add_child(_audio_listener)
+		_audio_listener.make_current()
 	if streams.is_empty():
 		for kind in SOUND_KINDS:
 			streams[kind] = synth_clip(str(kind))
@@ -218,14 +340,29 @@ func setup() -> void:
 		voice_started_ms.resize(VOICE_POOL_SIZE)
 		for i in range(VOICE_POOL_SIZE):
 			var p := AudioStreamPlayer.new()
+			p.bus = StringName(BUS_SFX_UI)
 			g.add_child(p)
 			players.append(p)
 			voice_priority[i] = 0
 			voice_started_ms[i] = 0
+	if spatial_players.is_empty():
+		spatial_priority.resize(SPATIAL_POOL_SIZE)
+		spatial_started_ms.resize(SPATIAL_POOL_SIZE)
+		for i in range(SPATIAL_POOL_SIZE):
+			var sp := AudioStreamPlayer2D.new()
+			sp.bus = StringName(BUS_SFX_WEAPONS)
+			sp.attenuation = 0.0
+			sp.panning_strength = 1.25
+			sp.max_distance = 3200.0
+			g.add_child(sp)
+			spatial_players.append(sp)
+			spatial_priority[i] = 0
+			spatial_started_ms[i] = 0
 	if ambient_player == null:
 		_ambient_stream = synth_ambient_cic()
 		ambient_player = AudioStreamPlayer.new()
 		ambient_player.name = "CicAmbientPlayer"
+		ambient_player.bus = StringName(BUS_AMBIENCE)
 		ambient_player.stream = _ambient_stream
 		g.add_child(ambient_player)
 	if chatter_bg_player == null:
@@ -239,6 +376,7 @@ func setup() -> void:
 			_chatter_clips[tier_k] = list_c
 		chatter_bg_player = AudioStreamPlayer.new()
 		chatter_bg_player.name = "CicChatterBgPlayer"
+		chatter_bg_player.bus = StringName(BUS_RADIO)
 		g.add_child(chatter_bg_player)
 
 
@@ -383,6 +521,37 @@ func set_master_volume(v: float) -> void:
 			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
 
 
+func step_mix(delta: float, is_paused: bool, in_battle: bool) -> void:
+	if g != null and _audio_listener != null:
+		_audio_listener.position = g.size * 0.5
+	var target_pause: float = 1.0 if (in_battle and is_paused) else 0.0
+	_pause_lpf_blend = lerpf(_pause_lpf_blend, target_pause, minf(1.0, delta * 6.5))
+	if absf(_pause_lpf_blend - target_pause) < 0.004:
+		_pause_lpf_blend = target_pause
+	var lpf_on: bool = _pause_lpf_blend > 0.01
+	_set_bus_lpf_state(BUS_MUSIC, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1250.0))
+	_set_bus_lpf_state(BUS_SFX_WEAPONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
+	_set_bus_lpf_state(BUS_SFX_EXPLOSIONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
+	_set_bus_lpf_state(BUS_AMBIENCE, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 850.0))
+	# Dynamic ducking: capital explosions punch through the mix; active CIC radio ducks music & weapons.
+	_explosion_duck = maxf(0.0, _explosion_duck - delta * 0.72)
+	var radio_active: bool = (chatter_bg_player != null and chatter_bg_player.playing) or (_radio_voice_player != null and is_instance_valid(_radio_voice_player) and _radio_voice_player.playing)
+	var target_radio: float = 1.0 if radio_active else 0.0
+	var radio_rate: float = 10.0 if radio_active else 2.5
+	_radio_duck = lerpf(_radio_duck, target_radio, minf(1.0, delta * radio_rate))
+	var music_idx: int = AudioServer.get_bus_index(BUS_MUSIC)
+	if music_idx >= 0:
+		var music_duck_db: float = -(maxf(_explosion_duck * 5.0, _radio_duck * 3.5) + _pause_lpf_blend * 1.5)
+		AudioServer.set_bus_volume_db(music_idx, music_duck_db)
+	var wpn_idx: int = AudioServer.get_bus_index(BUS_SFX_WEAPONS)
+	if wpn_idx >= 0:
+		var wpn_duck_db: float = -maxf(_explosion_duck * 3.0, _radio_duck * 2.5)
+		AudioServer.set_bus_volume_db(wpn_idx, wpn_duck_db)
+	var amb_idx: int = AudioServer.get_bus_index(BUS_AMBIENCE)
+	if amb_idx >= 0:
+		AudioServer.set_bus_volume_db(amb_idx, -(_pause_lpf_blend * 3.0 + _radio_duck * 1.5))
+
+
 func stop_all() -> void:
 	if ambient_player != null and ambient_player.playing:
 		ambient_player.stop()
@@ -390,6 +559,9 @@ func stop_all() -> void:
 		chatter_bg_player.stop()
 	_enemy_hit_heat = 0.0
 	_friendly_hit_heat = 0.0
+	_explosion_duck = 0.0
+	_radio_duck = 0.0
+	_radio_voice_player = null
 	for i in range(players.size()):
 		var p = players[i]
 		if p != null and p.playing:
@@ -398,6 +570,14 @@ func stop_all() -> void:
 			voice_priority[i] = 0
 		if i < voice_started_ms.size():
 			voice_started_ms[i] = 0
+	for i in range(spatial_players.size()):
+		var sp = spatial_players[i]
+		if sp != null and sp.playing:
+			sp.stop()
+		if i < spatial_priority.size():
+			spatial_priority[i] = 0
+		if i < spatial_started_ms.size():
+			spatial_started_ms[i] = 0
 
 
 # Play a tactical SFX at an optional world position (pass null for global HUD/ping cues).
@@ -414,44 +594,69 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 	if now_ms - int(last_played_ms.get(kind, -10000)) < min_gap:
 		return
 	var spatial_gain := 1.0
+	var use_spatial := false
+	var screen_pos := Vector2.ZERO
+	var view_sz := Vector2(1920.0, 1080.0)
 	if world_pos != null and g != null and float(g.last_px) > 0.01:
 		var wp := Vector2(world_pos)
 		var sp: Vector2 = Vector2(g.last_mid_screen) + (wp - Vector2(g.last_mid_world)) * float(g.last_px)
-		var sz: Vector2 = g.size
-		var view := Rect2(Vector2.ZERO, sz)
+		view_sz = g.size
+		var view := Rect2(Vector2.ZERO, view_sz)
 		if not view.has_point(sp):
-			var near_p := Vector2(clampf(sp.x, 0.0, sz.x), clampf(sp.y, 0.0, sz.y))
+			var near_p := Vector2(clampf(sp.x, 0.0, view_sz.x), clampf(sp.y, 0.0, view_sz.y))
 			var off_px := sp.distance_to(near_p)
-			var span := maxf(400.0, sz.x * 0.85)
+			var span := maxf(400.0, view_sz.x * 0.85)
 			spatial_gain = clampf(1.0 - off_px / span, 0.14, 0.72)
 			if off_px > span * 1.4 and kind != "ship_explode" and kind != "ship_breakup" and kind != "beam_graser":
 				return
 		else:
 			var zoom_lift := clampf(0.88 + float(g.last_px) * 0.004, 0.88, 1.15)
 			spatial_gain = zoom_lift
+		screen_pos = Vector2(clampf(sp.x, -view_sz.x * 0.25, view_sz.x * 1.25), clampf(sp.y, -view_sz.y * 0.25, view_sz.y * 1.25))
+		use_spatial = not spatial_players.is_empty()
 	var base_g := float(BASE_GAINS.get(kind, 0.45))
 	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * ch_vol, 0.0, 0.96)
 	if final_gain <= 0.01:
 		return
 	var prio := priority_of(kind)
-	var voice_idx := _pick_voice_index(prio)
-	if voice_idx < 0:
-		return
-	var player: AudioStreamPlayer = players[voice_idx]
-	last_played_ms[kind] = now_ms
-	if voice_idx < voice_priority.size():
-		voice_priority[voice_idx] = prio
-	if voice_idx < voice_started_ms.size():
-		voice_started_ms[voice_idx] = now_ms
-	player.stream = streams[kind]
-	player.volume_db = linear_to_db(final_gain)
+	var target_bus: StringName = StringName(bus_for_kind(kind))
 	var tight_pitch := kind == "sensor_ping" or kind == "ui_commit" or kind == "ui_click" or kind == "qship_unmask" or kind == "comms_chirp" or kind == "comms_order" or kind == "comms_combat" or kind == "comms_warning" or kind == "comms_critical"
 	var pitch_spread := 0.015 if tight_pitch else 0.075
-	if pitch_override > 0.0:
-		player.pitch_scale = clampf(pitch_override * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.75, 1.35)
+	var chosen_pitch: float = clampf(pitch_override * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.75, 1.35) if pitch_override > 0.0 else rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
+	if use_spatial:
+		var s_idx := _pick_pool_index(spatial_players, spatial_priority, spatial_started_ms, prio)
+		if s_idx < 0:
+			return
+		var sp_player: AudioStreamPlayer2D = spatial_players[s_idx]
+		last_played_ms[kind] = now_ms
+		spatial_priority[s_idx] = prio
+		spatial_started_ms[s_idx] = now_ms
+		sp_player.bus = target_bus
+		sp_player.position = screen_pos
+		sp_player.max_distance = maxf(2400.0, view_sz.x * 2.4)
+		sp_player.stream = streams[kind]
+		sp_player.volume_db = linear_to_db(final_gain)
+		sp_player.pitch_scale = chosen_pitch
+		sp_player.play()
 	else:
-		player.pitch_scale = rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
-	player.play()
+		var voice_idx := _pick_voice_index(prio)
+		if voice_idx < 0:
+			return
+		var player: AudioStreamPlayer = players[voice_idx]
+		last_played_ms[kind] = now_ms
+		if voice_idx < voice_priority.size():
+			voice_priority[voice_idx] = prio
+		if voice_idx < voice_started_ms.size():
+			voice_started_ms[voice_idx] = now_ms
+		player.bus = target_bus
+		player.stream = streams[kind]
+		player.volume_db = linear_to_db(final_gain)
+		player.pitch_scale = chosen_pitch
+		player.play()
+	if kind == "ship_explode" or kind == "ship_breakup":
+		_explosion_duck = 1.0
+	elif kind == "hull_impact" or kind == "qship_unmask":
+		_explosion_duck = maxf(_explosion_duck, 0.45)
 
 
 # Voice-ready chatter playback hook: plays a real voice clip from res://audio/voices/ if present,
@@ -501,10 +706,12 @@ func play_chatter(entry: Dictionary) -> void:
 					voice_priority[vidx] = vprio
 				if vidx < voice_started_ms.size():
 					voice_started_ms[vidx] = Time.get_ticks_msec()
+				p.bus = StringName(BUS_RADIO)
 				p.stream = vstream
 				p.volume_db = linear_to_db(clampf(0.75 * eff_chat, 0.01, 0.96))
 				p.pitch_scale = 1.0
 				p.play()
+				_radio_voice_player = p
 				return
 	var cue_kind := "comms_order"
 	var mult := 0.90
@@ -529,20 +736,24 @@ func play_chatter(entry: Dictionary) -> void:
 # Always pick an idle player first; if all players are busy, steal the oldest active player whose
 # priority is <= incoming_prio (never let a tiny PD burst cut off a capital-ship explosion).
 func _pick_voice_index(incoming_prio: int) -> int:
-	for i in range(players.size()):
-		var p = players[i]
+	return _pick_pool_index(players, voice_priority, voice_started_ms, incoming_prio)
+
+
+func _pick_pool_index(pool: Array, prios: PackedInt32Array, starts: PackedInt64Array, incoming_prio: int) -> int:
+	for i in range(pool.size()):
+		var p = pool[i]
 		if p != null and not p.playing:
 			return i
 	var best_idx := -1
 	var best_prio := incoming_prio + 1
 	var oldest_ms := 9223372036854775807
-	for i in range(players.size()):
-		if players[i] == null:
+	for i in range(pool.size()):
+		if pool[i] == null:
 			continue
-		var vp: int = voice_priority[i] if i < voice_priority.size() else 1
+		var vp: int = prios[i] if i < prios.size() else 1
 		if vp > incoming_prio:
 			continue
-		var started: int = voice_started_ms[i] if i < voice_started_ms.size() else 0
+		var started: int = starts[i] if i < starts.size() else 0
 		if vp < best_prio or (vp == best_prio and started < oldest_ms):
 			best_prio = vp
 			oldest_ms = started
