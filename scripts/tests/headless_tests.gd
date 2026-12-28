@@ -171,6 +171,7 @@ func _initialize() -> void:
 	_test_build_133_tactical_plot_tank_hud()
 	_test_build_358_drift_pivoting()
 	_test_build_359_missile_momentum_and_polity_convoys()
+	_test_build_360_heard_enemy_ping_interrupt()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3901,6 +3902,18 @@ func _test_build_359_missile_momentum_and_polity_convoys() -> void:
 		var appr_gain: float = float(st.empires["manticore"]["approval"]) - appr_before
 		_check(absf(inf_gain - 18.0) < 0.2 and absf(appr_gain - (MinorPolitiesType.QUEST_REWARD_APPROVAL * 0.6)) < 0.1,
 			"Build 359 Polity Transport: partial 60%% delivery completes quest with commensurate +%.1f Inf and +%.1f%% Approval" % [inf_gain, appr_gain])
+
+
+func _test_build_360_heard_enemy_ping_interrupt() -> void:
+	var PlaytestScript = load("res://scripts/playtest.gd")
+	_check(not bool(PlaytestScript.should_interrupt_for_ping({"side": "hostile", "heard": false, "done": false})),
+		"Build 360 Active Ping Pause: unheard hostile ping does not interrupt Approach to Contact")
+	_check(bool(PlaytestScript.should_interrupt_for_ping({"side": "hostile", "heard": true, "done": false})),
+		"Build 360 Active Ping Pause: heard active hostile ping interrupts Approach to Contact")
+	_check(not bool(PlaytestScript.should_interrupt_for_ping({"side": "hostile", "heard": true, "done": true})),
+		"Build 360 Active Ping Pause: finished fading hostile ping does not re-interrupt Approach to Contact")
+	_check(not bool(PlaytestScript.should_interrupt_for_ping({"side": "friendly", "heard": true, "done": false})),
+		"Build 360 Active Ping Pause: friendly ping does not interrupt Approach to Contact")
 
 
 

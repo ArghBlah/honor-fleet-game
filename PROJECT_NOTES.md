@@ -5,7 +5,12 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 359 (**Build 359: Missile Retargeting Momentum Turn Arcs & Minor Polity Depot-Consolidating Transports**; `BUILD_LABEL` in `scripts/playtest.gd` reads `359`).
+- Latest build: 360 (**Build 360: Fix Premature Pause on Unheard Enemy Active Pings**; `BUILD_LABEL` in `scripts/playtest.gd` reads `360`).
+
+### Build 360 — Fix Premature Pause on Unheard Enemy Active Pings
+- Fixed `_approach_interrupt_reason()` (`scripts/playtest.gd`, via `should_interrupt_for_ping()`) so **Approach to Contact** only pauses for `"enemy active ping"` once the enemy ping's light-speed wavefront has actually reached a living friendly ship (`p["heard"] == true`) and before the ping has finished (`not p["done"]`), eliminating premature pauses from out-of-range or not-yet-arrived enemy pings at battle start.
+- Moved hostile `sensor_ping` audio playback (`scripts/combat/sensor_contact_ops.gd`) from `_emit_ping()` to `_ping_heard()` so enemy pings are only heard at the moment the wavefront hits a friendly hull.
+- Added 4 regression tests (`_test_build_360_heard_enemy_ping_interrupt`) in `scripts/tests/headless_tests.gd` and verified via Godot 4.8 headless and `python3 tools/check_build.py`.
 
 ### Build 359 — Missile Retargeting Momentum Turn Arcs & Minor Polity Depot-Consolidating Transports
 - **Missile Retargeting Momentum & Turn Arcs (`scripts/combat/missile_controller.gd`, `scripts/combat/salvo_ops.gd`):**
@@ -13,10 +18,10 @@
   - Added `turn_accel()`, `retarget_turn_time()`, and `can_reach_after_turn()` in `MissileController`, and updated `_retarget_salvo()` in `scripts/combat/salvo_ops.gd` to factor turn-arc duration into fuel reachability and secondary target selection (preferring targets ahead in the momentum cone and logging `~X.Xs turn arc`).
 - **Minor Polity Depot-Sourced, Consolidating, Interceptable Transports (`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/minor_polities.gd`, `scripts/strategic/ui/diplomacy_panel.gd`, `scripts/strategic/strategic_map_ui.gd`):**
   - Replaced instantaneous stockpile-deduction quest completion in `MinorPolities.fulfill_delivery_quest()` with physical, pirate- and enemy-interceptable `LogisticsConvoys` transports (`polity_delivery` and `polity_feeder`):
-    1. Dispatches directly from the **nearest reachable unblocked depot** if its local stock share covers the request.
-    2. Falls back to the **next-nearest stocked depot** if the nearest depot is short.
-    3. If no single depot holds enough but the empire stockpile does, stages a `"consolidating"` transport at the **nearest depot** and dispatches real physical `polity_feeder` convoys from additional depots to consolidate the shipment before departing for the minor polity.
-    4. If a feeder or partial shipment is intercepted by pirates or hostiles, whatever cargo survives **still delivers** to the minor polity and completes the request with **commensurately reduced Influence and Gov Approval rewards** (`notify_polity_fulfillment_delivery()`).
+	1. Dispatches directly from the **nearest reachable unblocked depot** if its local stock share covers the request.
+	2. Falls back to the **next-nearest stocked depot** if the nearest depot is short.
+	3. If no single depot holds enough but the empire stockpile does, stages a `"consolidating"` transport at the **nearest depot** and dispatches real physical `polity_feeder` convoys from additional depots to consolidate the shipment before departing for the minor polity.
+	4. If a feeder or partial shipment is intercepted by pirates or hostiles, whatever cargo survives **still delivers** to the minor polity and completes the request with **commensurately reduced Influence and Gov Approval rewards** (`notify_polity_fulfillment_delivery()`).
   - Updated Diplomacy and System Inspector fulfillment buttons to display live `Consolidating (~Xd)` / `En Route (~Xd)` status and tooltips.
 - Added Build 359 headless unit tests (`_test_build_359_missile_momentum_and_polity_convoys`) in `scripts/tests/headless_tests.gd` and verified via Godot 4.8 headless and `python3 tools/check_build.py`.
 

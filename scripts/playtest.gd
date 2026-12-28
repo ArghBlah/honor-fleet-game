@@ -240,7 +240,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "359"
+const BUILD_LABEL := "360"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -3082,6 +3082,10 @@ func _on_resume() -> void:
 		_update_status()
 
 
+static func should_interrupt_for_ping(p: Dictionary) -> bool:
+	return str(p.get("side", "")) == "hostile" and bool(p.get("heard", false)) and not bool(p.get("done", false))
+
+
 func _approach_interrupt_reason() -> String:
 	for e in hostiles:
 		if bool(e.get("alive", false)) and contact_manager.is_currently_detected("friendly", str(e["id"])):
@@ -3090,7 +3094,7 @@ func _approach_interrupt_reason() -> String:
 		if not bool(m.get("dead", false)) and not bool(m.get("lost", false)) and not bool(m.get("probe", false)) and _is_hostile_salvo(m) and _detected(m):
 			return "incoming ordnance"
 	for p in pings:
-		if str(p.get("side", "")) == "hostile":
+		if should_interrupt_for_ping(p):
 			return "enemy active ping"
 	return ""
 

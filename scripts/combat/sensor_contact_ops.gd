@@ -354,7 +354,7 @@ func _emit_ping(s: Dictionary) -> void:
 	(g.pings as Array).append({"origin": Vector2(s["pos"]), "t0": gt, "side": "hostile" if is_host else "friendly",
 		"emitter_id": str(s["id"]), "emitter_name": str(s["name"]), "reached": {}, "returned": {}, "heard": false, "done": false})
 	g._record_event("ping", {"ship_id": str(s["id"])})
-	if g.tactical_audio != null and (not is_host or bool(g._detected_ship(s))):
+	if g.tactical_audio != null and not is_host:
 		g.tactical_audio.play("sensor_ping", Vector2(s["pos"]))
 	if not is_host:
 		g._log("[color=cyan]%s pings.[/color]" % s["name"])
@@ -485,6 +485,8 @@ func _ping_heard(p: Dictionary, listener: Dictionary, listener_side: String) -> 
 	if not bool(p["heard"]):
 		p["heard"] = true
 		if listener_side == "friendly":
+			if g.tactical_audio != null:
+				g.tactical_audio.play("sensor_ping", Vector2(listener["pos"]))
 			g._log("[color=orange]Enemy ping from %s! It has reached %s, and its echoes will show the enemy where your ships are.[/color]" % [g._shown_name(g._ship(str(p["emitter_id"]))), listener["name"]])
 
 

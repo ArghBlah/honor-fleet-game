@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 359
-- **Last Feature Commit:** Build 359 (local `main` — Missile Retargeting Momentum Turn Arcs & Minor Polity Depot-Consolidating Transports)
+- **Live Build:** 360
+- **Last Feature Commit:** Build 360 (local `main` — Fix Premature Pause on Unheard Enemy Active Pings)
 - **Installed Assets:** `154/154` portraits · `19/19` hero plates · `52/52` 2D ship sprites (strict `1024px` max edge) · `52/52` real-time 3D `.glb` warships & stations (100% fleet coverage) · `52/52` 3D roll atlases (fallback) · `4/4` ordnance sprites (`1024px`) · `3/3` terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `16` mastered orchestral soundtrack tracks (`3 Intro`, `5 4X`, `8 Battle`; `assets/music/*.mp3`)
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,11 +12,11 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 359** on local `main` (Missile Retargeting Momentum & Turn Arcs + Minor Polity Depot-Sourced, Consolidating, Interceptable Transports with Proportional Reduced Delivery).
+- **Current Build & Commit:** **Build 360** on local `main` (Light-Speed Active Enemy Ping Pause Fix).
 - **Verified / Completed:**
-  - **Build 359 — Complete & Verified Locally (Missile Momentum Turn Arcs + Minor Polity Depot Transports):** (1) Replaced instantaneous velocity snapping in `MissileController.step_salvo()` (`scripts/combat/missile_controller.gd`) with finite lateral acceleration (`MISSILE_TURN_TIME_90 = 3.0s`, `vel.move_toward(desired_vel, turn_accel * dt)`), added `retarget_turn_time()` / `can_reach_after_turn()`, and upgraded `_retarget_salvo()` (`scripts/combat/salvo_ops.gd`) to factor turn-arc time into fuel reachability and target selection so retargeting missiles visibly bleed momentum in sweeping arcs; (2) replaced instant Minor Polity supply quest completion (`scripts/strategic/minor_polities.gd`) with real physical, pirate/enemy-interceptable `LogisticsConvoys` transports (`scripts/strategic/logistics_convoys.gd`) using 3-tier depot dispatch: nearest depot first → next nearest stocked depot → physical `polity_feeder` consolidation convoys to the nearest staging depot, with commensurate reduced Influence & Gov Approval rewards when interception leaves a shipment short; updated Diplomacy and System Inspector buttons (`diplomacy_panel.gd`, `strategic_map_ui.gd`) to show live `Consolidating` / `En Route` status and tooltips.
+  - **Build 360 — Complete & Verified Locally (Fix Premature Pause on Unheard Enemy Active Pings):** Fixed `_approach_interrupt_reason()` (`scripts/playtest.gd`, via `should_interrupt_for_ping()`) so Approach to Contact only pauses for `"enemy active ping"` once the enemy ping's light-speed wavefront has actually reached a friendly ship (`p["heard"] == true`) and before it has finished fading (`not p["done"]`). Moved hostile `sensor_ping` audio playback in `scripts/combat/sensor_contact_ops.gd` from `_emit_ping()` to `_ping_heard()` so enemy pings are heard only upon light-speed arrival at a friendly hull. Added 4 regression checks in `scripts/tests/headless_tests.gd`.
 - **Exact Next Step + Files to Touch:**
-  - **In-Game Playtest:** Watch a retargeting missile salvo curve across the tactical plot when its initial target is destroyed, and click **Dispatch** on a Minor Polity spares/missiles request to watch the physical transport (and depot feeders when consolidating) transit the starlanes.
+  - **Playtest Inbox / Next Track:** ECM / PD / CM Combat VFX Polish Pass (or live playtest sweep of Builds 354–360).
 - **Open Bugs / Decisions:**
   - **Temp raw backup:** `/tmp/hf_music_raw_backup` holds copies of the 10 original Build 337 raw MP3s plus the 6 Build 339 raw MP3s if needed before reboot.
   - **Note:** `data/rmn/daedalus_pilot.json` remains modified unstaged locally (never commit per `AGENTS.md`).
