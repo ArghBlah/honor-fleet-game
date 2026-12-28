@@ -5,7 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 364 (**Build 364: AAA Polish #2 — Audio Bus Architecture, Stereo Panning, Dynamic Ducking & Pause Low-Pass Filter**; `BUILD_LABEL` in `scripts/playtest.gd` reads `364`).
+- Latest build: 365 (**Build 365: AAA Polish #3 — Top 8 Multi-Variant Studio-Mastered Combat SFX Replacements**; `BUILD_LABEL` in `scripts/playtest.gd` reads `365`).
+
+### Build 365 — AAA Polish #3: Top 8 Multi-Variant Studio-Mastered Combat SFX Replacements
+- **Sample-First Multi-Variant Loader & Anti-Repeat Round-Robin (`scripts/audio/tactical_audio.gd`):** Added `_load_sfx_variants()` and `_pick_stream_for()` so `TacticalAudio` automatically loads up to 6 numbered `.wav` variations per sound kind from `res://assets/audio/sfx/<kind>_01.wav`..`_06.wav` (or single `<kind>.wav`) with non-repeating random selection and instant fallback to `synth_clip()`.
+- **24 Studio-Mastered 44.1 kHz Mono Combat SFX WAVs (`assets/audio/sfx/`, `tools/build_combat_sfx.py`):** Generated 3 distinct acoustic variations for each of the Top 8 combat SFX (`beam_graser`, `beam_laser`, `missile_ripple`, `missile_launch`, `pd_chatter`, `sidewall_hit`, `hull_impact`, `ship_explode`) using offline `numpy` FFT convolution hull-cavity reverb, modal steel bulkhead resonators, multi-band saturation, and per-variant physical cadence/resonance parameters (1.66 MB total, zero startup synthesis cost, full `AudioStreamPlayer2D` stereo panning).
 
 ### Build 364 — AAA Polish #2: Audio Bus Architecture, Stereo Panning, Dynamic Ducking & Pause Low-Pass Filter
 - **7-Bus Audio Architecture (`scripts/audio/tactical_audio.gd`, `scripts/audio/music_manager.gd`):** Added idempotent `TacticalAudio.ensure_audio_buses()` configuring `Master` (soft-clip `AudioEffectLimiter`), `Music` (pause LPF), `SFX_Weapons` (glue `AudioEffectCompressor` + pause LPF), `SFX_Explosions` (pause LPF), `SFX_UI` (always crisp), `Ambience` (pause LPF), and `Radio` (always crisp), and routed `MusicManager` decks directly to `Music`.

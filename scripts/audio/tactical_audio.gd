@@ -172,6 +172,8 @@ const BUS_AMBIENCE := "Ambience"
 const BUS_RADIO := "Radio"
 
 const SPATIAL_POOL_SIZE := 14
+const SFX_SAMPLE_DIR := "res://assets/audio/sfx"
+const SFX_MAX_VARIANTS := 6
 
 var g: Control
 var enabled := true
@@ -179,6 +181,8 @@ var master_volume := 0.85
 var sfx_volume := 0.85
 var chatter_volume := 0.80
 var streams: Dictionary = {}
+var variant_streams: Dictionary = {}
+var _last_variant_idx: Dictionary = {}
 var _voice_cache: Dictionary = {}
 var players: Array = []
 var spatial_players: Array = []
@@ -333,8 +337,16 @@ func setup() -> void:
 		g.add_child(_audio_listener)
 		_audio_listener.make_current()
 	if streams.is_empty():
-		for kind in SOUND_KINDS:
-			streams[kind] = synth_clip(str(kind))
+		for kind_raw in SOUND_KINDS:
+			var kind_s: String = str(kind_raw)
+			var loaded_vars: Array = _load_sfx_variants(kind_s)
+			if not loaded_vars.is_empty():
+				variant_streams[kind_s] = loaded_vars
+				streams[kind_s] = loaded_vars[0]
+			else:
+				var synth_w: AudioStreamWAV = synth_clip(kind_s)
+				streams[kind_s] = synth_w
+				variant_streams[kind_s] = [synth_w]
 	if players.is_empty():
 		voice_priority.resize(VOICE_POOL_SIZE)
 		voice_started_ms.resize(VOICE_POOL_SIZE)
@@ -634,7 +646,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		sp_player.bus = target_bus
 		sp_player.position = screen_pos
 		sp_player.max_distance = maxf(2400.0, view_sz.x * 2.4)
-		sp_player.stream = streams[kind]
+		sp_player.stream = _pick_stream_for(kind)
 		sp_player.volume_db = linear_to_db(final_gain)
 		sp_player.pitch_scale = chosen_pitch
 		sp_player.play()
@@ -649,7 +661,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		if voice_idx < voice_started_ms.size():
 			voice_started_ms[voice_idx] = now_ms
 		player.bus = target_bus
-		player.stream = streams[kind]
+		player.stream = _pick_stream_for(kind)
 		player.volume_db = linear_to_db(final_gain)
 		player.pitch_scale = chosen_pitch
 		player.play()
@@ -759,6 +771,32 @@ func _pick_pool_index(pool: Array, prios: PackedInt32Array, starts: PackedInt64A
 			oldest_ms = started
 			best_idx = i
 	return best_idx
+
+
+func _load_sfx_variants(kind: String) -> Array:
+	var out: Array = []
+	for vi in range(1, SFX_MAX_VARIANTS + 1):
+		var vp: String = "%s/%s_%02d.wav" % [SFX_SAMPLE_DIR, kind, vi]
+		var w: AudioStreamWAV = _load_wav_direct(vp)
+		if w != null:
+			out.append(w)
+	if out.is_empty():
+		var single_w: AudioStreamWAV = _load_wav_direct("%s/%s.wav" % [SFX_SAMPLE_DIR, kind])
+		if single_w != null:
+			out.append(single_w)
+	return out
+
+
+func _pick_stream_for(kind: String) -> AudioStream:
+	var pool: Array = variant_streams.get(kind, []) as Array
+	if pool.size() <= 1:
+		return streams[kind] as AudioStream
+	var prev_idx: int = int(_last_variant_idx.get(kind, -1))
+	var idx: int = rng.randi_range(0, pool.size() - 1)
+	if idx == prev_idx:
+		idx = (idx + 1 + rng.randi_range(0, pool.size() - 2)) % pool.size()
+	_last_variant_idx[kind] = idx
+	return pool[idx] as AudioStream
 
 
 # ---------- Pure Procedural 44.1 kHz 16-Bit War DSP (Headlessly Testable) ----------
