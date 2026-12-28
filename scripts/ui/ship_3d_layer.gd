@@ -1,6 +1,8 @@
-# Build 354: Real-Time 3D Warship SubViewport Layer.
+# Build 354 / Build 361: Real-Time 3D Warship SubViewport Layer.
 # Renders sculpted .glb warships in a synced transparent orthographic SubViewport with 4x MSAA,
-# dynamic starlight synced to BattlespaceBackdrop, and silky continuous floating-point roll.
+# dynamic starlight synced to BattlespaceBackdrop, silky continuous floating-point roll,
+# 3D object-space battle damage (scorch, molten breaches, crippled electrical arcing),
+# 3D roll-synced impeller wedge shimmer bands, and 3D stern thruster plumes with crippled flicker.
 class_name Ship3DLayer
 extends Node2D
 
@@ -19,8 +21,15 @@ var _proto_cache: Dictionary = {}   # model_path -> Node3D prototype (unparented
 var _pools: Dictionary = {}         # model_path -> Array[Node3D]
 var _used_counts: Dictionary = {}   # model_path -> int active this frame
 var _frame_total: int = 0
+var _sim_time: float = 0.0
 var _last_vp_size := Vector2i.ZERO
-var _flash_mat_cache: Dictionary = {}
+
+# Shared procedural 3D VFX resources (allocated once, zero per-frame allocations)
+var _damage_shader: Shader = null
+var _wedge_shader: Shader = null
+var _plume_shader: Shader = null
+var _wedge_quad: QuadMesh = null
+var _plume_quad: QuadMesh = null
 
 
 func _init() -> void:
@@ -36,7 +45,11 @@ func _exit_tree() -> void:
 	_proto_cache.clear()
 	_pools.clear()
 	_used_counts.clear()
-	_flash_mat_cache.clear()
+	_damage_shader = null
+	_wedge_shader = null
+	_plume_shader = null
+	_wedge_quad = null
+	_plume_quad = null
 
 
 func _setup_viewport() -> void:
@@ -60,10 +73,10 @@ func _setup_viewport() -> void:
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.background_color = Color(0.0, 0.0, 0.0, 0.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.42, 0.54, 0.68, 1.0)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.40, 0.53, 0.68, 1.0)
+	env.ambient_light_energy = 0.52
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
+	env.tonemap_exposure = 1.14
 	_world_env.environment = env
 	_sub_vp.add_child(_world_env)
 
@@ -78,28 +91,28 @@ func _setup_viewport() -> void:
 	_camera.current = true
 	_sub_vp.add_child(_camera)
 
-	# 3-point naval starlight rig: warm key synced to backdrop + cool space fill + bevel rim
+	# 3-point naval starlight rig: warm key synced to backdrop + cool space fill + crisp bevel rim
 	_key_light = DirectionalLight3D.new()
 	_key_light.name = "KeyStarLight"
-	_key_light.light_color = Color(1.0, 0.97, 0.92)
-	_key_light.light_energy = 2.6
+	_key_light.light_color = Color(1.0, 0.97, 0.91)
+	_key_light.light_energy = 2.75
 	_key_light.shadow_enabled = false
 	_sub_vp.add_child(_key_light)
 
 	_fill_light = DirectionalLight3D.new()
 	_fill_light.name = "SpaceFillLight"
-	_fill_light.light_color = Color(0.56, 0.76, 0.98)
-	_fill_light.light_energy = 0.85
+	_fill_light.light_color = Color(0.54, 0.75, 0.98)
+	_fill_light.light_energy = 0.82
 	_fill_light.shadow_enabled = false
 	_fill_light.look_at_from_position(Vector3(-0.6, -0.5, 0.6), Vector3.ZERO, Vector3.UP)
 	_sub_vp.add_child(_fill_light)
 
 	_rim_light = DirectionalLight3D.new()
 	_rim_light.name = "BevelRimLight"
-	_rim_light.light_color = Color(0.80, 0.92, 1.0)
-	_rim_light.light_energy = 0.65
+	_rim_light.light_color = Color(0.84, 0.94, 1.0)
+	_rim_light.light_energy = 0.85
 	_rim_light.shadow_enabled = false
-	_rim_light.look_at_from_position(Vector3(-0.2, 0.85, 0.35), Vector3.ZERO, Vector3.FORWARD)
+	_rim_light.look_at_from_position(Vector3(-0.25, 0.85, 0.32), Vector3.ZERO, Vector3.FORWARD)
 	_sub_vp.add_child(_rim_light)
 
 	_ships_root = Node3D.new()
@@ -113,6 +126,178 @@ func _setup_viewport() -> void:
 	_display_sprite.texture = _sub_vp.get_texture()
 	_display_sprite.visible = false
 	add_child(_display_sprite)
+
+
+func _ensure_shared_vfx_resources() -> void:
+	if _damage_shader == null:
+		_damage_shader = Shader.new()
+		_damage_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_back;
+
+uniform float hull_frac : hint_range(0.0, 1.0) = 1.0;
+uniform float hit_flash : hint_range(0.0, 1.0) = 0.0;
+uniform float stealth_dim : hint_range(0.0, 1.0) = 0.0;
+uniform float sim_time = 0.0;
+uniform float dmg_seed = 0.0;
+
+varying vec3 v_obj_pos;
+
+float hash31(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float vnoise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+	float nx00 = mix(n000, n100, f.x);
+	float nx10 = mix(n010, n110, f.x);
+	float nx01 = mix(n001, n101, f.x);
+	float nx11 = mix(n011, n111, f.x);
+	float nxy0 = mix(nx00, nx10, f.y);
+	float nxy1 = mix(nx01, nx11, f.y);
+	return mix(nxy0, nxy1, f.z);
+}
+
+void vertex() {
+	v_obj_pos = VERTEX;
+}
+
+void fragment() {
+	vec3 col = vec3(0.0);
+	float alpha = 0.0;
+
+	// Subtle cool-dark dimming when running dark / stealth
+	if (stealth_dim > 0.01) {
+		col = vec3(0.03, 0.06, 0.11);
+		alpha = stealth_dim * 0.42;
+	}
+
+	// Object-space procedural battle damage: carbon scorch -> molten hull breaches -> crippled electrical arcing
+	float dmg = clamp((0.86 - hull_frac) / 0.86, 0.0, 1.0);
+	if (dmg > 0.01) {
+		vec3 p = v_obj_pos * 10.5 + vec3(dmg_seed * 3.7, dmg_seed * 1.9, dmg_seed * 5.3);
+		float n1 = vnoise(p);
+		float n2 = vnoise(p * 2.35 + vec3(4.1, 1.7, 2.9));
+		float blotch = n1 * 0.65 + n2 * 0.35;
+
+		// Carbonized scorch patches
+		float scorch_thresh = mix(0.76, 0.34, dmg);
+		float scorch = smoothstep(scorch_thresh, scorch_thresh + 0.14, blotch);
+		if (scorch > 0.01) {
+			vec3 scorch_col = vec3(0.06, 0.04, 0.035);
+			float sa = scorch * (0.28 + 0.56 * dmg);
+			col = mix(col, scorch_col, clamp(sa, 0.0, 1.0));
+			alpha = max(alpha, sa);
+		}
+
+		// Smoldering molten breach cores (hull < 58%)
+		float breach_lvl = clamp((0.58 - hull_frac) / 0.58, 0.0, 1.0);
+		if (breach_lvl > 0.01) {
+			float b_thresh = mix(0.84, 0.64, breach_lvl);
+			float breach = smoothstep(b_thresh, b_thresh + 0.09, blotch);
+			float pulse = 0.72 + 0.28 * sin(sim_time * 4.5 + n1 * 18.0 + dmg_seed);
+			if (breach > 0.01) {
+				vec3 ember = mix(vec3(0.95, 0.26, 0.04), vec3(1.0, 0.72, 0.22), breach) * pulse * 1.65;
+				float ba = breach * (0.48 + 0.45 * breach_lvl);
+				col = mix(col, ember, clamp(ba, 0.0, 1.0));
+				alpha = max(alpha, ba);
+			}
+		}
+
+		// Intermittent cyan-white electrical arcing on critically crippled hulls (hull < 30%)
+		float crit_lvl = clamp((0.30 - hull_frac) / 0.30, 0.0, 1.0);
+		if (crit_lvl > 0.01) {
+			float t_step = floor(sim_time * 9.0 + dmg_seed * 4.0);
+			float arc_n = vnoise(v_obj_pos * 19.0 + vec3(t_step * 2.3, t_step * 1.1, dmg_seed));
+			float burst_gate = step(0.68, fract(sin(t_step * 12.9898 + dmg_seed) * 43758.5453));
+			float spark = smoothstep(0.80, 0.90, arc_n) * burst_gate * crit_lvl;
+			if (spark > 0.01) {
+				col = mix(col, vec3(0.70, 0.93, 1.0) * 2.1, clamp(spark, 0.0, 1.0));
+				alpha = max(alpha, spark * 0.92);
+			}
+		}
+	}
+
+	// Crisp impact hit flash bloom
+	if (hit_flash > 0.02) {
+		float hf = clamp(hit_flash * 0.82, 0.0, 0.85);
+		col = mix(col, vec3(1.0, 0.88, 0.64) * 1.5, hf);
+		alpha = max(alpha, hf);
+	}
+
+	ALBEDO = col;
+	ALPHA = clamp(alpha, 0.0, 0.95);
+}
+"""
+	if _wedge_shader == null:
+		_wedge_shader = Shader.new()
+		_wedge_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+
+uniform vec4 wedge_color : source_color = vec4(0.32, 0.82, 1.0, 0.32);
+uniform float sim_time = 0.0;
+uniform float shimmer_seed = 0.0;
+
+void fragment() {
+	vec2 p = UV * 2.0 - vec2(1.0);
+	float ell = length(vec2(p.x * 0.95, p.y * 1.15));
+	float mask = smoothstep(1.0, 0.25, ell);
+	// Subtle gravitational band ripple along the hull axis
+	float wave = 0.78 + 0.22 * sin(p.x * 9.5 - sim_time * 3.8 + shimmer_seed);
+	float edge_rim = smoothstep(0.35, 0.82, abs(p.y)) * 0.55 + 0.45;
+	float a = mask * wave * edge_rim * wedge_color.a;
+	ALBEDO = wedge_color.rgb * (0.95 + 0.35 * wave);
+	ALPHA = clamp(a, 0.0, 0.65);
+}
+"""
+	if _plume_shader == null:
+		_plume_shader = Shader.new()
+		_plume_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+
+uniform vec4 plume_color : source_color = vec4(0.45, 0.88, 1.0, 0.70);
+uniform float sim_time = 0.0;
+uniform float flicker_amt = 0.0;
+uniform float plume_seed = 0.0;
+
+void fragment() {
+	// UV.x = 1.0 at stern nozzle, 0.0 at aft plume tip
+	float along = clamp(UV.x, 0.0, 1.0);
+	float cross_d = abs(UV.y * 2.0 - 1.0);
+	float width_lim = mix(0.18, 0.85, pow(along, 0.65));
+	float core = smoothstep(width_lim, 0.0, cross_d);
+	float tail = pow(along, 1.35) * smoothstep(1.0, 0.92, along);
+	float flick = 1.0;
+	if (flicker_amt > 0.01) {
+		float h = fract(sin(floor(sim_time * 14.0 + plume_seed * 7.0) * 78.233 + plume_seed) * 43758.5453);
+		flick = mix(1.0, 0.22 + 0.78 * step(0.32, h), flicker_amt);
+	}
+	float a = core * tail * flick * plume_color.a;
+	vec3 hot_core = mix(plume_color.rgb, vec3(1.0, 0.98, 0.92), core * along * 0.65);
+	ALBEDO = hot_core * (1.1 + 0.4 * along);
+	ALPHA = clamp(a, 0.0, 0.90);
+}
+"""
+	if _wedge_quad == null:
+		_wedge_quad = QuadMesh.new()
+		_wedge_quad.size = Vector2(0.88, 0.24)
+	if _plume_quad == null:
+		_plume_quad = QuadMesh.new()
+		_plume_quad.size = Vector2(0.32, 0.13)
 
 
 func _load_prototype(model_path: String) -> Node3D:
@@ -141,6 +326,75 @@ func _load_prototype(model_path: String) -> Node3D:
 	return proto
 
 
+func _attach_vfx_children(clone: Node3D) -> void:
+	_ensure_shared_vfx_resources()
+	# Collect hull meshes once so damage overlays never touch the additive VFX quads
+	var hull_meshes: Array[MeshInstance3D] = []
+	_collect_hull_meshes_recursive(clone, hull_meshes)
+	clone.set_meta("hull_meshes", hull_meshes)
+
+	var vfx_holder := Node3D.new()
+	vfx_holder.name = "_Ship3DVfx"
+	clone.add_child(vfx_holder)
+
+	var wedge_mat := ShaderMaterial.new()
+	wedge_mat.shader = _wedge_shader
+
+	var w_top := MeshInstance3D.new()
+	w_top.name = "WedgeTop"
+	w_top.mesh = _wedge_quad
+	w_top.material_override = wedge_mat
+	w_top.position = Vector3(0.0, 0.16, 0.0)
+	w_top.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	w_top.visible = false
+	vfx_holder.add_child(w_top)
+
+	var w_bot := MeshInstance3D.new()
+	w_bot.name = "WedgeBot"
+	w_bot.mesh = _wedge_quad
+	w_bot.material_override = wedge_mat
+	w_bot.position = Vector3(0.0, -0.16, 0.0)
+	w_bot.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	w_bot.visible = false
+	vfx_holder.add_child(w_bot)
+
+	var plume_mat := ShaderMaterial.new()
+	plume_mat.shader = _plume_shader
+
+	# Crossed stern plume quads so the thruster glow reads cleanly at every longitudinal roll angle
+	var plume_root := Node3D.new()
+	plume_root.name = "SternPlume"
+	plume_root.position = Vector3(-0.56, 0.0, 0.0)
+	plume_root.visible = false
+	vfx_holder.add_child(plume_root)
+
+	var p_h := MeshInstance3D.new()
+	p_h.mesh = _plume_quad
+	p_h.material_override = plume_mat
+	p_h.position = Vector3(-0.14, 0.0, 0.0)
+	p_h.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	plume_root.add_child(p_h)
+
+	var p_v := MeshInstance3D.new()
+	p_v.mesh = _plume_quad
+	p_v.material_override = plume_mat
+	p_v.position = Vector3(-0.14, 0.0, 0.0)
+	plume_root.add_child(p_v)
+
+	clone.set_meta("vfx_wedge_top", w_top)
+	clone.set_meta("vfx_wedge_bot", w_bot)
+	clone.set_meta("vfx_wedge_mat", wedge_mat)
+	clone.set_meta("vfx_plume_root", plume_root)
+	clone.set_meta("vfx_plume_mat", plume_mat)
+
+
+func _collect_hull_meshes_recursive(n: Node, out: Array[MeshInstance3D]) -> void:
+	if n is MeshInstance3D:
+		out.append(n as MeshInstance3D)
+	for ch in n.get_children():
+		_collect_hull_meshes_recursive(ch, out)
+
+
 func _acquire_instance(model_path: String) -> Node3D:
 	var pool: Array = _pools.get(model_path, []) as Array
 	var used: int = int(_used_counts.get(model_path, 0))
@@ -157,6 +411,7 @@ func _acquire_instance(model_path: String) -> Node3D:
 	var clone: Node3D = proto.duplicate() as Node3D
 	if clone == null:
 		return null
+	_attach_vfx_children(clone)
 	_ships_root.add_child(clone)
 	pool.append(clone)
 	_pools[model_path] = pool
@@ -176,11 +431,12 @@ func _sync_viewport_size(vp_size: Vector2) -> void:
 		_camera.position = Vector3(float(w) * 0.5, -float(h) * 0.5, 500.0)
 
 
-func begin_frame(vp_size: Vector2, light_dir: Vector2) -> void:
+func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0) -> void:
 	if _sub_vp == null:
 		_setup_viewport()
 	_sync_viewport_size(vp_size)
 	_frame_total = 0
+	_sim_time = sim_time
 	for k in _used_counts.keys():
 		_used_counts[k] = 0
 	# Sync directional starlight with 2D BattlespaceBackdrop (2D +Y down -> 3D -Y)
@@ -196,7 +452,8 @@ func add_ship(
 	roll_deg: float,
 	draw_length_px: float,
 	hull_frac: float = 1.0,
-	hit_flash: float = 0.0
+	hit_flash: float = 0.0,
+	vfx: Dictionary = {}
 ) -> bool:
 	if model_path == "" or draw_length_px <= 1.0:
 		return false
@@ -209,48 +466,85 @@ func add_ship(
 	var yaw_b := Basis(Vector3.BACK, -facing)
 	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
 	node.basis = (yaw_b * roll_b).scaled(Vector3.ONE * draw_length_px)
-	_apply_damage_overlay(node, hull_frac, hit_flash)
+	_apply_tactical_vfx(node, hull_frac, hit_flash, vfx)
 	_frame_total += 1
 	return true
 
 
-func _apply_damage_overlay(root: Node3D, hull_frac: float, hit_flash: float) -> void:
-	var overlay: Material = null
-	if hit_flash > 0.04:
-		var bucket: int = clampi(int(round(hit_flash * 10.0)), 1, 10)
-		var fkey: String = "flash_%d" % bucket
-		if _flash_mat_cache.has(fkey):
-			overlay = _flash_mat_cache[fkey] as Material
-		else:
-			var fm := StandardMaterial3D.new()
-			fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			var a: float = clampf(float(bucket) * 0.08, 0.08, 0.80)
-			fm.albedo_color = Color(1.0, 0.86, 0.62, a)
-			_flash_mat_cache[fkey] = fm
-			overlay = fm
-	elif hull_frac < 0.72:
-		var dmg_bucket: int = clampi(int(round((0.72 - hull_frac) * 10.0)), 1, 7)
-		var dkey: String = "dmg_%d" % dmg_bucket
-		if _flash_mat_cache.has(dkey):
-			overlay = _flash_mat_cache[dkey] as Material
-		else:
-			var dm := StandardMaterial3D.new()
-			dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			var da: float = clampf(float(dmg_bucket) * 0.065, 0.06, 0.45)
-			dm.albedo_color = Color(0.14, 0.07, 0.05, da)
-			_flash_mat_cache[dkey] = dm
-			overlay = dm
-	_set_mesh_overlay_recursive(root, overlay)
+func _apply_tactical_vfx(root: Node3D, hull_frac: float, hit_flash: float, vfx: Dictionary) -> void:
+	var dmg_seed: float = float(vfx.get("dmg_seed", 0.0))
+	var wedge_frac: float = float(vfx.get("wedge_frac", 0.0))
+	var thrust_frac: float = float(vfx.get("thrust_frac", 0.0))
+	var is_hostile: bool = bool(vfx.get("is_hostile", false))
+	var coasting: bool = bool(vfx.get("coasting", false))
+	var overthrust: bool = bool(vfx.get("overthrust", false))
+	var impeller_damaged: bool = bool(vfx.get("impeller_damaged", false))
+	var is_station: bool = bool(vfx.get("is_station", false))
+	var stealth_dim: float = 1.0 if (not is_station and bool(vfx.get("is_dark", false))) else 0.0
 
+	# 1. Procedural 3D Hull Damage / Hit-Flash / Stealth Shader Overlay
+	var need_overlay: bool = (hull_frac < 0.86) or (hit_flash > 0.02) or (stealth_dim > 0.01)
+	var hull_meshes: Array = root.get_meta("hull_meshes", []) as Array
+	if need_overlay:
+		var dmat: ShaderMaterial = (root.get_meta("vfx_dmg_mat") as ShaderMaterial) if root.has_meta("vfx_dmg_mat") else null
+		if dmat == null:
+			_ensure_shared_vfx_resources()
+			dmat = ShaderMaterial.new()
+			dmat.shader = _damage_shader
+			root.set_meta("vfx_dmg_mat", dmat)
+		dmat.set_shader_parameter("hull_frac", clampf(hull_frac, 0.0, 1.0))
+		dmat.set_shader_parameter("hit_flash", clampf(hit_flash, 0.0, 1.0))
+		dmat.set_shader_parameter("stealth_dim", stealth_dim)
+		dmat.set_shader_parameter("sim_time", _sim_time)
+		dmat.set_shader_parameter("dmg_seed", dmg_seed)
+		for m_item in hull_meshes:
+			(m_item as MeshInstance3D).material_overlay = dmat
+	else:
+		for m_item in hull_meshes:
+			(m_item as MeshInstance3D).material_overlay = null
 
-func _set_mesh_overlay_recursive(n: Node, mat: Material) -> void:
-	if n is MeshInstance3D:
-		(n as MeshInstance3D).material_overlay = mat
-	for ch in n.get_children():
-		_set_mesh_overlay_recursive(ch, mat)
+	# 2. 3D Impeller Wedge Shimmer Bands (roll with the hull in 3D space!)
+	var w_top: MeshInstance3D = root.get_meta("vfx_wedge_top", null) as MeshInstance3D
+	var w_bot: MeshInstance3D = root.get_meta("vfx_wedge_bot", null) as MeshInstance3D
+	var w_mat: ShaderMaterial = root.get_meta("vfx_wedge_mat", null) as ShaderMaterial
+	if w_top != null and w_bot != null and w_mat != null:
+		var show_wedge: bool = (not is_station) and (wedge_frac > 0.04) and (stealth_dim <= 0.01)
+		w_top.visible = show_wedge
+		w_bot.visible = show_wedge
+		if show_wedge:
+			var base_a: float = clampf(0.16 + wedge_frac * 0.20, 0.14, 0.42)
+			if coasting:
+				base_a *= 0.78
+			elif overthrust:
+				base_a = minf(0.48, base_a * 1.18)
+			var w_col: Color = Color(1.0, 0.42, 0.24, base_a) if is_hostile else Color(0.32, 0.84, 1.0, base_a)
+			if overthrust:
+				w_col = w_col.lerp(Color(1.0, 0.78, 0.42, base_a), 0.35)
+			w_mat.set_shader_parameter("wedge_color", w_col)
+			w_mat.set_shader_parameter("sim_time", _sim_time)
+			w_mat.set_shader_parameter("shimmer_seed", dmg_seed)
+
+	# 3. 3D Stern Thruster Plume (scales with thrust, warms on overthrust, flickers when crippled)
+	var plume_root: Node3D = root.get_meta("vfx_plume_root", null) as Node3D
+	var plume_mat: ShaderMaterial = root.get_meta("vfx_plume_mat", null) as ShaderMaterial
+	if plume_root != null and plume_mat != null:
+		var show_plume: bool = (not is_station) and (not coasting) and (stealth_dim <= 0.01) and (thrust_frac > 0.04)
+		plume_root.visible = show_plume
+		if show_plume:
+			var len_scale: float = clampf(0.45 + thrust_frac * 0.85 + (0.28 if overthrust else 0.0), 0.40, 1.75)
+			var wid_scale: float = clampf(0.75 + thrust_frac * 0.35 + (0.15 if overthrust else 0.0), 0.70, 1.35)
+			plume_root.scale = Vector3(len_scale, wid_scale, wid_scale)
+			var p_alpha: float = clampf(0.38 + thrust_frac * 0.42, 0.35, 0.88)
+			var p_col: Color = Color(1.0, 0.56, 0.28, p_alpha) if is_hostile else Color(0.42, 0.88, 1.0, p_alpha)
+			if overthrust:
+				p_col = Color(1.0, 0.78, 0.38, minf(0.92, p_alpha * 1.12))
+			var flick: float = 0.0
+			if impeller_damaged or hull_frac < 0.35:
+				flick = clampf(0.45 + (0.35 - minf(hull_frac, 0.35)) * 1.5, 0.45, 1.0)
+			plume_mat.set_shader_parameter("plume_color", p_col)
+			plume_mat.set_shader_parameter("sim_time", _sim_time)
+			plume_mat.set_shader_parameter("flicker_amt", flick)
+			plume_mat.set_shader_parameter("plume_seed", dmg_seed)
 
 
 func commit_frame() -> void:

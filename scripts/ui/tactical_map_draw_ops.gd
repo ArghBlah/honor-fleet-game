@@ -107,7 +107,7 @@ func draw_map() -> void:
 		g.vector_vfx.ship_sprite_layer.begin_frame(l_dir, float(g.game_time), bool(g.vector_vfx.bloom_enabled))
 	if g.vector_vfx != null and g.vector_vfx.ship_3d_layer != null:
 		g.vector_vfx.ship_3d_layer.visible = show_battle_layers
-		g.vector_vfx.ship_3d_layer.begin_frame(g_size, l_dir)
+		g.vector_vfx.ship_3d_layer.begin_frame(g_size, l_dir, float(g.game_time))
 	var fleet_arr: Array = g.fleet
 	var framed: Array = g._living(fleet_arr)
 	if framed.is_empty():
@@ -1228,7 +1228,24 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 				var m3d_path: String = ShipSpriteLibraryType.resolve_model_path(fac, tier, cid)
 				if m3d_path != "":
 					var draw_len: float = ShipSpriteLibraryType.model3d_draw_length(tier, half_len)
-					if g.vector_vfx.ship_3d_layer.add_ship(m3d_path, sc, facing, r_deg, draw_len, hull_frac, hit_flash):
+					var is_host_3d: bool = bool(g._is_hostile(s))
+					var is_coast_3d: bool = bool(s.get("coast", false))
+					var is_dark_3d: bool = (wedge_frac <= 0.02) and (not bool(s.get("is_station", false)))
+					var is_over_3d: bool = bool(s.get("overthrust", false))
+					var thrust_3d: float = 0.0 if (is_coast_3d or is_dark_3d) else clampf(float(s.get("plan_thrust", 0.0)), 0.0, 1.35)
+					var imp_dmg_3d: bool = (str(g._disabled_reason(s)) != "") or (float(s.get("impeller_damage", 0.0)) > 0.0) or (hull_frac < 0.35)
+					var vfx_3d: Dictionary = {
+						"dmg_seed": dmg_seed,
+						"wedge_frac": wedge_frac,
+						"thrust_frac": thrust_3d,
+						"is_hostile": is_host_3d,
+						"coasting": is_coast_3d,
+						"overthrust": is_over_3d,
+						"impeller_damaged": imp_dmg_3d,
+						"is_dark": is_dark_3d,
+						"is_station": tier in ["platform", "station"],
+					}
+					if g.vector_vfx.ship_3d_layer.add_ship(m3d_path, sc, facing, r_deg, draw_len, hull_frac, hit_flash, vfx_3d):
 						return true
 			var roll_tex: Texture2D = ShipSpriteLibraryType.load_roll3d_sheet(fac, tier, cid)
 			if roll_tex != null:

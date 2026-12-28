@@ -1555,7 +1555,7 @@ func _draw_station_visual(tex_kind: String, c: Vector2, sr: float, tint_col: Col
 	if GameSettingsType.ship_render_mode() == "roll3d" and g != null and g.vector_vfx != null and g.vector_vfx.ship_3d_layer != null and bool(g.vector_vfx.ship_3d_layer.visible):
 		var st_m3d_path: String = ShipSpriteLibraryType.resolve_station_model_path(tex_kind)
 		if st_m3d_path != "":
-			if g.vector_vfx.ship_3d_layer.add_ship(st_m3d_path, c, 0.0, 0.0, sr * 2.0, 1.0, 0.0):
+			if g.vector_vfx.ship_3d_layer.add_ship(st_m3d_path, c, 0.0, 0.0, sr * 2.0, 1.0, 0.0, {"is_station": true}):
 				return true
 	return ShipSpriteLibraryType.draw_station(g, tex_kind, c, sr, tint_col, 0.0)
 

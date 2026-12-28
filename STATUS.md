@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 360
-- **Last Feature Commit:** Build 360 (local `main` — Fix Premature Pause on Unheard Enemy Active Pings)
+- **Live Build:** 361
+- **Last Feature Commit:** Build 361 (local `main` — 3D Tactical Polish: Procedural Battle Damage, Roll-Synced Wedge Bands & Stern Plumes)
 - **Installed Assets:** `154/154` portraits · `19/19` hero plates · `52/52` 2D ship sprites (strict `1024px` max edge) · `52/52` real-time 3D `.glb` warships & stations (100% fleet coverage) · `52/52` 3D roll atlases (fallback) · `4/4` ordnance sprites (`1024px`) · `3/3` terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `16` mastered orchestral soundtrack tracks (`3 Intro`, `5 4X`, `8 Battle`; `assets/music/*.mp3`)
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,11 +12,11 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 360** on local `main` (Light-Speed Active Enemy Ping Pause Fix).
+- **Current Build & Commit:** **Build 361** on local `main` (3D Tactical Polish — Procedural 3D Battle Damage Shader, Roll-Synced 3D Impeller Wedge Bands, 3D Stern Thruster Plumes with Crippled Flicker, and Stealth Hull Dimming).
 - **Verified / Completed:**
-  - **Build 360 — Complete & Verified Locally (Fix Premature Pause on Unheard Enemy Active Pings):** Fixed `_approach_interrupt_reason()` (`scripts/playtest.gd`, via `should_interrupt_for_ping()`) so Approach to Contact only pauses for `"enemy active ping"` once the enemy ping's light-speed wavefront has actually reached a friendly ship (`p["heard"] == true`) and before it has finished fading (`not p["done"]`). Moved hostile `sensor_ping` audio playback in `scripts/combat/sensor_contact_ops.gd` from `_emit_ping()` to `_ping_heard()` so enemy pings are heard only upon light-speed arrival at a friendly hull. Added 4 regression checks in `scripts/tests/headless_tests.gd`.
+  - **Build 361 — Complete & Verified Locally (3D Tactical Polish):** Upgraded `scripts/ui/ship_3d_layer.gd` and wired live ship telemetry in `scripts/ui/tactical_map_draw_ops.gd` and `scripts/scenarios/scenario_runtime.gd`: (1) object-space 3D battle-damage shader overlay anchored to each `.glb` hull (carbonized scorch below 86% hull, smoldering molten-orange breaches below 58%, intermittent cyan-white electrical arcing below 30%, crisp hit-flash bloom, and subtle stealth dimming when running dark); (2) pooled dorsal & ventral 3D impeller-wedge shimmer bands that rotate in 3D local space as ships roll onto their broadsides (calmer when coasting/Hold Vector, brighter on overthrust, off when dark or on stations); (3) crossed 3D stern thruster plumes visible at every roll angle, scaling with throttle, warming to gold-white on overthrust, and flickering/sputtering when impeller-damaged or crippled; and (4) refined 3-point naval rim lighting synced to simulation `game_time` (zero animation creep during `"plan"` or mouseovers).
 - **Exact Next Step + Files to Touch:**
-  - **Playtest Inbox / Next Track:** ECM / PD / CM Combat VFX Polish Pass (or live playtest sweep of Builds 354–360).
+  - **Playtest Inbox / Next Track:** ECM / PD / CM Combat VFX Polish Pass, or live playtest sweep of Builds 354–361.
 - **Open Bugs / Decisions:**
   - **Temp raw backup:** `/tmp/hf_music_raw_backup` holds copies of the 10 original Build 337 raw MP3s plus the 6 Build 339 raw MP3s if needed before reboot.
   - **Note:** `data/rmn/daedalus_pilot.json` remains modified unstaged locally (never commit per `AGENTS.md`).

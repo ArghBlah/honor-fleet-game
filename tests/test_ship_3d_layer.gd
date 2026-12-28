@@ -148,7 +148,91 @@ func _initialize() -> void:
 		assert(covered_glbs.has(ep), "asset_inspection_gallery missing .glb model: %s" % ep)
 	assert(covered_glbs.size() == 52, "Expected 52 unique .glb models in gallery, got %d" % covered_glbs.size())
 
-	print("[test_ship_3d_layer] PASS: All 52/52 .glb models loaded + roll-freeze + Astra SD fix + 52-asset Gallery verified.")
+	# Build 361 regression checks: 3D tactical VFX (damage/stealth shader overlay,
+	# roll-synced 3D impeller wedge shimmer, stern thruster plumes, sim-time sync).
+	var vfx_layer := Ship3DLayerType.new()
+	get_root().add_child(vfx_layer)
+	var test_model: String = "res://assets/ship_models/manticore/waller.glb"
+	var station_model: String = "res://assets/ship_models/stations/station.glb"
+	vfx_layer.begin_frame(Vector2(1280.0, 720.0), Vector2(0.75, -0.55).normalized(), 42.5)
+	# 1) Healthy ship under thrust: no damage overlay, wedge & plume visible, no flicker
+	assert(vfx_layer.add_ship(test_model, Vector2(200.0, 200.0), 0.0, 0.0, 140.0, 1.0, 0.0, {
+		"dmg_seed": 1.25, "wedge_frac": 1.0, "thrust_frac": 0.75,
+		"is_hostile": false, "coasting": false, "overthrust": false,
+		"impeller_damaged": false, "is_dark": false, "is_station": false,
+	}), "Failed to add healthy ship for Build 361 VFX test")
+	# 2) Coasting (Hold Vector): wedge stays visible, stern plume off
+	assert(vfx_layer.add_ship(test_model, Vector2(400.0, 200.0), 0.0, -90.0, 140.0, 1.0, 0.0, {
+		"dmg_seed": 2.5, "wedge_frac": 1.0, "thrust_frac": 0.5,
+		"is_hostile": false, "coasting": true, "overthrust": false,
+		"impeller_damaged": false, "is_dark": false, "is_station": false,
+	}), "Failed to add coasting ship for Build 361 VFX test")
+	# 3) Running dark / stealth: stealth dim overlay active, wedge & plume hidden
+	assert(vfx_layer.add_ship(test_model, Vector2(600.0, 200.0), 0.0, 0.0, 140.0, 1.0, 0.0, {
+		"dmg_seed": 3.5, "wedge_frac": 0.0, "thrust_frac": 0.0,
+		"is_hostile": true, "coasting": false, "overthrust": false,
+		"impeller_damaged": false, "is_dark": true, "is_station": false,
+	}), "Failed to add stealth ship for Build 361 VFX test")
+	# 4) Crippled & impeller-damaged ship: damage overlay active, plume flickers
+	assert(vfx_layer.add_ship(test_model, Vector2(800.0, 200.0), 0.0, 45.0, 140.0, 0.22, 0.0, {
+		"dmg_seed": 4.5, "wedge_frac": 0.5, "thrust_frac": 0.8,
+		"is_hostile": true, "coasting": false, "overthrust": true,
+		"impeller_damaged": true, "is_dark": false, "is_station": false,
+	}), "Failed to add crippled ship for Build 361 VFX test")
+	# 5) Station: wedge & plume always hidden even if passed non-zero fractions
+	assert(vfx_layer.add_ship(station_model, Vector2(1000.0, 200.0), 0.0, 0.0, 140.0, 1.0, 0.0, {
+		"is_station": true, "wedge_frac": 1.0, "thrust_frac": 1.0,
+	}), "Failed to add station for Build 361 VFX test")
+	vfx_layer.commit_frame()
+
+	var ship_pool: Array = vfx_layer._pools.get(test_model, []) as Array
+	assert(ship_pool.size() == 4, "Expected 4 pooled ship instances, got %d" % ship_pool.size())
+	var n_healthy: Node3D = ship_pool[0] as Node3D
+	var n_coast: Node3D = ship_pool[1] as Node3D
+	var n_dark: Node3D = ship_pool[2] as Node3D
+	var n_crippled: Node3D = ship_pool[3] as Node3D
+	var st_pool: Array = vfx_layer._pools.get(station_model, []) as Array
+	assert(st_pool.size() == 1, "Expected 1 pooled station instance, got %d" % st_pool.size())
+	var n_station: Node3D = st_pool[0] as Node3D
+
+	# Verify healthy ship
+	var h_meshes: Array = n_healthy.get_meta("hull_meshes", []) as Array
+	assert(h_meshes.size() > 0, "Healthy ship should cache hull_meshes")
+	assert((h_meshes[0] as MeshInstance3D).material_overlay == null, "Healthy ship should have no damage overlay")
+	assert((n_healthy.get_meta("vfx_wedge_top") as MeshInstance3D).visible, "Healthy ship wedge top should be visible")
+	assert((n_healthy.get_meta("vfx_wedge_bot") as MeshInstance3D).visible, "Healthy ship wedge bot should be visible")
+	assert((n_healthy.get_meta("vfx_plume_root") as Node3D).visible, "Healthy ship stern plume should be visible")
+	var h_wmat: ShaderMaterial = n_healthy.get_meta("vfx_wedge_mat") as ShaderMaterial
+	assert(absf(float(h_wmat.get_shader_parameter("sim_time")) - 42.5) < 0.01, "Wedge sim_time should sync to 42.5")
+
+	# Verify coasting ship
+	assert((n_coast.get_meta("vfx_wedge_top") as MeshInstance3D).visible, "Coasting ship wedge should stay visible")
+	assert(not (n_coast.get_meta("vfx_plume_root") as Node3D).visible, "Coasting ship stern plume should be hidden")
+
+	# Verify stealth / running dark ship
+	var d_meshes: Array = n_dark.get_meta("hull_meshes", []) as Array
+	assert((d_meshes[0] as MeshInstance3D).material_overlay != null, "Dark ship should have stealth dim overlay")
+	assert(not (n_dark.get_meta("vfx_wedge_top") as MeshInstance3D).visible, "Dark ship wedge should be hidden")
+	assert(not (n_dark.get_meta("vfx_plume_root") as Node3D).visible, "Dark ship plume should be hidden")
+
+	# Verify crippled / impeller-damaged ship
+	var c_meshes: Array = n_crippled.get_meta("hull_meshes", []) as Array
+	assert((c_meshes[0] as MeshInstance3D).material_overlay != null, "Crippled ship should have damage overlay")
+	var c_dmat: ShaderMaterial = n_crippled.get_meta("vfx_dmg_mat") as ShaderMaterial
+	assert(float(c_dmat.get_shader_parameter("hull_frac")) < 0.25, "Crippled ship hull_frac uniform mismatch")
+	assert(absf(float(c_dmat.get_shader_parameter("sim_time")) - 42.5) < 0.01, "Damage sim_time should sync to 42.5")
+	assert((n_crippled.get_meta("vfx_plume_root") as Node3D).visible, "Crippled thrusting ship plume should be visible")
+	var c_pmat: ShaderMaterial = n_crippled.get_meta("vfx_plume_mat") as ShaderMaterial
+	assert(float(c_pmat.get_shader_parameter("flicker_amt")) > 0.4, "Crippled impeller plume should flicker")
+
+	# Verify station
+	assert(not (n_station.get_meta("vfx_wedge_top") as MeshInstance3D).visible, "Station wedge should be hidden")
+	assert(not (n_station.get_meta("vfx_plume_root") as Node3D).visible, "Station plume should be hidden")
+
+	vfx_layer.clear_all()
+	vfx_layer.queue_free()
+
+	print("[test_ship_3d_layer] PASS: All 52/52 .glb models + roll-freeze + Astra SD + Gallery + Build 361 3D VFX verified.")
 	quit(0)
 
 

@@ -5,7 +5,15 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 360 (**Build 360: Fix Premature Pause on Unheard Enemy Active Pings**; `BUILD_LABEL` in `scripts/playtest.gd` reads `360`).
+- Latest build: 361 (**Build 361: 3D Tactical Polish — Procedural Battle Damage, Roll-Synced Wedge Bands & Stern Plumes**; `BUILD_LABEL` in `scripts/playtest.gd` reads `361`).
+
+### Build 361 — 3D Tactical Polish (Procedural Battle Damage, Roll-Synced Wedge Bands & Stern Plumes)
+- Upgraded `scripts/ui/ship_3d_layer.gd` and wired live ship telemetry in `scripts/ui/tactical_map_draw_ops.gd` and `scripts/scenarios/scenario_runtime.gd`:
+  - **3D Object-Space Battle-Damage & Stealth Overlay Shader:** Anchored to each `.glb` hull's 3D vertex space so battle scars rotate and roll seamlessly with the ship — carbonized scorch patches below 86% hull, pulsing molten-orange hull breaches below 58%, intermittent cyan-white electrical power-grid arcing below 30%, crisp additive hit-flash bloom, and subtle dark dimming when running stealth/dark (zero overlay cost on undamaged ships).
+  - **Roll-Synced 3D Impeller-Wedge Shimmer Bands:** Pooled dorsal and ventral translucent gravitational bands attached in each ship's 3D local space so the glowing blue-cyan (friendly) or crimson-amber (hostile) impeller wedge physically tilts into view as a ship rolls ±90° onto a broadside (calmer when coasting/Hold Vector, brighter under overthrust, hidden when dark or on orbital stations).
+  - **Crossed 3D Stern Thruster Plumes with Crippled Flicker:** Dual-plane aft thruster glow cones visible at every longitudinal roll angle, scaling smoothly with throttle, shifting to gold-white under overthrust, cutting off when coasting/dark, and sputtering/flickering when impeller-damaged or below 35% hull.
+  - **Simulation-Time Synced Lighting & Animation:** Synced all shader pulses to `g.game_time` (via `begin_frame(vp_size, light_dir, sim_time)`) so animations stay completely frozen during `"plan"`/`"pause"` and mouseovers, and refined the 3-point naval starlight rig for sharper bevel specular contrast.
+- Extended `tests/test_ship_3d_layer.gd` with Build 361 3D VFX checks (damage overlay activation, wedge visibility across normal/coast/dark/station states, stern plume flicker) and verified via Godot 4.8 headless and `python3 tools/check_build.py`.
 
 ### Build 360 — Fix Premature Pause on Unheard Enemy Active Pings
 - Fixed `_approach_interrupt_reason()` (`scripts/playtest.gd`, via `should_interrupt_for_ping()`) so **Approach to Contact** only pauses for `"enemy active ping"` once the enemy ping's light-speed wavefront has actually reached a living friendly ship (`p["heard"] == true`) and before the ping has finished (`not p["done"]`), eliminating premature pauses from out-of-range or not-yet-arrived enemy pings at battle start.
