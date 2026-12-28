@@ -16,7 +16,8 @@
 - **Verified / Completed:**
   - **Build 362 — Complete & Verified Locally (3D Overthrust Alignment & Battle-Damage Cleanup):** Fixed two visual defects on 3D warships reported from Build 361 playtesting: (1) anchored `SternPlume` in `scripts/ui/ship_3d_layer.gd` flush to each `.glb` hull's true local aft engine-bell AABB (`_compute_hull_min_x`, `-0.50`) with crossed quads extending strictly aft (`-X`) so thrust and overthrust plumes stay locked to the engine bells at every zoom level and roll angle, boosted overthrust plumes to vivid golden-amber-white even at zero nominal throttle, and suppressed the legacy 2D screen-space overthrust streaks in `scripts/ui/vector_vfx.gd` when 3D ships are active; (2) suppressed legacy 2D silhouette hull-breach void polygons (`draw_hull_breaches`) and floating 2D breach flame/arc sticks on active 3D hulls in `vector_vfx.gd`, while calibrating the 3D object-space battle-damage shader (`_damage_shader`) so carbonized scorch, molten hull breaches, and electrical arcs read cleanly on damaged and struck 3D ships.
 - **Exact Next Step + Files to Touch:**
-  - **Playtest Inbox / Next Track:** ECM / PD / CM Combat VFX Polish Pass, or live playtest sweep of Builds 354–362.
+  - **Playtest Sweep (Builds 354–362):** Complete (owner-verified).
+  - **Next Track (Paused on Owner Hold):** ECM / PD / CM Combat VFX Polish Pass, or Release & Packaging Prep (standalone macOS `.app` export).
 - **Open Bugs / Decisions:**
   - **Temp raw backup:** `/tmp/hf_music_raw_backup` holds copies of the 10 original Build 337 raw MP3s plus the 6 Build 339 raw MP3s if needed before reboot.
   - **Note:** `data/rmn/daedalus_pilot.json` remains modified unstaged locally (never commit per `AGENTS.md`).
