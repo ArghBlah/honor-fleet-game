@@ -319,10 +319,12 @@ func _step_missiles(dt: float) -> void:
 						continue
 					keep.append(m)
 				continue
-		# Build 131: Universal Surrender Beacon — a struck target stays a target until its direct
-		# light-speed surrender beacon reaches the salvo; on receipt, retarget or self-destruct.
-		var homing_on_hulk: bool = not target.is_empty() and g._is_hulk(target) and g.game_time < float(m.get("recall_t", INF))
-		if (target.is_empty() or not bool(target.get("alive", false))) and not homing_on_hulk:
+		# Build 131 / Build 367: Universal Surrender Beacon — ONLY a struck ship whose light-speed
+		# surrender beacon (recall_t) hasn't reached the salvo yet keeps missiles homing on it.
+		# Destroyed hulks (hulked/going_critical/destroyed) immediately drop lock and trigger retargeting.
+		var homing_on_hulk: bool = not target.is_empty() and bool(target.get("struck", false)) and g._is_hulk(target) and m.has("recall_t") and g.game_time < float(m["recall_t"])
+		var target_dead_now: bool = target.is_empty() or not bool(target.get("alive", false)) or bool(target.get("destroyed", false)) or bool(target.get("hulked", false)) or bool(target.get("going_critical", false))
+		if target_dead_now and not homing_on_hulk:
 			var from_beacon: bool = bool(m.get("surrender_beacon", false))
 			if from_beacon:
 				m.erase("surrender_beacon")
@@ -449,7 +451,7 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 	var m_pos: Vector2 = Vector2(m["pos"])
 	if available > 0.0:
 		for e in g._enemies_of(shooter):
-			if not bool(e["alive"]):
+			if not bool(e["alive"]) or bool(e.get("destroyed", false)) or bool(e.get("hulked", false)) or bool(e.get("going_critical", false)):
 				continue
 			var e_pos: Vector2 = Vector2(e["pos"])
 			var d: float = m_pos.distance_to(e_pos)
@@ -788,6 +790,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		if (mag_left == 0 or float(mag_left) / float(mag_max) <= 0.15) and not bool(g.chatter_ammo_warned.get(sid_ammo, false)):
 			g.chatter_ammo_warned[sid_ammo] = true
 			g._chatter_emit("ammo_low", shooter, {"count": mag_left})
+			g._trigger_auto_pause("friendly_ammo_low", "ammo low: %s (%d left)" % [g._shown_name(shooter), mag_left])
 	if g._is_hostile(shooter) and g.state == "exec":
 		if g._detected(salvo):
 			salvo["prompted"] = true
@@ -803,6 +806,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 				g._prompt_incoming(salvo, "launch")
 			else:
 				g._log("[color=yellow]Enemy launches %d missiles (#%d) at %s. Auto countermissiles will answer.[/color]" % [n, int(salvo["id"]), g._shown_name(target)])
+				g._trigger_auto_pause("incoming_salvo", "incoming salvo #%d (%d msl)" % [int(salvo["id"]), n])
 		else:
 			g._log("Sensors saw %s launch, but salvo #%d is coasting with its drive off and can't be tracked yet. You'll get a prompt when it's picked up (inside %d hexes, or when its drive lights)." % [
 				g._shown_name(shooter), int(salvo["id"]), int(g.PASSIVE_BALLISTIC_MISSILE_RANGE)])
@@ -887,6 +891,7 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 			g._prompt_incoming(salvo, "launch")
 		else:
 			g._log("[color=yellow]Enemy missile pods ignite! Wave #%d (%d missiles) streaking toward %s.[/color]" % [int(salvo["id"]), count, g._shown_name(target)])
+			g._trigger_auto_pause("incoming_salvo", "enemy pod wave #%d (%d msl)" % [int(salvo["id"]), count])
 	elif not g._is_hostile(shooter):
 		var mt_lbl: String = MissileTypesType.display_name(missile_type)
 		var tag_s: String = " (%s)" % mt_lbl if missile_type != "standard" else ""
@@ -944,8 +949,9 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var from_point: Vector2 = Vector2(target["pos"]) - incoming_vel.normalized() * 10.0 if incoming_vel.length() > 0.001 else Vector2(m.get("pos", target["pos"]))
 	var on_wedge: bool = DamageResolverType.is_wedge_hit(target, from_point)
 	# A ship caught at ease meets a surprise salvo with passive defenses only (its wedge and sidewalls).
-	# Build 77: a ship that has struck doesn't defend itself at all.
-	var surprised: bool = g._caught_by_surprise(target, m) or not bool(target["alive"])
+	# Build 77 / Build 367: a struck, destroyed, hulked, or going-critical ship NEVER defends itself.
+	var target_combat_dead: bool = not bool(target.get("alive", false)) or bool(target.get("destroyed", false)) or bool(target.get("hulked", false)) or bool(target.get("struck", false)) or bool(target.get("going_critical", false))
+	var surprised: bool = g._caught_by_surprise(target, m) or target_combat_dead
 	# Build 89: a dark ship (or one whose defences aren't back yet) has no ECM, decoys or point defense.
 	if not StealthType.defenses_on(target, g.game_time):
 		surprised = true
@@ -989,14 +995,14 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var ship_pd: int = int(pd_result["kills"])
 	n -= ship_pd
 	var escort_pd: int = 0
-	if n > 0:
+	if n > 0 and not target_combat_dead:
 		escort_pd = g._escort_point_defense(target, n, mql, from_point)
 		n -= escort_pd
 	var pd: int = ship_pd + escort_pd
 	var hits: int = maxi(0, n)
 	# Build 329: Wedge Interposition — screening ally with rolled wedge deflects ~35% of arriving warheads.
 	var interpose_k: int = 0
-	if hits >= 2:
+	if hits >= 2 and not target_combat_dead:
 		var interposer_m: Dictionary = g._find_wedge_interposer(target, from_point)
 		if not interposer_m.is_empty():
 			interpose_k = mini(hits - 1, maxi(1, floori(float(hits) * 0.35)))
@@ -1043,6 +1049,8 @@ func _resolve_salvo(m: Dictionary) -> void:
 		if g.tactical_audio != null and (not g._is_hostile(target) or g._detected_ship(target)):
 			g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.8 + float(result["hull_damage"]) * 0.018, 0.8, 1.35))
 			g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 1.0)
+		if not g._is_hostile(target) and bool(target.get("alive", false)):
+			g._trigger_auto_pause("friendly_hull_hit", "hull breach: %s (-%d)" % [g._shown_name(target), int(result["hull_damage"])])
 	elif hits > 0 and g.tactical_audio != null and (not g._is_hostile(target) or g._detected_ship(target)):
 		g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.95)
 		g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 0.55)
@@ -1106,6 +1114,8 @@ func _resolve_salvo(m: Dictionary) -> void:
 
 
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null, shooter: Dictionary = {}) -> Dictionary:
+	if not bool(ship.get("alive", false)) or bool(ship.get("destroyed", false)) or bool(ship.get("hulked", false)) or bool(ship.get("struck", false)) or bool(ship.get("going_critical", false)):
+		return {"kills": 0, "strength": 0, "fired": false}
 	var tech_ecm: int = int((ship.get("strategic_tech", {}) as Dictionary).get("ecm_mod", 0))
 	var ew_foul_ecm: int = MissileTypesType.EW_FOUL_ECM_PENALTY if g._sensors_fouled(ship) else 0
 	var ew_mode_ecm: int = DefenseResolverType.ew_ecm_mod(ship)
@@ -1149,7 +1159,7 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null, s
 
 
 func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null, silent_if_busy: bool = false, power_fraction: float = 1.0, closing_speed: float = 0.0) -> Dictionary:
-	if missiles_n <= 0 or power_fraction <= 0.0:
+	if missiles_n <= 0 or power_fraction <= 0.0 or not bool(ship.get("alive", false)) or bool(ship.get("destroyed", false)) or bool(ship.get("hulked", false)) or bool(ship.get("struck", false)) or bool(ship.get("going_critical", false)):
 		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": "", "fraction": 0.0}
 	var tech_pd: float = float((ship.get("strategic_tech", {}) as Dictionary).get("pd_mod", 0.0))
 	var adm_pd: float = maxf(0.0, float(g.strategic_bridge_ops._active_admiral_for(ship).get("pd_bonus", 0.0)))
@@ -1199,6 +1209,8 @@ func _screen_passing_salvo(m: Dictionary) -> void:
 	if bool(m["dead"]) or int(m["n"]) <= 0:
 		return
 	var target: Dictionary = m["target"]
+	if target.is_empty() or not bool(target.get("alive", false)) or bool(target.get("destroyed", false)) or bool(target.get("hulked", false)) or bool(target.get("struck", false)) or bool(target.get("going_critical", false)):
+		return
 	var tid: String = str(target.get("id", ""))
 	var target_hostile: bool = g._is_hostile(target)
 	if not target_hostile and not m.has("detected_at"):
@@ -1211,7 +1223,7 @@ func _screen_passing_salvo(m: Dictionary) -> void:
 		if bool(m["dead"]) or int(m["n"]) <= 0:
 			break
 		var aid: String = str(ally["id"])
-		if aid == tid or not bool(ally["alive"]) or screened_by.has(aid):
+		if aid == tid or not bool(ally["alive"]) or bool(ally.get("destroyed", false)) or bool(ally.get("hulked", false)) or bool(ally.get("going_critical", false)) or screened_by.has(aid):
 			continue
 		if not StealthType.defenses_on(ally, g.game_time) or g._alert(ally) == "ease":
 			continue

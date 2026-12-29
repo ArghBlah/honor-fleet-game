@@ -407,6 +407,8 @@ static func wedge_thresholds(posture: String) -> Dictionary:
 # escort commit part of its mount to a ward and keep the remainder ready for self-defense.
 static func resolve_point_defense(ship: Dictionary, missiles_n: int, mql: int, game_time: float, active_rows: Array, rng: RandomNumberGenerator, on_wedge: bool = false, pd_cooldown: float = PD_COOLDOWN, ato_grade: String = "AVG", alert_mod: int = 0, from_point = null, power_fraction: float = 1.0, extra_pd_power: float = 0.0) -> Dictionary:
 	var total_boxes := effective_pd_boxes(ship).size()
+	if not bool(ship.get("alive", true)) or bool(ship.get("destroyed", false)) or bool(ship.get("hulked", false)) or bool(ship.get("struck", false)) or bool(ship.get("going_critical", false)):
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": "", "fraction": 0.0}
 	var mount := pd_mount_for(ship, from_point, on_wedge)
 	if missiles_n <= 0 or mount == "" or power_fraction <= 0.0:
 		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount, "fraction": 0.0}

@@ -1187,6 +1187,7 @@ func _build_ui() -> void:
 	g.auto_slow_check.tooltip_text = "Drop back to 1x automatically when a new enemy ship is spotted or an incoming salvo is detected within 40 hexes."
 	g.auto_slow_check.toggled.connect(func(on: bool) -> void:
 		g.auto_slow_enabled = on
+		GameSettingsType.set_auto_pause_enabled("auto_slow_1x", on, true)
 	)
 	_style_check(g.auto_slow_check, "commit", CMD_TURN_COL)
 	turn_right.add_child(g.auto_slow_check)

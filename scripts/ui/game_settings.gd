@@ -41,6 +41,16 @@ const DEFAULT_DISPATCH_FILTERS := {
 	"detachments": false,
 }
 
+const DEFAULT_AUTO_PAUSE := {
+	"new_contact": false,
+	"incoming_salvo": false,
+	"friendly_hull_hit": false,
+	"ship_destroyed": true,
+	"friendly_ammo_low": false,
+	"surrender_demand": true,
+	"auto_slow_1x": true,
+}
+
 const PRESETS := [
 	{"id": "small", "label": "Small (95%)", "scale": 0.95},
 	{"id": "standard", "label": "Standard (100%)", "scale": 1.00},
@@ -74,6 +84,7 @@ static var _ui_palette := DEFAULT_UI_PALETTE
 static var _hotkeys: Dictionary = {}
 static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
+static var _auto_pause: Dictionary = {}
 static var _oni_dossier_banner_enabled := true
 static var _ship_cad_enabled := DEFAULT_SHIP_CAD
 static var _ship_render_mode := DEFAULT_SHIP_RENDER_MODE
@@ -97,6 +108,7 @@ static func load_settings() -> void:
 	_hotkeys = HotkeyConfigType.default_bindings()
 	_custom_formation_presets = []
 	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
+	_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
 	_oni_dossier_banner_enabled = true
 	_ship_cad_enabled = DEFAULT_SHIP_CAD
 	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
@@ -144,6 +156,7 @@ static func load_settings() -> void:
 	_hotkeys = HotkeyConfigType.sanitize_bindings(d.get("hotkeys", {}))
 	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
 	_dispatch_filters = _sanitize_dispatch_filters(d.get("dispatch_filters", {}))
+	_auto_pause = _sanitize_auto_pause(d.get("auto_pause", {}))
 	var raw_oni_b = d.get("oni_dossier_banner_enabled", true)
 	_oni_dossier_banner_enabled = bool(raw_oni_b) if typeof(raw_oni_b) == TYPE_BOOL else true
 	var raw_cad = d.get("ship_cad_enabled", DEFAULT_SHIP_CAD)
@@ -173,6 +186,8 @@ static func save_settings() -> bool:
 		_hotkeys = HotkeyConfigType.default_bindings()
 	if _dispatch_filters.is_empty():
 		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
+	if _auto_pause.is_empty():
+		_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
 	f.store_string(JSON.stringify({
 		"version": 13,
 		"text_scale": _text_scale,
@@ -190,6 +205,7 @@ static func save_settings() -> bool:
 		"hotkeys": _hotkeys,
 		"formation_presets": _custom_formation_presets,
 		"dispatch_filters": _dispatch_filters,
+		"auto_pause": _auto_pause,
 		"oni_dossier_banner_enabled": _oni_dossier_banner_enabled,
 		"ship_cad_enabled": _ship_cad_enabled,
 		"ship_render_mode": _ship_render_mode,
@@ -241,6 +257,59 @@ static func set_dispatch_filters(new_map: Dictionary, persist: bool = true) -> D
 	if persist:
 		save_settings()
 	return _dispatch_filters.duplicate()
+
+
+static func _sanitize_auto_pause(raw) -> Dictionary:
+	var out: Dictionary = DEFAULT_AUTO_PAUSE.duplicate()
+	if typeof(raw) == TYPE_DICTIONARY:
+		var rd: Dictionary = raw
+		for k in DEFAULT_AUTO_PAUSE.keys():
+			if rd.has(k) and typeof(rd[k]) == TYPE_BOOL:
+				out[k] = bool(rd[k])
+	return out
+
+
+static func auto_pause_settings() -> Dictionary:
+	if not _loaded:
+		load_settings()
+	if _auto_pause.is_empty():
+		_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
+	return _auto_pause.duplicate()
+
+
+static func is_auto_pause_enabled(key: String) -> bool:
+	var m: Dictionary = auto_pause_settings()
+	return bool(m.get(key, DEFAULT_AUTO_PAUSE.get(key, false)))
+
+
+static func set_auto_pause_enabled(key: String, enabled: bool, persist: bool = true) -> Dictionary:
+	if not _loaded:
+		load_settings()
+	if _auto_pause.is_empty():
+		_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
+	if DEFAULT_AUTO_PAUSE.has(key):
+		_auto_pause[key] = bool(enabled)
+		if persist:
+			save_settings()
+	return _auto_pause.duplicate()
+
+
+static func set_auto_pause_settings(new_map: Dictionary, persist: bool = true) -> Dictionary:
+	if not _loaded:
+		load_settings()
+	_auto_pause = _sanitize_auto_pause(new_map)
+	if persist:
+		save_settings()
+	return _auto_pause.duplicate()
+
+
+static func reset_auto_pause(persist: bool = true) -> Dictionary:
+	if not _loaded:
+		load_settings()
+	_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
+	if persist:
+		save_settings()
+	return _auto_pause.duplicate()
 
 
 static func is_oni_dossier_banner_enabled() -> bool:

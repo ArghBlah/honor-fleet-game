@@ -2588,23 +2588,51 @@ func _step_dive(delta: float) -> void:
 
 
 func _draw_dive_fx_overlay() -> void:
-	if _dive_fx_overlay == null or _dive_bloom_alpha <= 0.005:
+	if _dive_fx_overlay == null:
 		return
-	if _dive_bloom_tex == null:
-		var bc: Color = _dive_bloom_color
-		_dive_bloom_tex = CicWidgetsType.make_radial_glow_texture(
-			Color(lerpf(bc.r, 1.0, 0.5), lerpf(bc.g, 0.96, 0.5), lerpf(bc.b, 0.80, 0.5), 0.30),
-			Color(0.45, 0.88, 0.86, 0.11),
-			Color(0.0, 0.0, 0.0, 0.0),
-			128
+	if _dive_bloom_alpha > 0.005:
+		if _dive_bloom_tex == null:
+			var bc: Color = _dive_bloom_color
+			_dive_bloom_tex = CicWidgetsType.make_radial_glow_texture(
+				Color(lerpf(bc.r, 1.0, 0.5), lerpf(bc.g, 0.96, 0.5), lerpf(bc.b, 0.80, 0.5), 0.30),
+				Color(0.45, 0.88, 0.86, 0.11),
+				Color(0.0, 0.0, 0.0, 0.0),
+				128
+			)
+		var r: float = lerpf(42.0, 118.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
+		_dive_fx_overlay.draw_texture_rect(
+			_dive_bloom_tex,
+			Rect2(_dive_bloom_pos - Vector2(r, r), Vector2(r * 2.0, r * 2.0)),
+			false,
+			Color(1.0, 1.0, 1.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
 		)
-	var r: float = lerpf(42.0, 118.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
-	_dive_fx_overlay.draw_texture_rect(
-		_dive_bloom_tex,
-		Rect2(_dive_bloom_pos - Vector2(r, r), Vector2(r * 2.0, r * 2.0)),
-		false,
-		Color(1.0, 1.0, 1.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
-	)
+	# Build 367: Matching 2px tactical amber viewport border + Milspec corner L-brackets when 4X clock is paused.
+	if sim_paused and state != null:
+		var sz: Vector2 = _dive_fx_overlay.size
+		if sz.x > 300.0 and sz.y > 160.0:
+			var c_amb: Color = CicThemeType.token("accent_secondary")
+			var top_y: float = 68.0
+			var bot_y: float = sz.y - 2.0
+			var left_x: float = 2.0
+			var right_x: float = sz.x - 2.0
+			var fr := Rect2(left_x, top_y, right_x - left_x, bot_y - top_y)
+			var vig_col := Color(c_amb.r, c_amb.g, c_amb.b, 0.045)
+			var vw: float = 12.0
+			_dive_fx_overlay.draw_rect(Rect2(left_x, top_y, fr.size.x, vw), vig_col, true)
+			_dive_fx_overlay.draw_rect(Rect2(left_x, bot_y - vw, fr.size.x, vw), vig_col, true)
+			_dive_fx_overlay.draw_rect(Rect2(left_x, top_y + vw, vw, maxf(0.0, fr.size.y - vw * 2.0)), vig_col, true)
+			_dive_fx_overlay.draw_rect(Rect2(right_x - vw, top_y + vw, vw, maxf(0.0, fr.size.y - vw * 2.0)), vig_col, true)
+			_dive_fx_overlay.draw_rect(fr, Color(c_amb.r, c_amb.g, c_amb.b, 0.54), false, 2.0)
+			var arm: float = 18.0
+			var brk_col := Color(c_amb.r, c_amb.g, c_amb.b, 0.85)
+			_dive_fx_overlay.draw_line(Vector2(left_x, top_y), Vector2(left_x + arm, top_y), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(left_x, top_y), Vector2(left_x, top_y + arm), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(right_x, top_y), Vector2(right_x - arm, top_y), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(right_x, top_y), Vector2(right_x, top_y + arm), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(left_x, bot_y), Vector2(left_x + arm, bot_y), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(left_x, bot_y), Vector2(left_x, bot_y - arm), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(right_x, bot_y), Vector2(right_x - arm, bot_y), brk_col, 2.5)
+			_dive_fx_overlay.draw_line(Vector2(right_x, bot_y), Vector2(right_x, bot_y - arm), brk_col, 2.5)
 
 
 func open_system_view(sys_id: String, seamless: bool = false, instant: bool = false) -> void:
@@ -3612,6 +3640,8 @@ func _update_speed_buttons() -> void:
 		briefing_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(brief_pending))
 		var b_col: Color = Color(1.0, 0.86, 0.40) if brief_pending else (CicThemeType.token("text_main") if has_brief else CicThemeType.token("text_muted"))
 		briefing_btn.add_theme_color_override("font_color", b_col)
+	if _dive_fx_overlay != null:
+		_dive_fx_overlay.queue_redraw()
 
 
 func _on_command_battle_pressed() -> void:

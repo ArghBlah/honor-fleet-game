@@ -20,6 +20,7 @@ signal backdrop_intensity_changed(new_mode: String)
 signal ship_cad_changed(enabled: bool)
 signal palette_changed(new_palette: String)
 signal hotkeys_changed()
+signal auto_pause_changed()
 signal closed()
 
 static var _open_count := 0
@@ -36,10 +37,16 @@ var _counted_capturing := false
 
 var _tab_display_btn: Button
 var _tab_audio_btn: Button
+var _tab_autopause_btn: Button
 var _tab_hotkeys_btn: Button
 var _display_page: VBoxContainer
 var _audio_page: VBoxContainer
+var _autopause_page: VBoxContainer
 var _hotkeys_page: VBoxContainer
+var _ap_hdr_lbl: Label
+var _ap_checks: Dictionary = {}
+var _ap_cards: Array[PanelContainer] = []
+var _ap_desc_lbls: Array[Label] = []
 var _hk_pager: CicPagedListType
 var _hotkey_hint_lbl: Label
 var _hotkey_btns: Dictionary = {}
@@ -208,6 +215,14 @@ func _build_ui() -> void:
 	_tab_audio_btn.focus_mode = Control.FOCUS_NONE
 	_tab_audio_btn.pressed.connect(func() -> void: set_active_tab("audio"))
 	tab_row.add_child(_tab_audio_btn)
+
+	_tab_autopause_btn = Button.new()
+	_tab_autopause_btn.text = "Auto-Pause"
+	_tab_autopause_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_autopause_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	_tab_autopause_btn.focus_mode = Control.FOCUS_NONE
+	_tab_autopause_btn.pressed.connect(func() -> void: set_active_tab("autopause"))
+	tab_row.add_child(_tab_autopause_btn)
 
 	_tab_hotkeys_btn = Button.new()
 	_tab_hotkeys_btn.text = "Hotkeys & Keybindings"
@@ -617,7 +632,101 @@ func _build_ui() -> void:
 	_playlist_pager.attach_pager_to(mu_hdr_row)
 	_audio_page.add_child(_playlist_pager)
 
-	# --- Page 3: Hotkeys & Keybindings ---
+	# --- Page 3: Auto-Pause Triggers (Build 367) ---
+	_autopause_page = VBoxContainer.new()
+	_autopause_page.add_theme_constant_override("separation", 8)
+	_autopause_page.visible = false
+	vb.add_child(_autopause_page)
+
+	var ap_hdr_row := HBoxContainer.new()
+	ap_hdr_row.add_theme_constant_override("separation", 8)
+	_autopause_page.add_child(ap_hdr_row)
+	_ap_hdr_lbl = Label.new()
+	_ap_hdr_lbl.text = "TACTICAL AUTO-PAUSE TRIGGERS"
+	_ap_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_ap_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	_ap_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	CicThemeType.apply_bold(_ap_hdr_lbl)
+	ap_hdr_row.add_child(_ap_hdr_lbl)
+	var ap_pre_lbl := Label.new()
+	ap_pre_lbl.text = "Preset:"
+	ap_pre_lbl.add_theme_font_size_override("font_size", 11)
+	ap_pre_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	ap_hdr_row.add_child(ap_pre_lbl)
+	for ap_preset in [
+		{"label": "Default", "map": GameSettingsType.DEFAULT_AUTO_PAUSE},
+		{"label": "Cautious (All On)", "map": {"new_contact": true, "incoming_salvo": true, "friendly_hull_hit": true, "ship_destroyed": true, "friendly_ammo_low": true, "surrender_demand": true, "auto_slow_1x": true}},
+		{"label": "Minimal", "map": {"new_contact": false, "incoming_salvo": false, "friendly_hull_hit": false, "ship_destroyed": false, "friendly_ammo_low": false, "surrender_demand": true, "auto_slow_1x": true}},
+		{"label": "All Off", "map": {"new_contact": false, "incoming_salvo": false, "friendly_hull_hit": false, "ship_destroyed": false, "friendly_ammo_low": false, "surrender_demand": false, "auto_slow_1x": false}},
+	]:
+		var pd: Dictionary = ap_preset
+		var p_map: Dictionary = pd["map"]
+		var pbtn := Button.new()
+		pbtn.text = str(pd["label"])
+		pbtn.custom_minimum_size = Vector2(0.0, 26.0)
+		pbtn.focus_mode = Control.FOCUS_NONE
+		pbtn.pressed.connect(func() -> void:
+			GameSettingsType.set_auto_pause_settings(p_map, true)
+			refresh()
+			auto_pause_changed.emit()
+		)
+		ap_hdr_row.add_child(pbtn)
+
+	var ap_grid := GridContainer.new()
+	ap_grid.columns = 2
+	ap_grid.add_theme_constant_override("h_separation", 10)
+	ap_grid.add_theme_constant_override("v_separation", 8)
+	ap_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_autopause_page.add_child(ap_grid)
+
+	for ap_item in [
+		{"key": "new_contact", "title": "New Enemy Contact", "desc": "Pause mid-cycle when a previously unseen hostile warship is detected."},
+		{"key": "incoming_salvo", "title": "Incoming Missile Salvo", "desc": "Pause mid-cycle when a hostile salvo closes within danger range (40 hexes)."},
+		{"key": "friendly_hull_hit", "title": "Friendly Hull Damage", "desc": "Pause mid-cycle when enemy missiles or beams penetrate a friendly hull."},
+		{"key": "ship_destroyed", "title": "Ship Destroyed / Hulked", "desc": "Pause mid-cycle when a friendly ship or detected hostile warship is knocked out."},
+		{"key": "friendly_ammo_low", "title": "Friendly Magazine Low", "desc": "Pause mid-cycle when a friendly missile magazine drops to 10% or empty."},
+		{"key": "surrender_demand", "title": "Surrender Demand / Strike", "desc": "Pause execution when an enemy commander demands your surrender."},
+		{"key": "auto_slow_1x", "title": "Auto-Drop Speed to 1x", "desc": "Automatically step execution speed down to 1x on new contacts or close salvos."},
+	]:
+		var ad: Dictionary = ap_item
+		var akey := str(ad["key"])
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ap_grid.add_child(card)
+		_ap_cards.append(card)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 3)
+		card.add_child(cv)
+		var chk := CheckBox.new()
+		chk.text = str(ad["title"])
+		chk.add_theme_font_size_override("font_size", 12)
+		chk.focus_mode = Control.FOCUS_NONE
+		CicThemeType.apply_bold(chk)
+		chk.toggled.connect(func(on: bool) -> void:
+			if updating_ui:
+				return
+			GameSettingsType.set_auto_pause_enabled(akey, on, true)
+			auto_pause_changed.emit()
+		)
+		cv.add_child(chk)
+		_ap_checks[akey] = chk
+		var dlbl := Label.new()
+		dlbl.text = str(ad["desc"])
+		dlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dlbl.add_theme_font_size_override("font_size", 10)
+		dlbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+		cv.add_child(dlbl)
+		_ap_desc_lbls.append(dlbl)
+
+	var ap_note := Label.new()
+	ap_note.text = "Auto-Pause triggers during live tactical execution (10s WeGo and Continuous mode) and never interrupts replays or guided showcases. Press Space to resume."
+	ap_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ap_note.add_theme_font_size_override("font_size", 11)
+	ap_note.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	_autopause_page.add_child(ap_note)
+	_ap_desc_lbls.append(ap_note)
+
+	# --- Page 4: Hotkeys & Keybindings ---
 	_hotkeys_page = VBoxContainer.new()
 	_hotkeys_page.add_theme_constant_override("separation", 8)
 	_hotkeys_page.visible = false
@@ -738,6 +847,7 @@ func _build_ui() -> void:
 		var def_bi := GameSettingsType.set_backdrop_intensity(GameSettingsType.DEFAULT_BACKDROP_INTENSITY, false)
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
 		GameSettingsType.reset_hotkeys(false)
+		GameSettingsType.reset_auto_pause(false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		audio_volumes_changed.emit()
 		ship_cad_changed.emit(def_cad)
@@ -745,6 +855,7 @@ func _build_ui() -> void:
 		backdrop_intensity_changed.emit(def_bi)
 		palette_changed.emit(def_pal)
 		hotkeys_changed.emit()
+		auto_pause_changed.emit()
 	)
 	foot.add_child(reset_btn)
 	_done_btn = Button.new()
@@ -1024,7 +1135,7 @@ func _process(delta: float) -> void:
 
 func set_active_tab(tab_id: String) -> void:
 	_set_capturing_action("")
-	if tab_id == "hotkeys" or tab_id == "audio":
+	if tab_id == "hotkeys" or tab_id == "audio" or tab_id == "autopause":
 		_active_tab = tab_id
 	else:
 		_active_tab = "display"
@@ -1032,6 +1143,8 @@ func set_active_tab(tab_id: String) -> void:
 		_display_page.visible = _active_tab == "display"
 	if _audio_page != null:
 		_audio_page.visible = _active_tab == "audio"
+	if _autopause_page != null:
+		_autopause_page.visible = _active_tab == "autopause"
 	if _hotkeys_page != null:
 		_hotkeys_page.visible = _active_tab == "hotkeys"
 	if _active_tab == "hotkeys" and _hk_pager != null:
@@ -1101,6 +1214,14 @@ func refresh_cic_theme() -> void:
 	for hc in _hotkey_cards:
 		if hc != null:
 			hc.add_theme_stylebox_override("panel", card_sb)
+	for ac in _ap_cards:
+		if ac != null:
+			ac.add_theme_stylebox_override("panel", card_sb)
+	if _ap_hdr_lbl != null:
+		_ap_hdr_lbl.add_theme_color_override("font_color", prim)
+	for adl in _ap_desc_lbls:
+		if adl != null:
+			adl.add_theme_color_override("font_color", muted)
 	if _capturing_action != "" and _hotkey_card_by_aid.has(_capturing_action):
 		var cap_card: PanelContainer = _hotkey_card_by_aid[_capturing_action]
 		if cap_card != null:
@@ -1128,6 +1249,10 @@ func refresh_cic_theme() -> void:
 		var a_act := _active_tab == "audio"
 		_tab_audio_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", a_act))
 		_tab_audio_btn.add_theme_color_override("font_color", prim if a_act else txt_main)
+	if _tab_autopause_btn != null:
+		var ap_act := _active_tab == "autopause"
+		_tab_autopause_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", ap_act))
+		_tab_autopause_btn.add_theme_color_override("font_color", prim if ap_act else txt_main)
 	if _tab_hotkeys_btn != null:
 		var h_act := _active_tab == "hotkeys"
 		_tab_hotkeys_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", h_act))
@@ -1214,12 +1339,14 @@ func audition_sound(kind: String) -> AudioStreamWAV:
 
 func open_modal(initial_tab: String = "") -> void:
 	_set_capturing_action("")
-	if initial_tab == "hotkeys" or initial_tab == "audio" or initial_tab == "display":
+	if initial_tab == "hotkeys" or initial_tab == "audio" or initial_tab == "autopause" or initial_tab == "display":
 		_active_tab = initial_tab
 	if _display_page != null:
 		_display_page.visible = _active_tab == "display"
 	if _audio_page != null:
 		_audio_page.visible = _active_tab == "audio"
+	if _autopause_page != null:
+		_autopause_page.visible = _active_tab == "autopause"
 	if _hotkeys_page != null:
 		_hotkeys_page.visible = _active_tab == "hotkeys"
 	if _active_tab == "hotkeys" and _hk_pager != null:
@@ -1327,6 +1454,10 @@ func refresh() -> void:
 			_hotkey_hint_lbl.text = "Click any binding to remap. Supports all keyboard keys including NUMPAD (0-9, +, -, *, /, Enter). Same-scope conflicts swap automatically."
 			_hotkey_hint_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 
+	for akey in _ap_checks.keys():
+		var chk: CheckBox = _ap_checks[akey]
+		if chk != null:
+			chk.set_pressed_no_signal(GameSettingsType.is_auto_pause_enabled(str(akey)))
 	refresh_cic_theme()
 	updating_ui = false
 

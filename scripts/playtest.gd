@@ -243,7 +243,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "366"
+const BUILD_LABEL := "367"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -416,6 +416,7 @@ var deploy_info: RichTextLabel
 var deploy_go_button: Button
 var sim_speed := 1.0              # Build 132: execution speed multiplier (0.5x/1x/2x/4x/8x)
 var auto_slow_enabled := true     # Build 93: drop back to 1x on new enemy ship or close incoming salvo
+var _last_auto_pause_gt := -1.0   # Build 367: debounce simultaneous auto-pause triggers
 var speed_option: OptionButton
 var speed_btns: Dictionary = {}   # Build 132: float speed -> Button
 var roster_drawer_collapsed := false
@@ -904,6 +905,7 @@ func _ready() -> void:
 		map_overlay.set_preset(GameSettingsType.map_preset())
 	strategic_state = StrategicStateType.new()
 	_sync_audio_volume_from_settings()
+	_sync_auto_pause_from_settings()
 	deployment_ops._restore_deploy()
 	_boot_initializing = true
 	_new_game()
@@ -995,6 +997,7 @@ func _ready() -> void:
 		_update_status()
 		queue_redraw()
 	)
+	settings_ui.auto_pause_changed.connect(_sync_auto_pause_from_settings)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	transition_overlay = TacticalTransitionOverlayType.new()
@@ -4498,6 +4501,38 @@ func _set_sim_speed(new_speed: float, reason: String = "") -> void:
 	_sync_speed_buttons()
 	if reason != "":
 		_log("[color=#9fd8ff]Game speed: %s (%s).[/color]" % [speed_label(sim_speed), reason])
+
+
+func _is_auto_pause_enabled(key: String) -> bool:
+	return GameSettingsType.is_auto_pause_enabled(key)
+
+
+func _sync_auto_pause_from_settings() -> void:
+	auto_slow_enabled = GameSettingsType.is_auto_pause_enabled("auto_slow_1x")
+	if auto_slow_check != null:
+		auto_slow_check.set_pressed_no_signal(auto_slow_enabled)
+
+
+func _trigger_auto_pause(trigger_key: String, reason: String) -> void:
+	if state != "exec" or replay_mode:
+		return
+	if showcase_director != null and showcase_director.is_active():
+		return
+	if not _is_auto_pause_enabled(trigger_key):
+		return
+	if _last_auto_pause_gt >= 0.0 and game_time >= _last_auto_pause_gt and (game_time - _last_auto_pause_gt) < 0.05:
+		return
+	_last_auto_pause_gt = game_time
+	if approach_active:
+		_stop_approach(reason, true)
+	else:
+		state = "pause"
+		pause_reason = reason
+	if tactical_audio != null:
+		tactical_audio.play("ui_click")
+	_log("[color=#ffd657]❚❚ AUTO-PAUSE (%s): %s. Press %s to resume.[/color]" % [trigger_key.replace("_", " ").to_upper(), reason, GameSettingsType.hotkey_label("commit_turn")])
+	_update_status()
+	queue_redraw()
 
 
 func _trigger_auto_slow(reason: String) -> void:
@@ -8540,6 +8575,8 @@ func _process_destroyed_ships() -> void:
 					_spawn_escape_pods_and_debris(s, false, false)
 					if not _is_hostile(s) or _detected_ship(s):
 						_log("[color=orange]%s is reduced to an intact burning hulk and drifts out of action.[/color]" % _shown_name(s))
+			if not _is_hostile(s) or _detected_ship(s):
+				_trigger_auto_pause("ship_destroyed", "%s knocked out" % _shown_name(s))
 		elif _is_hulk(s) and not bool(s.get("hulked", false)) and lost:
 			# Build 77: missiles still in flight when she struck have finished the hulk off.
 			s["struck"] = false
@@ -8901,11 +8938,15 @@ func _escort_checks() -> void:
 func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_point) -> int:
 	if from_point == null:
 		return 0
+	if not bool(target.get("alive", true)) or bool(target.get("destroyed", false)) or bool(target.get("hulked", false)) or bool(target.get("struck", false)) or bool(target.get("going_critical", false)):
+		return 0
 	var total := 0
 	var left := missiles_n
 	for escort in _allies_of(target):
 		if left <= 0:
 			break
+		if not bool(escort.get("alive", true)) or bool(escort.get("destroyed", false)) or bool(escort.get("hulked", false)) or bool(escort.get("struck", false)) or bool(escort.get("going_critical", false)):
+			continue
 		if not StealthType.defenses_on(escort, game_time):
 			continue   # Build 89: a dark escort's point defense is off
 		var check := DefenseResolverType.escort_eligible(escort, target, from_point, ESCORT_PD_RANGE)

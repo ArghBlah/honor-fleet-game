@@ -191,8 +191,8 @@ func update_state(snap: Dictionary) -> void:
 	if _phase_lbl != null:
 		match phase:
 			"exec":
-				_phase_lbl.text = "[▶ EXECUTING · CYCLE %02d]" % cycle_num
-				_phase_lbl.add_theme_color_override("font_color", c_sec)
+				_phase_lbl.text = "[▶ LIVE · CYCLE %02d]" % cycle_num
+				_phase_lbl.add_theme_color_override("font_color", c_good)
 			"pause":
 				_phase_lbl.text = "[❚❚ PAUSED · CYCLE %02d]" % cycle_num
 				_phase_lbl.add_theme_color_override("font_color", c_sec)
@@ -200,8 +200,26 @@ func update_state(snap: Dictionary) -> void:
 				_phase_lbl.text = "[✓ ACTION CONCLUDED]"
 				_phase_lbl.add_theme_color_override("font_color", c_good)
 			_:
-				_phase_lbl.text = "[● PLANNING · CYCLE %02d]" % cycle_num
-				_phase_lbl.add_theme_color_override("font_color", c_prim)
+				_phase_lbl.text = "[❚❚ PLANNING · CYCLE %02d]" % cycle_num
+				_phase_lbl.add_theme_color_override("font_color", c_sec)
+	if _center_pill != null:
+		var bg_p: Color = pal.get("bg_panel", Color(0.04, 0.07, 0.12, 0.94))
+		var b_acc_p: Color = pal.get("border_accent", Color(0.28, 0.85, 0.96, 0.85))
+		var psb := StyleBoxFlat.new()
+		psb.bg_color = Color(bg_p.r * 0.72, bg_p.g * 0.78, bg_p.b * 0.85, 0.92)
+		if phase == "plan" or phase == "pause":
+			psb.border_color = Color(c_sec.r, c_sec.g, c_sec.b, 0.75)
+		elif phase == "exec":
+			psb.border_color = Color(c_good.r, c_good.g, c_good.b, 0.65)
+		else:
+			psb.border_color = Color(b_acc_p.r, b_acc_p.g, b_acc_p.b, 0.42)
+		psb.set_border_width_all(1)
+		psb.set_corner_radius_all(2)
+		psb.content_margin_left = 10.0
+		psb.content_margin_right = 10.0
+		psb.content_margin_top = 2.0
+		psb.content_margin_bottom = 2.0
+		_center_pill.add_theme_stylebox_override("panel", psb)
 
 	if _met_lbl != null:
 		_met_lbl.text = format_met(met_s)

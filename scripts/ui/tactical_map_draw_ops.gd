@@ -1066,6 +1066,73 @@ func draw_map() -> void:
 		g.titanic_vfx_layer.commit_frame()
 	if g.vector_vfx != null:
 		g.vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
+	if (cur_state == "plan" or cur_state == "pause") and not bool(g.replay_mode):
+		_draw_pause_framing(g_size, map_h, font, cur_state)
+
+
+# Build 367: Unmistakable Pause UX Framing — amber viewport border, corner L-brackets, subtle edge vignette, and status pill.
+func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: String) -> void:
+	if map_h < 120.0 or g_size.x < 300.0:
+		return
+	var pal: Dictionary = CicThemeType.palette_def()
+	var c_amb: Color = pal.get("accent_secondary", Color(1.0, 0.72, 0.2))
+	var is_mid_pause: bool = (cur_state == "pause")
+	var pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.0045) if is_mid_pause else 0.35
+	var top_y: float = 34.0
+	var bot_y: float = maxf(top_y + 40.0, map_h - 2.0)
+	var left_x: float = 2.0
+	var right_x: float = g_size.x - 2.0
+	var frame_rect := Rect2(left_x, top_y, right_x - left_x, bot_y - top_y)
+
+	# Subtle amber edge vignette strips
+	var vig_a: float = lerpf(0.055, 0.10, pulse) if is_mid_pause else 0.045
+	var vig_col := Color(c_amb.r, c_amb.g, c_amb.b, vig_a)
+	var vw: float = 14.0
+	g.draw_rect(Rect2(left_x, top_y, frame_rect.size.x, vw), vig_col, true)
+	g.draw_rect(Rect2(left_x, bot_y - vw, frame_rect.size.x, vw), vig_col, true)
+	g.draw_rect(Rect2(left_x, top_y + vw, vw, maxf(0.0, frame_rect.size.y - vw * 2.0)), vig_col, true)
+	g.draw_rect(Rect2(right_x - vw, top_y + vw, vw, maxf(0.0, frame_rect.size.y - vw * 2.0)), vig_col, true)
+
+	# Crisp 2px tactical amber viewport border
+	var border_a: float = lerpf(0.68, 0.90, pulse) if is_mid_pause else 0.54
+	g.draw_rect(frame_rect, Color(c_amb.r, c_amb.g, c_amb.b, border_a), false, 2.0)
+
+	# Milspec corner L-brackets
+	var arm: float = 18.0
+	var brk_col := Color(c_amb.r, c_amb.g, c_amb.b, 0.94 if is_mid_pause else 0.82)
+	var brk_w: float = 2.5
+	g.draw_line(Vector2(left_x, top_y), Vector2(left_x + arm, top_y), brk_col, brk_w)
+	g.draw_line(Vector2(left_x, top_y), Vector2(left_x, top_y + arm), brk_col, brk_w)
+	g.draw_line(Vector2(right_x, top_y), Vector2(right_x - arm, top_y), brk_col, brk_w)
+	g.draw_line(Vector2(right_x, top_y), Vector2(right_x, top_y + arm), brk_col, brk_w)
+	g.draw_line(Vector2(left_x, bot_y), Vector2(left_x + arm, bot_y), brk_col, brk_w)
+	g.draw_line(Vector2(left_x, bot_y), Vector2(left_x, bot_y - arm), brk_col, brk_w)
+	g.draw_line(Vector2(right_x, bot_y), Vector2(right_x - arm, bot_y), brk_col, brk_w)
+	g.draw_line(Vector2(right_x, bot_y), Vector2(right_x, bot_y - arm), brk_col, brk_w)
+
+	# Top-center compact status pill
+	var commit_key: String = GameSettingsType.hotkey_label("commit_turn")
+	var pill_txt: String = ""
+	if is_mid_pause:
+		var pr: String = str(g.pause_reason).strip_edges()
+		if pr == "":
+			pr = "MID-CYCLE HOLD"
+		elif pr.length() > 44:
+			pr = pr.substr(0, 43) + "…"
+		pill_txt = "❚❚ PAUSED · %s  ·  [%s] RESUME" % [pr.to_upper(), commit_key]
+	else:
+		var cyc: int = maxi(1, int(g.turn))
+		pill_txt = "❚❚ PAUSED · PLANNING CYCLE %02d  ·  [%s] COMMIT" % [cyc, commit_key]
+	var fsize: int = 12
+	var txt_sz: Vector2 = font.get_string_size(pill_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
+	var pill_w: float = clampf(txt_sz.x + 28.0, 220.0, g_size.x - 40.0)
+	var pill_h: float = 24.0
+	var pill_x: float = (g_size.x - pill_w) * 0.5
+	var pill_y: float = top_y + 8.0
+	var pill_rect := Rect2(pill_x, pill_y, pill_w, pill_h)
+	g.draw_rect(pill_rect, Color(0.05, 0.06, 0.09, 0.86), true)
+	g.draw_rect(pill_rect, Color(c_amb.r, c_amb.g, c_amb.b, 0.82 if is_mid_pause else 0.65), false, 1.5)
+	g.draw_string(font, Vector2(pill_x, pill_y + 16.0), pill_txt, HORIZONTAL_ALIGNMENT_CENTER, pill_w, fsize, c_amb)
 
 
 # Build 284: Curved dashed quadratic-Bezier telemetry arc for Apollo FTL fire-control & Ghost Rider probe relays.

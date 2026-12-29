@@ -711,6 +711,7 @@ func _update_contacts(dt: float) -> void:
 					if g.tactical_audio != null:
 						g.tactical_audio.play("contact_alert", null, 0.95)
 					g._trigger_auto_slow("new contact %s" % g._shown_name(target))
+					g._trigger_auto_pause("new_contact", "new contact: %s" % g._shown_name(target))
 					var spotter: Dictionary = g._nearest_living_friendly(tgt_pos)
 					if not spotter.is_empty():
 						var dvec: Vector2 = tgt_pos - Vector2(spotter["pos"])
@@ -788,6 +789,7 @@ func _update_contacts(dt: float) -> void:
 				else:
 					g._log("[color=yellow]Salvo #%d (%d missiles) picked up. Auto countermissiles will answer.[/color]" % [
 						int(missile["id"]), int(missile["n"])])
+				g._trigger_auto_pause("incoming_salvo", "incoming salvo #%d (%d msl)" % [int(missile["id"]), int(missile["n"])])
 	g.contact_manager.prune_salvos(active_salvo_ids)
 
 

@@ -458,7 +458,7 @@ func _step_enemy_demand() -> void:
 
 
 func _show_enemy_demand_dialog(who: String, personality_label: String) -> void:
-	if str(g.state) == "exec":
+	if str(g.state) == "exec" and g._is_auto_pause_enabled("surrender_demand"):
 		_enemy_demand_prev_state = "exec"
 		g.state = "pause"
 		g.pause_reason = "surrender demand"
