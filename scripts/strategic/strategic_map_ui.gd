@@ -2606,16 +2606,18 @@ func _draw_dive_fx_overlay() -> void:
 			false,
 			Color(1.0, 1.0, 1.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
 		)
-	# Build 367: Matching 2px tactical amber viewport border + Milspec corner L-brackets when 4X clock is paused.
+	# Build 367/368: Matching 2px tactical amber viewport border + Milspec corner L-brackets when 4X clock is paused.
 	if sim_paused and state != null:
 		var sz: Vector2 = _dive_fx_overlay.size
 		if sz.x > 300.0 and sz.y > 160.0:
 			var c_amb: Color = CicThemeType.token("accent_secondary")
-			var top_y: float = 68.0
-			var bot_y: float = sz.y - 2.0
+			var top_h: float = (top_bar.size.y if top_bar != null and top_bar.visible and top_bar.size.y > 10.0 else 66.0)
+			var bot_h: float = (bottom_telemetry_bar.size.y if bottom_telemetry_bar != null and bottom_telemetry_bar.visible and bottom_telemetry_bar.size.y > 4.0 else 24.0)
+			var top_y: float = top_h + 1.0
+			var bot_y: float = sz.y - bot_h - 1.0
 			var left_x: float = 2.0
 			var right_x: float = sz.x - 2.0
-			var fr := Rect2(left_x, top_y, right_x - left_x, bot_y - top_y)
+			var fr := Rect2(left_x, top_y, right_x - left_x, maxf(40.0, bot_y - top_y))
 			var vig_col := Color(c_amb.r, c_amb.g, c_amb.b, 0.045)
 			var vw: float = 12.0
 			_dive_fx_overlay.draw_rect(Rect2(left_x, top_y, fr.size.x, vw), vig_col, true)

@@ -9,6 +9,7 @@ const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
@@ -532,6 +533,39 @@ func refresh(st: StrategicStateType) -> void:
 	GameSettingsType.apply_scale_to_tree(self)
 
 
+# Build 368: Crisp 76x36 Milspec-framed warship thumbnail for BuShips catalog & slipway queue cards.
+func _make_ship_thumb(cid: String, tons: int, dimmed: bool = false) -> Control:
+	if state == null:
+		return null
+	var fac: String = ShipSpriteLibraryType.resolve_faction({}, str(state.player_faction))
+	var tier: String = ShipSpriteLibraryType.resolve_tier({"class_id": cid}, tons, false)
+	var tex: Texture2D = ShipSpriteLibraryType.load_sprite(fac, tier, cid)
+	if tex == null:
+		return null
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = Vector2(76.0, 36.0)
+	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.02, 0.04, 0.07, 0.92)
+	fsb.border_color = Color(0.24, 0.48, 0.68, 0.45 if not dimmed else 0.24)
+	fsb.set_border_width_all(1)
+	fsb.set_corner_radius_all(2)
+	fsb.content_margin_left = 3.0
+	fsb.content_margin_right = 3.0
+	fsb.content_margin_top = 2.0
+	fsb.content_margin_bottom = 2.0
+	frame.add_theme_stylebox_override("panel", fsb)
+	var tr := TextureRect.new()
+	tr.texture = tex
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.custom_minimum_size = Vector2(70.0, 32.0)
+	if dimmed:
+		tr.modulate = Color(0.65, 0.68, 0.72, 0.62)
+	frame.add_child(tr)
+	return frame
+
+
 func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: float) -> void:
 	CicWidgetsType.clear_children(catalog_box)
 	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
@@ -584,7 +618,11 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_col, 0.18 if is_custom else 0.0, 3, 10.0, 7.0))
 		catalog_box.add_child(pc)
 		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
 		pc.add_child(hb)
+		var thumb_c: Control = _make_ship_thumb(cid, int(spec.get("tons", 0)), tech_locked or yard_locked)
+		if thumb_c != null:
+			hb.add_child(thumb_c)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(vb)
@@ -696,8 +734,13 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.38, 0.85, 0.58, 0.86) if active else Color(0.35, 0.42, 0.52, 0.68), 0.18 if active else 0.0, 3, 10.0, 7.0))
 		queue_box.add_child(pc)
 		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 6)
+		hb.add_theme_constant_override("separation", 8)
 		pc.add_child(hb)
+		var j_cid: String = str(job.get("class_id", ""))
+		var j_spec: Dictionary = BuShipsType.class_spec_for_state(state, j_cid, state.player_faction)
+		var j_thumb: Control = _make_ship_thumb(j_cid, int(j_spec.get("tons", 0)), not active)
+		if j_thumb != null:
+			hb.add_child(j_thumb)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(vb)

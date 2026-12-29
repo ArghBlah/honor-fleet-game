@@ -1078,7 +1078,10 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 	var c_amb: Color = pal.get("accent_secondary", Color(1.0, 0.72, 0.2))
 	var is_mid_pause: bool = (cur_state == "pause")
 	var pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.0045) if is_mid_pause else 0.35
-	var top_y: float = 34.0
+	var hdr_h: float = 36.0
+	if g.tactical_header != null and bool(g.tactical_header.visible) and float(g.tactical_header.size.y) > 10.0:
+		hdr_h = float(g.tactical_header.position.y) + float(g.tactical_header.size.y)
+	var top_y: float = hdr_h + 1.0
 	var bot_y: float = maxf(top_y + 40.0, map_h - 2.0)
 	var left_x: float = 2.0
 	var right_x: float = g_size.x - 2.0
@@ -1094,12 +1097,12 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 	g.draw_rect(Rect2(right_x - vw, top_y + vw, vw, maxf(0.0, frame_rect.size.y - vw * 2.0)), vig_col, true)
 
 	# Crisp 2px tactical amber viewport border
-	var border_a: float = lerpf(0.68, 0.90, pulse) if is_mid_pause else 0.54
+	var border_a: float = lerpf(0.68, 0.90, pulse) if is_mid_pause else 0.62
 	g.draw_rect(frame_rect, Color(c_amb.r, c_amb.g, c_amb.b, border_a), false, 2.0)
 
 	# Milspec corner L-brackets
 	var arm: float = 18.0
-	var brk_col := Color(c_amb.r, c_amb.g, c_amb.b, 0.94 if is_mid_pause else 0.82)
+	var brk_col := Color(c_amb.r, c_amb.g, c_amb.b, 0.94 if is_mid_pause else 0.85)
 	var brk_w: float = 2.5
 	g.draw_line(Vector2(left_x, top_y), Vector2(left_x + arm, top_y), brk_col, brk_w)
 	g.draw_line(Vector2(left_x, top_y), Vector2(left_x, top_y + arm), brk_col, brk_w)
@@ -1110,7 +1113,7 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 	g.draw_line(Vector2(right_x, bot_y), Vector2(right_x - arm, bot_y), brk_col, brk_w)
 	g.draw_line(Vector2(right_x, bot_y), Vector2(right_x, bot_y - arm), brk_col, brk_w)
 
-	# Top-center compact status pill
+	# Top-center compact status pill (anchored cleanly below readout_strip so it never overlaps)
 	var commit_key: String = GameSettingsType.hotkey_label("commit_turn")
 	var pill_txt: String = ""
 	if is_mid_pause:
@@ -1129,6 +1132,8 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 	var pill_h: float = 24.0
 	var pill_x: float = (g_size.x - pill_w) * 0.5
 	var pill_y: float = top_y + 8.0
+	if g.readout_strip != null and bool(g.readout_strip.visible) and float(g.readout_strip.size.y) > 4.0:
+		pill_y = maxf(pill_y, float(g.readout_strip.position.y) + float(g.readout_strip.size.y) + 6.0)
 	var pill_rect := Rect2(pill_x, pill_y, pill_w, pill_h)
 	g.draw_rect(pill_rect, Color(0.05, 0.06, 0.09, 0.86), true)
 	g.draw_rect(pill_rect, Color(c_amb.r, c_amb.g, c_amb.b, 0.82 if is_mid_pause else 0.65), false, 1.5)
@@ -1385,6 +1390,7 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 						"is_station": tier in ["platform", "station"],
 					}
 					if g.vector_vfx.ship_3d_layer.add_ship(m3d_path, sc, facing, r_deg, draw_len, hull_frac, hit_flash, vfx_3d):
+						_draw_3d_grounding_halo(sc, facing, half_len, tint_col, str(g.selected_ship) == str(s.get("id", "")))
 						return true
 			var roll_tex: Texture2D = ShipSpriteLibraryType.load_roll3d_sheet(fac, tier, cid)
 			if roll_tex != null:
@@ -1398,6 +1404,86 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 			g.vector_vfx.ship_sprite_layer.add_ship(tex, sc, facing, dims, tint_col, hull_frac, hit_flash, dmg_seed, half_len)
 			return true
 	return ShipSpriteLibraryType.draw_ship(g, s, tons, sc, facing, half_len, tint_col, fac_str, is_disguised_qship, wedge_frac, hit_flash, hull_frac)
+
+
+# Build 368: 2D/3D Seam Tightening — subtle tactical baseplate ring & soft drop shadow anchoring 3D hulls to the 2D plot.
+func _draw_3d_grounding_halo(sc: Vector2, facing: float, half_len: float, col: Color, is_sel: bool) -> void:
+	if half_len < 7.0:
+		return
+	var fwd := Vector2.from_angle(facing)
+	var rgt := Vector2(-fwd.y, fwd.x)
+	var ring_r: float = clampf(half_len * 0.92, 9.0, 44.0)
+	# Soft dark contact drop shadow slightly offset along hull
+	g.draw_circle(sc + Vector2(1.5, 2.5), ring_r * 0.62, Color(0.01, 0.02, 0.04, 0.28))
+	# Thin translucent tactical baseplate ring
+	var ring_a: float = 0.42 if is_sel else 0.24
+	g.draw_arc(sc, ring_r, 0.0, TAU, 32, Color(col.r, col.g, col.b, ring_a), 1.15, true)
+	# Crisp bow & stern orientation ticks on the baseplate
+	var tick_a: float = 0.68 if is_sel else 0.40
+	var t_col := Color(col.r, col.g, col.b, tick_a)
+	g.draw_line(sc + fwd * (ring_r - 2.0), sc + fwd * (ring_r + 4.5), t_col, 1.5, true)
+	g.draw_line(sc - fwd * (ring_r - 1.5), sc - fwd * (ring_r + 2.5), Color(col.r, col.g, col.b, tick_a * 0.7), 1.2, true)
+	g.draw_line(sc + rgt * (ring_r - 1.5), sc + rgt * (ring_r + 2.0), Color(col.r, col.g, col.b, tick_a * 0.5), 1.0, true)
+	g.draw_line(sc - rgt * (ring_r - 1.5), sc - rgt * (ring_r + 2.0), Color(col.r, col.g, col.b, tick_a * 0.5), 1.0, true)
+
+
+# Build 368: Zoom-Out Naval Tactical Icon LOD — crisp class-tiered chevrons/diamonds when zoomed out.
+func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: float, col: Color, hull_frac: float) -> void:
+	var fwd := Vector2.from_angle(facing)
+	var rgt := Vector2(-fwd.y, fwd.x)
+	var is_stn: bool = bool(s.get("is_station", false))
+	var fill_c := Color(0.04, 0.07, 0.11, 0.90)
+	var rim_c := Color(col.r, col.g, col.b, 0.96)
+	if is_stn:
+		var rad: float = 7.5
+		var pts := PackedVector2Array()
+		for i in range(8):
+			var ang: float = float(i) * TAU / 8.0 + PI / 8.0
+			pts.append(sc + Vector2.from_angle(ang) * rad)
+		g.draw_colored_polygon(pts, fill_c)
+		pts.append(pts[0])
+		g.draw_polyline(pts, rim_c, 1.6, true)
+		g.draw_circle(sc, 2.2, rim_c)
+	elif tons >= 1000000:
+		# Capital ship (SD/DN/BB/CLAC): bold warship chevron + inner core pip
+		var sz: float = 8.5
+		var pts := PackedVector2Array([
+			sc + fwd * sz,
+			sc - fwd * (sz * 0.55) + rgt * (sz * 0.72),
+			sc - fwd * (sz * 0.20),
+			sc - fwd * (sz * 0.55) - rgt * (sz * 0.72),
+		])
+		g.draw_colored_polygon(pts, fill_c)
+		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
+		g.draw_polyline(ol, rim_c, 1.8, true)
+		g.draw_circle(sc + fwd * 1.2, 2.0, rim_c)
+	elif tons >= 200000:
+		# Cruiser (BC/CA/CL): crisp naval diamond-chevron
+		var sz: float = 7.0
+		var pts := PackedVector2Array([
+			sc + fwd * sz,
+			sc + rgt * (sz * 0.58),
+			sc - fwd * (sz * 0.65),
+			sc - rgt * (sz * 0.58),
+		])
+		g.draw_colored_polygon(pts, fill_c)
+		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
+		g.draw_polyline(ol, rim_c, 1.5, true)
+	else:
+		# Escort / LAC (DD/FF/LAC): tight dart chevron
+		var sz: float = 5.6
+		var pts := PackedVector2Array([
+			sc + fwd * sz,
+			sc - fwd * (sz * 0.65) + rgt * (sz * 0.62),
+			sc - fwd * (sz * 0.25),
+			sc - fwd * (sz * 0.65) - rgt * (sz * 0.62),
+		])
+		g.draw_colored_polygon(pts, fill_c)
+		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
+		g.draw_polyline(ol, rim_c, 1.35, true)
+	if hull_frac < 0.99:
+		var dmg_c := Color(0.32, 0.92, 0.56, 0.85) if hull_frac >= 0.6 else (Color(1.0, 0.78, 0.24, 0.90) if hull_frac >= 0.3 else Color(1.0, 0.30, 0.25, 0.95))
+		g.draw_arc(sc, 10.5, PI * 0.15, PI * 0.15 + PI * 0.70 * clampf(hull_frac, 0.05, 1.0), 12, dmg_c, 1.6, true)
 
 
 func _draw_curved_dashed_arc(a: Vector2, b: Vector2, bend: float, col: Color, width: float = 1.35, steps: int = 16) -> void:
@@ -2551,7 +2637,10 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var half_len: float = float(g._ship_half_length(tons, ship_scale))
 	var is_q_disg: bool = QShipOpsType.is_disguised(s)
 	var fac_str: String = str(g._side_faction(is_host))
-	if use_sprite:
+	var use_zoom_lod: bool = (l_px < 2.2) or (half_len < 6.5)
+	if use_zoom_lod:
+		_draw_tactical_lod_icon(s, tons, sc, use_facing, col, cad_hull_frac)
+	elif use_sprite:
 		var spr_wedge: float = float(g._wedge_strength(s))
 		if is_q_disg:
 			var merch_spr_tint := Color(0.95, 0.78, 0.38, 0.96) if not is_host else Color(0.92, 0.62, 0.34, 0.96)

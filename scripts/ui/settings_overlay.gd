@@ -348,7 +348,7 @@ func _build_ui() -> void:
 	for sm_spec in [
 		{"id": "cad", "label": "Vector (CAD)", "tip": "Faction-distinct multi-layer holographic CAD vector hulls, vector ordnance, and tactical terrain contours."},
 		{"id": "sprite", "label": "Sprites", "tip": "Top-down painted 1024px sprites for hulls, missiles, pods, and terrain."},
-		{"id": "roll3d", "label": "3D Roll", "tip": "3D-rendered 360° longitudinal roll sprites that physically roll with wedges and turns (falls back to 2D Sprites for ships pending 3D modeling)."},
+		{"id": "roll3d", "label": "3D Warships", "tip": "Real-time 3D warships that physically roll with wedges and turns, with 3D battle damage, stern plumes, and impeller wedges (default)."},
 		{"id": "legacy", "label": "Legacy", "tip": "Classic flat dumbbell silhouettes, vector ordnance, and tactical terrain contours."},
 	]:
 		var smd: Dictionary = sm_spec
