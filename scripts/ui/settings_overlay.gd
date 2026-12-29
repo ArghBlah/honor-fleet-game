@@ -19,6 +19,8 @@ signal map_preset_changed(new_preset: String)
 signal backdrop_intensity_changed(new_mode: String)
 signal ship_cad_changed(enabled: bool)
 signal palette_changed(new_palette: String)
+signal colorblind_changed(new_mode: String)
+signal radio_subtitles_changed(enabled: bool)
 signal hotkeys_changed()
 signal auto_pause_changed()
 signal closed()
@@ -69,6 +71,7 @@ var chatter_slider: HSlider
 var chatter_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
+var chatter_subtitles_check: CheckBox
 var _music_mgr: MusicManagerType = null
 var _music_hdr_lbl: Label
 var _np_card: MilspecPanelType
@@ -89,6 +92,7 @@ var ship_cad_check: CheckBox = null
 var ship_mode_btns: Dictionary = {}
 var map_preset_btns: Dictionary = {}
 var backdrop_intensity_btns: Dictionary = {}
+var colorblind_btns: Dictionary = {}
 var palette_btns: Dictionary = {}
 var palette_desc_lbl: Label
 var _hdr_strip: PanelContainer = null
@@ -417,6 +421,37 @@ func _build_ui() -> void:
 		backdrop_row.add_child(bbtn)
 		backdrop_intensity_btns[bi_id] = bbtn
 
+	var cb_row := HBoxContainer.new()
+	cb_row.add_theme_constant_override("separation", 6)
+	_display_page.add_child(cb_row)
+	var cb_lbl := Label.new()
+	cb_lbl.text = "Colorblind Mode:"
+	cb_lbl.custom_minimum_size = Vector2(148.0, 0.0)
+	cb_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	cb_row.add_child(cb_lbl)
+	for cb_spec in [
+		{"id": "off", "label": "Off", "tip": "Standard tactical and CIC palette colors."},
+		{"id": "deuteranopia", "label": "Deuteranopia", "tip": "Red-green (green-weak) safe: vivid sky-blue friendlies vs. bright amber-orange hostiles."},
+		{"id": "protanopia", "label": "Protanopia", "tip": "Red-green (red-weak) safe: high-contrast azure friendlies vs. vivid gold-orange hostiles."},
+		{"id": "tritanopia", "label": "Tritanopia", "tip": "Blue-yellow safe: crisp turquoise-teal friendlies vs. vivid crimson-magenta hostiles."},
+	]:
+		var cbd: Dictionary = cb_spec
+		var cbid: String = str(cbd["id"])
+		var cbbtn := Button.new()
+		cbbtn.text = str(cbd["label"])
+		cbbtn.tooltip_text = str(cbd["tip"])
+		cbbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cbbtn.pressed.connect(func() -> void:
+			if updating_ui:
+				return
+			var next_cb: String = GameSettingsType.set_colorblind_mode(cbid, true)
+			refresh_cic_theme()
+			refresh()
+			colorblind_changed.emit(next_cb)
+		)
+		cb_row.add_child(cbbtn)
+		colorblind_btns[cbid] = cbbtn
+
 	# --- Page 2: Audio & Music Manager (Build 337) ---
 	_audio_page = VBoxContainer.new()
 	_audio_page.add_theme_constant_override("separation", 8)
@@ -480,6 +515,17 @@ func _build_ui() -> void:
 		audio_volumes_changed.emit()
 	)
 	aud_chat_row.add_child(chatter_sfx_check)
+	chatter_subtitles_check = CheckBox.new()
+	chatter_subtitles_check.text = "Radio Subtitles"
+	chatter_subtitles_check.add_theme_font_size_override("font_size", 11)
+	chatter_subtitles_check.tooltip_text = "Show a high-contrast live radio subtitle bar at the bottom of the tactical view."
+	chatter_subtitles_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_radio_subtitles_enabled(on, true)
+		radio_subtitles_changed.emit(on)
+	)
+	aud_chat_row.add_child(chatter_subtitles_check)
 	var sp_aud := Control.new()
 	sp_aud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	aud_chat_row.add_child(sp_aud)
@@ -837,6 +883,7 @@ func _build_ui() -> void:
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
+		var def_subs: bool = GameSettingsType.set_radio_subtitles_enabled(GameSettingsType.DEFAULT_RADIO_SUBTITLES, false)
 		GameSettingsType.set_master_volume(GameSettingsType.DEFAULT_MASTER_VOLUME, false)
 		GameSettingsType.set_music_volume(GameSettingsType.DEFAULT_MUSIC_VOLUME, false)
 		GameSettingsType.set_chatter_volume(GameSettingsType.DEFAULT_CHATTER_VOLUME, false)
@@ -846,14 +893,17 @@ func _build_ui() -> void:
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
 		var def_bi := GameSettingsType.set_backdrop_intensity(GameSettingsType.DEFAULT_BACKDROP_INTENSITY, false)
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
+		var def_cb: String = GameSettingsType.set_colorblind_mode(GameSettingsType.DEFAULT_COLORBLIND_MODE, false)
 		GameSettingsType.reset_hotkeys(false)
 		GameSettingsType.reset_auto_pause(false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		audio_volumes_changed.emit()
+		radio_subtitles_changed.emit(def_subs)
 		ship_cad_changed.emit(def_cad)
 		map_preset_changed.emit(def_mp)
 		backdrop_intensity_changed.emit(def_bi)
 		palette_changed.emit(def_pal)
+		colorblind_changed.emit(def_cb)
 		hotkeys_changed.emit()
 		auto_pause_changed.emit()
 	)
@@ -1408,6 +1458,8 @@ func refresh() -> void:
 		chatter_callouts_check.set_pressed_no_signal(GameSettingsType.chatter_callouts_enabled())
 	if chatter_sfx_check != null:
 		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
+	if chatter_subtitles_check != null:
+		chatter_subtitles_check.set_pressed_no_signal(GameSettingsType.radio_subtitles_enabled())
 	var cur_sm: String = GameSettingsType.ship_render_mode()
 	for smid in ship_mode_btns.keys():
 		var sb: Button = ship_mode_btns[smid]
@@ -1421,6 +1473,10 @@ func refresh() -> void:
 	for bi_id in backdrop_intensity_btns.keys():
 		var bb: Button = backdrop_intensity_btns[bi_id]
 		bb.modulate = CicThemeType.token("good") if str(bi_id) == cur_bi else Color(0.84, 0.88, 0.92)
+	var cur_cb: String = GameSettingsType.colorblind_mode()
+	for cbid in colorblind_btns.keys():
+		var cbb: Button = colorblind_btns[cbid]
+		cbb.modulate = CicThemeType.token("good") if str(cbid) == cur_cb else Color(0.84, 0.88, 0.92)
 	var cur_pal := GameSettingsType.ui_palette()
 	for pal_id in palette_btns.keys():
 		var pb: Button = palette_btns[pal_id]

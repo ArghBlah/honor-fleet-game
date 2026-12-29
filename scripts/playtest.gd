@@ -51,6 +51,8 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")           
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")     # Build 123
 const TacticalTransitionOverlayType = preload("res://scripts/ui/tactical_transition_overlay.gd") # Build 366
+const RadioSubtitleBannerType = preload("res://scripts/ui/radio_subtitle_banner.gd") # Build 370
+const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")        # Build 370
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")                      # Build 132
 const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")   # Build 133
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
@@ -166,6 +168,8 @@ var main_menu_ui: MainMenuOverlayType
 var settings_ui: SettingsOverlayType
 var pause_menu_ui: PauseMenuOverlayType
 var transition_overlay: TacticalTransitionOverlayType
+var radio_subtitle_banner: RadioSubtitleBannerType
+var glossary_ui: GlossaryOverlayType
 var active_strategic_encounter: Dictionary = {}
 var active_friendly_admiral: Dictionary = {}
 var active_hostile_admiral: Dictionary = {}
@@ -243,7 +247,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "369"
+const BUILD_LABEL := "370"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -976,6 +980,7 @@ func _ready() -> void:
 	pause_menu_ui.load_requested.connect(strategic_bridge_ops._on_pause_menu_load)
 	pause_menu_ui.load_prebattle_requested.connect(strategic_bridge_ops._on_pause_menu_load_prebattle)
 	pause_menu_ui.settings_requested.connect(strategic_bridge_ops._open_settings)
+	pause_menu_ui.glossary_requested.connect(func() -> void: open_glossary())
 	pause_menu_ui.quick_skirmish_requested.connect(strategic_bridge_ops._on_pause_menu_quick_skirmish)
 	pause_menu_ui.main_menu_requested.connect(strategic_bridge_ops._on_pause_menu_main_menu)
 	pause_menu_ui.exit_requested.connect(strategic_bridge_ops._on_pause_menu_exit)
@@ -993,6 +998,11 @@ func _ready() -> void:
 		queue_redraw()
 	)
 	settings_ui.palette_changed.connect(_on_ui_palette_changed)
+	settings_ui.colorblind_changed.connect(func(_m: String) -> void: _on_ui_palette_changed(GameSettingsType.ui_palette()))
+	settings_ui.radio_subtitles_changed.connect(func(on: bool) -> void:
+		if not on and radio_subtitle_banner != null:
+			radio_subtitle_banner.clear_subtitle()
+	)
 	settings_ui.hotkeys_changed.connect(func() -> void:
 		_update_status()
 		queue_redraw()
@@ -1000,6 +1010,10 @@ func _ready() -> void:
 	settings_ui.auto_pause_changed.connect(_sync_auto_pause_from_settings)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
+	radio_subtitle_banner = RadioSubtitleBannerType.new()
+	add_child(radio_subtitle_banner)
+	glossary_ui = GlossaryOverlayType.new()
+	add_child(glossary_ui)
 	transition_overlay = TacticalTransitionOverlayType.new()
 	add_child(transition_overlay)
 	call_deferred("_apply_ui_text_scale")
@@ -1964,8 +1978,28 @@ const HOSTILE_COLORS := [Color(1.0, 0.5, 0.3), Color(1.0, 0.35, 0.45), Color(1.0
 
 
 func _ship_color(s: Dictionary) -> Color:
-	var palette: Array = HOSTILE_COLORS if _is_hostile(s) else FRIENDLY_COLORS
-	return palette[int(s.get("slot", 0)) % palette.size()]
+	var hostile_flag: bool = _is_hostile(s)
+	var cb_pal: Array = CicThemeType.tactical_ship_palette(hostile_flag)
+	var palette: Array = cb_pal if not cb_pal.is_empty() else (HOSTILE_COLORS if hostile_flag else FRIENDLY_COLORS)
+	return palette[int(s.get("slot", 0)) % palette.size()] as Color
+
+
+func open_glossary(initial_cat: String = "") -> void:
+	if glossary_ui == null:
+		return
+	var cat: String = initial_cat
+	if cat == "":
+		cat = "strategic" if (strategic_ui != null and strategic_ui.visible) else "combat"
+	glossary_ui.open_modal(cat)
+
+
+func toggle_glossary(initial_cat: String = "") -> void:
+	if glossary_ui == null:
+		return
+	var cat: String = initial_cat
+	if cat == "":
+		cat = "strategic" if (strategic_ui != null and strategic_ui.visible) else "combat"
+	glossary_ui.toggle_modal(cat)
 
 
 func _active_friendly() -> Dictionary:
@@ -4372,7 +4406,10 @@ func _process(delta: float) -> void:
 		tactical_header.visible = not overlay_blocks_tac
 	if overlay_blocks_tac and estimate_strip != null:
 		estimate_strip.visible = false
-	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open():
+	if radio_subtitle_banner != null:
+		var subs_ok: bool = (not overlay_blocks_tac) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open() and not GlossaryOverlayType.is_open()
+		radio_subtitle_banner.step(delta, subs_ok)
+	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open() or GlossaryOverlayType.is_open():
 		return
 	if tactical_map_draw_ops != null:
 		tactical_map_draw_ops.poll_backdrop_bake()
@@ -9145,6 +9182,8 @@ func _chatter_emit(event_id: String, ship: Dictionary, ctx: Dictionary = {}) -> 
 	entry["speaker_portrait"] = _build_speaker_portrait(ship, str(entry.get("station", "CO")))
 	if comms_panel != null:
 		comms_panel.append_entry(entry)
+	if radio_subtitle_banner != null:
+		radio_subtitle_banner.push_entry(entry)
 	if tactical_audio != null:
 		tactical_audio.play_chatter(entry)
 	queue_redraw()

@@ -9,6 +9,7 @@ const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
+const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
 
 var g: Control
 func _init(host: Control) -> void:
@@ -777,12 +778,26 @@ func _input(event: InputEvent) -> void:
 				g.settings_ui.close_modal()
 			g.get_viewport().set_input_as_handled()
 		return
+	if GlossaryOverlayType.is_open():
+		if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
+			var g_kc: int = (event as InputEventKey).keycode
+			if g_kc == KEY_ESCAPE or g_kc == KEY_F1:
+				if g.glossary_ui != null:
+					g.glossary_ui.close_modal()
+				g.get_viewport().set_input_as_handled()
+		return
 	if PauseMenuOverlayType.is_open():
 		if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_ESCAPE:
 			if g.pause_menu_ui != null:
 				g.pause_menu_ui.close_menu()
 			g.get_viewport().set_input_as_handled()
 		return
+	# Build 370: Global F1 Naval CIC Glossary toggle (works in both Tactical Battle and 4X Strategic Map).
+	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_F1:
+		if not _typing_in_field():
+			g.toggle_glossary()
+			g.get_viewport().set_input_as_handled()
+			return
 	if (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible)):
 		return
 	if not (event is InputEventKey):

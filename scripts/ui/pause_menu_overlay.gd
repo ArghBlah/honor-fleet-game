@@ -13,6 +13,7 @@ signal save_requested()
 signal load_requested()
 signal load_prebattle_requested()
 signal settings_requested()
+signal glossary_requested()
 signal quick_skirmish_requested()
 signal main_menu_requested()
 signal exit_requested()
@@ -149,12 +150,20 @@ func _build_ui() -> void:
 	)
 	vb.add_child(load_prebattle_btn)
 
-	settings_btn = _make_menu_button("Settings  (Text Size & Audio)", Color(0.72, 0.90, 1.0), "Adjust UI text scale, SFX volume, and audition war audio.")
+	settings_btn = _make_menu_button("Settings  (Display, Audio & Accessibility)", Color(0.72, 0.90, 1.0), "Adjust UI text scale, colorblind mode, radio subtitles, SFX volume, and auto-pause triggers.")
 	settings_btn.pressed.connect(func() -> void:
 		_disarm_exit()
 		settings_requested.emit()
 	)
 	vb.add_child(settings_btn)
+
+	var glossary_btn := _make_menu_button("Naval Glossary & Field Manual  (F1)", Color(0.64, 0.95, 0.88), "Open the Honorverse tactical & 4X Admiralty reference glossary (hotkey F1).")
+	glossary_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		close_menu(false)
+		glossary_requested.emit()
+	)
+	vb.add_child(glossary_btn)
 
 	skirmish_btn = _make_menu_button("Quick Skirmish / Scenario Picker", Color(1.0, 0.88, 0.44), "Jump to standalone tactical battles and set-piece scenarios.")
 	skirmish_btn.pressed.connect(func() -> void:

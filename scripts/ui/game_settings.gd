@@ -17,12 +17,15 @@ const DEFAULT_SFX_VOLUME := 0.85
 const DEFAULT_CHATTER_VOLUME := 0.80
 const DEFAULT_CHATTER_CALLOUTS := true
 const DEFAULT_CHATTER_SFX := true
+const DEFAULT_RADIO_SUBTITLES := true
 const DEFAULT_MUSIC_CONTEXT_MODE := "auto"
 const VALID_MUSIC_CONTEXT_MODES := ["auto", "all"]
 const DEFAULT_MUSIC_REPEAT_ONE := false
 const DEFAULT_MAP_PRESET := "clean"
 const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const DEFAULT_UI_PALETTE := "frontier"
+const DEFAULT_COLORBLIND_MODE := "off"
+const VALID_COLORBLIND_MODES := ["off", "deuteranopia", "protanopia", "tritanopia"]
 const DEFAULT_SHIP_CAD := true
 const DEFAULT_SHIP_RENDER_MODE := "roll3d"
 const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "roll3d", "legacy"]
@@ -76,11 +79,13 @@ static var _sfx_volume := DEFAULT_SFX_VOLUME
 static var _chatter_volume := DEFAULT_CHATTER_VOLUME
 static var _chatter_callouts := DEFAULT_CHATTER_CALLOUTS
 static var _chatter_sfx := DEFAULT_CHATTER_SFX
+static var _radio_subtitles := DEFAULT_RADIO_SUBTITLES
 static var _music_context_mode := DEFAULT_MUSIC_CONTEXT_MODE
 static var _music_repeat_one := DEFAULT_MUSIC_REPEAT_ONE
 static var _music_disabled_tracks: Array = []
 static var _map_preset := DEFAULT_MAP_PRESET
 static var _ui_palette := DEFAULT_UI_PALETTE
+static var _colorblind_mode := DEFAULT_COLORBLIND_MODE
 static var _hotkeys: Dictionary = {}
 static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
@@ -100,11 +105,13 @@ static func load_settings() -> void:
 	_chatter_volume = DEFAULT_CHATTER_VOLUME
 	_chatter_callouts = DEFAULT_CHATTER_CALLOUTS
 	_chatter_sfx = DEFAULT_CHATTER_SFX
+	_radio_subtitles = DEFAULT_RADIO_SUBTITLES
 	_music_context_mode = DEFAULT_MUSIC_CONTEXT_MODE
 	_music_repeat_one = DEFAULT_MUSIC_REPEAT_ONE
 	_music_disabled_tracks = []
 	_map_preset = DEFAULT_MAP_PRESET
 	_ui_palette = DEFAULT_UI_PALETTE
+	_colorblind_mode = DEFAULT_COLORBLIND_MODE
 	_hotkeys = HotkeyConfigType.default_bindings()
 	_custom_formation_presets = []
 	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
@@ -114,6 +121,7 @@ static func load_settings() -> void:
 	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
 	_backdrop_intensity = DEFAULT_BACKDROP_INTENSITY
 	CicThemeType.set_active_palette(_ui_palette)
+	CicThemeType.set_colorblind_mode(_colorblind_mode)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
@@ -144,6 +152,8 @@ static func load_settings() -> void:
 	_chatter_callouts = bool(raw_callouts) if typeof(raw_callouts) == TYPE_BOOL else DEFAULT_CHATTER_CALLOUTS
 	var raw_csfx = d.get("chatter_sfx", DEFAULT_CHATTER_SFX)
 	_chatter_sfx = bool(raw_csfx) if typeof(raw_csfx) == TYPE_BOOL else DEFAULT_CHATTER_SFX
+	var raw_subs = d.get("radio_subtitles", DEFAULT_RADIO_SUBTITLES)
+	_radio_subtitles = bool(raw_subs) if typeof(raw_subs) == TYPE_BOOL else DEFAULT_RADIO_SUBTITLES
 	var raw_mcm: String = str(d.get("music_context_mode", DEFAULT_MUSIC_CONTEXT_MODE)).strip_edges().to_lower()
 	_music_context_mode = raw_mcm if raw_mcm in VALID_MUSIC_CONTEXT_MODES else DEFAULT_MUSIC_CONTEXT_MODE
 	var raw_mr1 = d.get("music_repeat_one", DEFAULT_MUSIC_REPEAT_ONE)
@@ -153,6 +163,7 @@ static func load_settings() -> void:
 	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
 	var saved_ver: int = int(d.get("version", 0))
 	_ui_palette = CicThemeType.sanitize_palette(str(d.get("ui_palette", DEFAULT_UI_PALETTE)))
+	_colorblind_mode = CicThemeType.sanitize_colorblind_mode(str(d.get("colorblind_mode", DEFAULT_COLORBLIND_MODE)))
 	_hotkeys = HotkeyConfigType.sanitize_bindings(d.get("hotkeys", {}))
 	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
 	_dispatch_filters = _sanitize_dispatch_filters(d.get("dispatch_filters", {}))
@@ -173,9 +184,11 @@ static func load_settings() -> void:
 		_ui_palette = DEFAULT_UI_PALETTE
 		_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
 		CicThemeType.set_active_palette(_ui_palette)
+		CicThemeType.set_colorblind_mode(_colorblind_mode)
 		save_settings()
 		return
 	CicThemeType.set_active_palette(_ui_palette)
+	CicThemeType.set_colorblind_mode(_colorblind_mode)
 
 
 static func save_settings() -> bool:
@@ -197,11 +210,13 @@ static func save_settings() -> bool:
 		"chatter_volume": _chatter_volume,
 		"chatter_callouts": _chatter_callouts,
 		"chatter_sfx": _chatter_sfx,
+		"radio_subtitles": _radio_subtitles,
 		"music_context_mode": _music_context_mode,
 		"music_repeat_one": _music_repeat_one,
 		"music_disabled_tracks": _music_disabled_tracks,
 		"map_preset": _map_preset,
 		"ui_palette": _ui_palette,
+		"colorblind_mode": _colorblind_mode,
 		"hotkeys": _hotkeys,
 		"formation_presets": _custom_formation_presets,
 		"dispatch_filters": _dispatch_filters,
@@ -606,6 +621,34 @@ static func set_ui_palette(pid: String, persist: bool = true) -> String:
 	if persist:
 		save_settings()
 	return _ui_palette
+
+
+static func colorblind_mode() -> String:
+	if not _loaded:
+		load_settings()
+	return _colorblind_mode
+
+
+static func set_colorblind_mode(mode: String, persist: bool = true) -> String:
+	_loaded = true
+	_colorblind_mode = CicThemeType.set_colorblind_mode(mode)
+	if persist:
+		save_settings()
+	return _colorblind_mode
+
+
+static func radio_subtitles_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _radio_subtitles
+
+
+static func set_radio_subtitles_enabled(enabled: bool, persist: bool = true) -> bool:
+	_loaded = true
+	_radio_subtitles = bool(enabled)
+	if persist:
+		save_settings()
+	return _radio_subtitles
 
 
 static func hotkeys() -> Dictionary:

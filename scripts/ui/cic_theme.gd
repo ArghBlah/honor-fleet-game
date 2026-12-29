@@ -129,6 +129,83 @@ const PALETTES := {
 }
 
 static var _active_palette := DEFAULT_PALETTE
+const DEFAULT_COLORBLIND_MODE := "off"
+const VALID_COLORBLIND_MODES: Array[String] = ["off", "deuteranopia", "protanopia", "tritanopia"]
+static var _colorblind_mode := DEFAULT_COLORBLIND_MODE
+
+const COLORBLIND_TOKEN_OVERRIDES := {
+	"deuteranopia": {
+		"good": Color(0.32, 0.78, 1.00, 1.0),
+		"alert": Color(1.00, 0.56, 0.14, 1.0),
+		"accent_primary": Color(0.34, 0.76, 1.00, 1.0),
+		"accent_secondary": Color(0.98, 0.78, 0.24, 1.0),
+	},
+	"protanopia": {
+		"good": Color(0.30, 0.76, 1.00, 1.0),
+		"alert": Color(1.00, 0.62, 0.12, 1.0),
+		"accent_primary": Color(0.32, 0.75, 1.00, 1.0),
+		"accent_secondary": Color(1.00, 0.80, 0.26, 1.0),
+	},
+	"tritanopia": {
+		"good": Color(0.24, 0.90, 0.82, 1.0),
+		"alert": Color(1.00, 0.28, 0.52, 1.0),
+		"accent_primary": Color(0.26, 0.88, 0.84, 1.0),
+		"accent_secondary": Color(1.00, 0.44, 0.58, 1.0),
+	},
+}
+
+const COLORBLIND_FRIENDLY_PALETTES := {
+	"deuteranopia": [
+		Color(0.28, 0.74, 1.00), Color(0.46, 0.84, 1.00), Color(0.22, 0.60, 0.98), Color(0.56, 0.88, 1.00),
+		Color(0.34, 0.68, 0.98), Color(0.40, 0.80, 0.98), Color(0.26, 0.64, 0.95), Color(0.52, 0.82, 1.00),
+	],
+	"protanopia": [
+		Color(0.26, 0.72, 1.00), Color(0.44, 0.82, 1.00), Color(0.20, 0.58, 0.98), Color(0.54, 0.86, 1.00),
+		Color(0.32, 0.66, 0.98), Color(0.38, 0.78, 0.98), Color(0.24, 0.62, 0.95), Color(0.50, 0.80, 1.00),
+	],
+	"tritanopia": [
+		Color(0.20, 0.88, 0.82), Color(0.36, 0.94, 0.88), Color(0.16, 0.78, 0.76), Color(0.48, 0.96, 0.90),
+		Color(0.24, 0.84, 0.80), Color(0.32, 0.90, 0.86), Color(0.18, 0.80, 0.78), Color(0.42, 0.92, 0.88),
+	],
+}
+
+const COLORBLIND_HOSTILE_PALETTES := {
+	"deuteranopia": [
+		Color(1.00, 0.56, 0.14), Color(1.00, 0.70, 0.22), Color(0.96, 0.46, 0.10), Color(1.00, 0.78, 0.28),
+		Color(0.98, 0.52, 0.16), Color(1.00, 0.64, 0.18), Color(0.94, 0.42, 0.12), Color(1.00, 0.74, 0.26),
+	],
+	"protanopia": [
+		Color(1.00, 0.60, 0.12), Color(1.00, 0.74, 0.22), Color(0.96, 0.50, 0.10), Color(1.00, 0.82, 0.30),
+		Color(0.98, 0.56, 0.14), Color(1.00, 0.68, 0.18), Color(0.94, 0.46, 0.12), Color(1.00, 0.78, 0.26),
+	],
+	"tritanopia": [
+		Color(1.00, 0.28, 0.52), Color(1.00, 0.44, 0.64), Color(0.92, 0.20, 0.44), Color(1.00, 0.52, 0.70),
+		Color(0.96, 0.26, 0.48), Color(1.00, 0.36, 0.58), Color(0.88, 0.18, 0.40), Color(1.00, 0.46, 0.66),
+	],
+}
+
+
+static func sanitize_colorblind_mode(mode: String) -> String:
+	var clean_m := mode.strip_edges().to_lower()
+	return clean_m if clean_m in VALID_COLORBLIND_MODES else DEFAULT_COLORBLIND_MODE
+
+
+static func colorblind_mode() -> String:
+	return _colorblind_mode
+
+
+static func set_colorblind_mode(mode: String) -> String:
+	_colorblind_mode = sanitize_colorblind_mode(mode)
+	return _colorblind_mode
+
+
+static func tactical_ship_palette(hostile: bool) -> Array:
+	if _colorblind_mode == "off":
+		return []
+	var src: Dictionary = COLORBLIND_HOSTILE_PALETTES if hostile else COLORBLIND_FRIENDLY_PALETTES
+	if src.has(_colorblind_mode):
+		return src[_colorblind_mode] as Array
+	return []
 
 
 static func is_valid_palette(pid: String) -> bool:
@@ -171,6 +248,12 @@ static func palette_short(pid: String = "") -> String:
 
 
 static func token(key: String, pid: String = "") -> Color:
+	if _colorblind_mode != "off" and COLORBLIND_TOKEN_OVERRIDES.has(_colorblind_mode):
+		var cb_map: Dictionary = COLORBLIND_TOKEN_OVERRIDES[_colorblind_mode] as Dictionary
+		if cb_map.has(key):
+			var cb_val = cb_map[key]
+			if cb_val is Color:
+				return cb_val as Color
 	var pd: Dictionary = palette_def(pid)
 	var val = pd.get(key, Color.WHITE)
 	return val as Color if val is Color else Color.WHITE

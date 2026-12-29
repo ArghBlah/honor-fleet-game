@@ -22,6 +22,7 @@ const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
+const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
@@ -2147,6 +2148,7 @@ func _is_modal_blocking() -> bool:
 		or (fleet_org_modal != null and fleet_org_modal.visible) \
 		or (victory_modal != null and victory_modal.visible) \
 		or SettingsOverlayType.is_open() \
+		or GlossaryOverlayType.is_open() \
 		or PauseMenuOverlayType.is_open()
 
 
@@ -4109,7 +4111,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible or state == null:
 		return
-	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
+	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open() or GlossaryOverlayType.is_open():
 		return
 	if quick_convoy_modal != null and quick_convoy_modal.visible:
 		return
