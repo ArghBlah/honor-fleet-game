@@ -849,6 +849,8 @@ func _input(event: InputEvent) -> void:
 				g._stop_approach("Space pressed", cur_state == "exec")
 			elif cur_state == "plan":
 				g._on_commit()
+			elif cur_state == "exec" and GameSettingsType.is_continuous_mode():
+				g._enter_continuous_plan_pause("Manual pause")
 			elif cur_state == "pause":
 				g._on_resume()
 		g.get_viewport().set_input_as_handled()

@@ -17,6 +17,7 @@ const BoardingType = preload("res://scripts/combat/boarding.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 var g: Control
 func _init(host: Control) -> void:
@@ -903,7 +904,28 @@ func _update_status() -> void:
 	g.replay_next_btn.disabled = not rep_mode
 	g.replay_start_btn.disabled = not rep_mode
 	g.replay_end_btn.disabled = not rep_mode
-	g.commit_btn.disabled = st != "plan" or rep_mode
+	var is_cont_mode: bool = GameSettingsType.is_continuous_mode()
+	if g.flow_mode_btn != null:
+		g.flow_mode_btn.text = "MODE: LIVE" if is_cont_mode else "MODE: WEGO"
+		g.flow_mode_btn.modulate = Color(0.50, 0.96, 0.78, 1.0) if is_cont_mode else Color(0.84, 0.90, 0.98, 1.0)
+		g.flow_mode_btn.disabled = rep_mode
+	if is_cont_mode:
+		if st == "exec":
+			g.commit_btn.text = "❚❚ Pause"
+			g.commit_btn.tooltip_text = "Pause live battle immediately to issue or adjust fleet orders (hotkey: Space)."
+			g.commit_btn.disabled = rep_mode
+		elif st == "pause":
+			g.commit_btn.text = "▶ Resume"
+			g.commit_btn.tooltip_text = "Resume live battle execution (hotkey: Space)."
+			g.commit_btn.disabled = rep_mode
+		else:
+			g.commit_btn.text = "▶ Resume" if str(g.pause_reason).strip_edges() != "" else "▶ Play"
+			g.commit_btn.tooltip_text = "Run live battle continuously across 10s cycles. Press Space or click Pause anytime to issue orders."
+			g.commit_btn.disabled = st != "plan" or rep_mode
+	else:
+		g.commit_btn.text = "Commit 10 s"
+		g.commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
+		g.commit_btn.disabled = st != "plan" or rep_mode
 	if g.to_contact_btn != null:
 		var app_on: bool = bool(g.approach_active)
 		g.to_contact_btn.text = "■ Stop" if app_on else "▶ To Contact"
@@ -920,6 +942,7 @@ func _update_status() -> void:
 	g.cm_btn.text = "Launch CM" if st != "plan" else "Queue CM"
 	g.cm_btn.disabled = rep_mode
 	g.resume_btn.disabled = st != "pause" or rep_mode
+	g.resume_btn.visible = (not is_cont_mode) or (st == "pause")
 	g.thrust_slider.editable = (not rep_mode) and (st == "plan")
 	g.launch_spin.editable = not rep_mode
 	g.time_slider.editable = not rep_mode

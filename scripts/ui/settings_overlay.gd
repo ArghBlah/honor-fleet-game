@@ -23,6 +23,7 @@ signal colorblind_changed(new_mode: String)
 signal radio_subtitles_changed(enabled: bool)
 signal hotkeys_changed()
 signal auto_pause_changed()
+signal tactical_flow_changed(new_mode: String)
 signal closed()
 
 static var _open_count := 0
@@ -47,6 +48,7 @@ var _autopause_page: VBoxContainer
 var _hotkeys_page: VBoxContainer
 var _ap_hdr_lbl: Label
 var _ap_checks: Dictionary = {}
+var _flow_mode_btns: Dictionary = {}
 var _ap_cards: Array[PanelContainer] = []
 var _ap_desc_lbls: Array[Label] = []
 var _hk_pager: CicPagedListType
@@ -678,11 +680,40 @@ func _build_ui() -> void:
 	_playlist_pager.attach_pager_to(mu_hdr_row)
 	_audio_page.add_child(_playlist_pager)
 
-	# --- Page 3: Auto-Pause Triggers (Build 367) ---
+	# --- Page 3: Auto-Pause Triggers & Tactical Flow Mode (Build 367 / Build 373) ---
 	_autopause_page = VBoxContainer.new()
-	_autopause_page.add_theme_constant_override("separation", 8)
+	_autopause_page.add_theme_constant_override("separation", 7)
 	_autopause_page.visible = false
 	vb.add_child(_autopause_page)
+
+	var flow_row := HBoxContainer.new()
+	flow_row.add_theme_constant_override("separation", 8)
+	_autopause_page.add_child(flow_row)
+	var flow_lbl := Label.new()
+	flow_lbl.text = "TACTICAL BATTLE FLOW:"
+	flow_lbl.add_theme_font_size_override("font_size", 12)
+	flow_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(flow_lbl)
+	flow_row.add_child(flow_lbl)
+	for fm_spec in [
+		{"id": "wego", "label": "10s WeGo (Classic)", "tip": "Classic SITS 10-second simultaneous execution cycles. Battle pauses automatically at the end of every 10s turn for orders."},
+		{"id": "continuous", "label": "Continuous (Pause & Order)", "tip": "Thin auto-continue layer over the 10s engine. Battle runs continuously across cycles; press Space, click Pause, or hit an Auto-Pause trigger anytime to issue orders immediately."},
+	]:
+		var fmd: Dictionary = fm_spec
+		var fmid: String = str(fmd["id"])
+		var fm_btn := Button.new()
+		fm_btn.text = str(fmd["label"])
+		fm_btn.tooltip_text = str(fmd["tip"])
+		fm_btn.custom_minimum_size = Vector2(0.0, 28.0)
+		fm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fm_btn.focus_mode = Control.FOCUS_NONE
+		fm_btn.pressed.connect(func() -> void:
+			var next_fm: String = GameSettingsType.set_tactical_flow_mode(fmid, true)
+			refresh()
+			tactical_flow_changed.emit(next_fm)
+		)
+		flow_row.add_child(fm_btn)
+		_flow_mode_btns[fmid] = fm_btn
 
 	var ap_hdr_row := HBoxContainer.new()
 	ap_hdr_row.add_theme_constant_override("separation", 8)
@@ -896,6 +927,7 @@ func _build_ui() -> void:
 		var def_cb: String = GameSettingsType.set_colorblind_mode(GameSettingsType.DEFAULT_COLORBLIND_MODE, false)
 		GameSettingsType.reset_hotkeys(false)
 		GameSettingsType.reset_auto_pause(false)
+		var def_tfm: String = GameSettingsType.set_tactical_flow_mode(GameSettingsType.DEFAULT_TACTICAL_FLOW_MODE, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		audio_volumes_changed.emit()
 		radio_subtitles_changed.emit(def_subs)
@@ -906,6 +938,7 @@ func _build_ui() -> void:
 		colorblind_changed.emit(def_cb)
 		hotkeys_changed.emit()
 		auto_pause_changed.emit()
+		tactical_flow_changed.emit(def_tfm)
 	)
 	foot.add_child(reset_btn)
 	_done_btn = Button.new()
@@ -1511,6 +1544,11 @@ func refresh() -> void:
 			_hotkey_hint_lbl.text = "Click any binding to remap. Supports all keyboard keys including NUMPAD (0-9, +, -, *, /, Enter). Same-scope conflicts swap automatically."
 			_hotkey_hint_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 
+	var cur_tfm: String = GameSettingsType.tactical_flow_mode()
+	for fmid in _flow_mode_btns.keys():
+		var fmb: Button = _flow_mode_btns[fmid]
+		if fmb != null:
+			fmb.modulate = Color(0.45, 1.0, 0.72) if str(fmid) == cur_tfm else Color(0.80, 0.86, 0.92)
 	for akey in _ap_checks.keys():
 		var chk: CheckBox = _ap_checks[akey]
 		if chk != null:

@@ -1115,6 +1115,7 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 
 	# Top-center compact status pill (anchored cleanly below readout_strip so it never overlaps)
 	var commit_key: String = GameSettingsType.hotkey_label("commit_turn")
+	var is_cont: bool = GameSettingsType.is_continuous_mode()
 	var pill_txt: String = ""
 	if is_mid_pause:
 		var pr: String = str(g.pause_reason).strip_edges()
@@ -1123,6 +1124,14 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 		elif pr.length() > 44:
 			pr = pr.substr(0, 43) + "…"
 		pill_txt = "❚❚ PAUSED · %s  ·  [%s] RESUME" % [pr.to_upper(), commit_key]
+	elif is_cont:
+		var pr_c: String = str(g.pause_reason).strip_edges()
+		if pr_c != "":
+			if pr_c.length() > 38:
+				pr_c = pr_c.substr(0, 37) + "…"
+			pill_txt = "❚❚ PAUSED · %s (ISSUE ORDERS)  ·  [%s] RESUME" % [pr_c.to_upper(), commit_key]
+		else:
+			pill_txt = "❚❚ PAUSED · CONTINUOUS ORDERS  ·  [%s] PLAY" % [commit_key]
 	else:
 		var cyc: int = maxi(1, int(g.turn))
 		pill_txt = "❚❚ PAUSED · PLANNING CYCLE %02d  ·  [%s] COMMIT" % [cyc, commit_key]

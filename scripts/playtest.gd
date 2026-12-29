@@ -249,7 +249,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "372"
+const BUILD_LABEL := "373"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -701,7 +701,9 @@ var launch_spin_user_val := 0       # Build 94: last player-chosen salvo count (
 var launch_btn: Button
 var advanced_row: Container
 var advanced_panel: PanelContainer
+var flow_mode_btn: Button
 var commit_btn: Button
+var _continuous_periodic_accum: float = 0.0
 const APPROACH_MAX_CYCLES := 48
 const APPROACH_SPEED := 8.0
 var to_contact_btn: Button
@@ -1011,6 +1013,7 @@ func _ready() -> void:
 		queue_redraw()
 	)
 	settings_ui.auto_pause_changed.connect(_sync_auto_pause_from_settings)
+	settings_ui.tactical_flow_changed.connect(_on_tactical_flow_changed)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	radio_subtitle_banner = RadioSubtitleBannerType.new()
@@ -1099,6 +1102,7 @@ func _make_background() -> void:
 
 func _new_game() -> void:
 	pause_reason = ""
+	_continuous_periodic_accum = 0.0
 	if showcase_director != null:
 		showcase_director.reset()
 		if showcase_overlay != null:
@@ -3182,14 +3186,114 @@ func _stop_approach(reason: String, pause_now: bool) -> void:
 		return
 	approach_active = false
 	_set_sim_speed(approach_prev_speed)
+	_log("[color=#ffd657]Approach to Contact halted: %s.[/color]" % reason)
 	if pause_now and state == "exec":
+		if GameSettingsType.is_continuous_mode():
+			_enter_continuous_plan_pause(reason)
+			return
 		state = "pause"
 		pause_reason = reason
-	_log("[color=#ffd657]Approach to Contact halted: %s.[/color]" % reason)
 	_update_status()
 
 
-func _on_commit() -> void:
+func _toggle_tactical_flow_mode() -> void:
+	if replay_mode:
+		return
+	var next_mode: String = "wego" if GameSettingsType.is_continuous_mode() else "continuous"
+	GameSettingsType.set_tactical_flow_mode(next_mode, true)
+	_on_tactical_flow_changed(next_mode)
+
+
+func _on_tactical_flow_changed(new_mode: String) -> void:
+	if new_mode == "continuous":
+		_log("[color=#80f5d8]Tactical flow: Continuous (Pause & Order) — press %s or click Pause anytime to issue orders.[/color]" % GameSettingsType.hotkey_label("commit_turn"))
+		if state == "pause" and not replay_mode:
+			var pr_hold: String = pause_reason if pause_reason != "" else "Paused"
+			_enter_continuous_plan_pause(pr_hold)
+			return
+	else:
+		_log("[color=#9fd8ff]Tactical flow: 10s WeGo (Classic) — battle pauses automatically at every 10s cycle.[/color]")
+	_update_status()
+	queue_redraw()
+
+
+func _on_commit_or_pause() -> void:
+	if replay_mode:
+		return
+	if GameSettingsType.is_continuous_mode():
+		if state == "exec":
+			_enter_continuous_plan_pause("Manual pause")
+			return
+		if state == "pause":
+			_on_resume()
+			return
+	_on_commit()
+
+
+func _run_cycle_end_periodic(elapsed: float) -> void:
+	_continuous_periodic_accum += maxf(0.0, elapsed)
+	while _continuous_periodic_accum >= CYCLE_SECONDS - 0.001:
+		_continuous_periodic_accum = maxf(0.0, _continuous_periodic_accum - CYCLE_SECONDS)
+		for s in fleet:
+			engineering_ops._resolve_overthrust_burnout(s)
+			damage_control_ops._damage_control(s)
+			_update_stamina(s)
+		if pod_ops != null:
+			pod_ops.on_cycle_end(CYCLE_SECONDS)
+		QShipOpsType.tick_cycle_end(fleet)
+		for s in hostiles:
+			strike_ops._ai_consider_surrender(s)
+		strike_ops._ai_consider_fleet_surrender()
+		if scenario_rt != null:
+			scenario_rt.on_cycle_end()
+
+
+func _enter_continuous_plan_pause(reason: String = "Manual pause") -> void:
+	if replay_mode or (state != "exec" and state != "pause"):
+		return
+	var elapsed: float = clampf(cycle_t, 0.0, CYCLE_SECONDS)
+	if cycle_event_log != null and not cycle_event_log.sealed:
+		cycle_event_log.duration = maxf(0.1, elapsed)
+		cycle_event_log.finish(_battle_snapshot())
+		if elapsed >= 0.25:
+			replay_history.append(cycle_event_log)
+			if replay_ops != null:
+				replay_ops.cache_sealed_cycle(cycle_event_log)
+			if replay_history.size() > 40:
+				replay_history.remove_at(0)
+				if replay_cycle_option != null and replay_cycle_option.item_count > 0:
+					replay_cycle_option.remove_item(0)
+			if replay_cycle_option != null:
+				if replay_cycle_option.item_count == 0:
+					replay_cycle_option.clear()
+				replay_cycle_option.add_item("Cycle %d (%.1fs)" % [int(cycle_event_log.cycle_number), elapsed])
+				replay_cycle_option.select(replay_cycle_option.item_count - 1)
+				replay_cycle_option.disabled = false
+	var carry: Array = []
+	for q in queue:
+		var qt: float = float(q.get("t", 0.0))
+		if qt > elapsed - QUEUE_EPSILON:
+			q["t"] = maxf(0.0, qt - elapsed)
+			carry.append(q)
+	queue = carry
+	_run_cycle_end_periodic(elapsed)
+	if battle_end_pending:
+		_end_game()
+		return
+	state = "plan"
+	pause_reason = reason
+	turn += 1
+	cycle_t = 0.0
+	if time_slider != null:
+		time_slider.value = 0.0
+	_sync_launch_spin(_current_launch_capacity(), launch_spin_auto_full)
+	if tactical_audio != null:
+		tactical_audio.play("ui_click")
+	_update_status()
+	queue_redraw()
+
+
+func _on_commit(silent_auto: bool = false) -> void:
 	if state != "plan":
 		return
 	state = "exec"
@@ -3207,7 +3311,7 @@ func _on_commit() -> void:
 	cm_decision_accum = CM_DECISION_INTERVAL
 	contact_update_accum = CONTACT_UPDATE_INTERVAL
 	intel_pulse_accum = INTEL_PULSE_SCAN_INTERVAL
-	if tactical_audio != null:
+	if not silent_auto and tactical_audio != null:
 		tactical_audio.play("ui_commit")
 	cycle_event_log = CycleEventLogType.new()
 	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
@@ -4572,6 +4676,10 @@ func _trigger_auto_pause(trigger_key: String, reason: String) -> void:
 	_last_auto_pause_gt = game_time
 	if approach_active:
 		_stop_approach(reason, true)
+	elif GameSettingsType.is_continuous_mode():
+		_enter_continuous_plan_pause(reason)
+		_log("[color=#ffd657]❚❚ AUTO-PAUSE (%s): %s. Issue orders or press %s to resume.[/color]" % [trigger_key.replace("_", " ").to_upper(), reason, GameSettingsType.hotkey_label("commit_turn")])
+		return
 	else:
 		state = "pause"
 		pause_reason = reason
@@ -7011,11 +7119,8 @@ func _finish_cycle() -> void:
 		replay_cycle_option.add_item("Cycle %d" % int(cycle_event_log.cycle_number))
 		replay_cycle_option.select(replay_cycle_option.item_count - 1)
 		replay_cycle_option.disabled = false
-	_log("[color=gray]Recorded %s.[/color]" % cycle_event_log.summary())
-	for s in fleet:
-		engineering_ops._resolve_overthrust_burnout(s)
-		damage_control_ops._damage_control(s)
-		_update_stamina(s)
+	if not GameSettingsType.is_continuous_mode():
+		_log("[color=gray]Recorded %s.[/color]" % cycle_event_log.summary())
 	# Build 99 (Option C): shift any remaining carryover orders (t > CYCLE_SECONDS) onto next turn's timeline.
 	var carry: Array = []
 	for q in queue:
@@ -7026,14 +7131,7 @@ func _finish_cycle() -> void:
 	queue = carry
 	if not carry.is_empty():
 		_log("[color=#9fd8ff]%d maneuver order%s carried over into Turn %d.[/color]" % [carry.size(), "" if carry.size() == 1 else "s", turn + 1])
-	if pod_ops != null:
-		pod_ops.on_cycle_end(CYCLE_SECONDS)
-	QShipOpsType.tick_cycle_end(fleet)
-	for s in hostiles:
-		strike_ops._ai_consider_surrender(s)
-	strike_ops._ai_consider_fleet_surrender()
-	if scenario_rt != null:
-		scenario_rt.on_cycle_end()
+	_run_cycle_end_periodic(CYCLE_SECONDS)
 	if battle_end_pending:
 		for s_rem_v in fleet:
 			var s_rem: Dictionary = s_rem_v as Dictionary
@@ -7055,7 +7153,6 @@ func _finish_cycle() -> void:
 	else:
 		state = "plan"
 		turn += 1
-		_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
 		time_slider.value = 0.0
 		_sync_launch_spin(_current_launch_capacity(), launch_spin_auto_full)
 		if showcase_director != null and showcase_director.is_active():
@@ -7080,6 +7177,11 @@ func _finish_cycle() -> void:
 			else:
 				_on_commit()
 				return
+		# Build 373: Thin Auto-Continue layer for Continuous Pause-and-Order mode.
+		if GameSettingsType.is_continuous_mode() and not replay_mode:
+			_on_commit(true)
+			return
+		_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
 		# Refresh the controls for the new planning phase (the Pulse button stayed greyed out without this).
 		_update_status()
 

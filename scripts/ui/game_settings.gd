@@ -26,6 +26,8 @@ const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const DEFAULT_UI_PALETTE := "frontier"
 const DEFAULT_COLORBLIND_MODE := "off"
 const VALID_COLORBLIND_MODES := ["off", "deuteranopia", "protanopia", "tritanopia"]
+const DEFAULT_TACTICAL_FLOW_MODE := "wego"
+const VALID_TACTICAL_FLOW_MODES := ["wego", "continuous"]
 const DEFAULT_SHIP_CAD := true
 const DEFAULT_SHIP_RENDER_MODE := "roll3d"
 const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "roll3d", "legacy"]
@@ -90,6 +92,7 @@ static var _hotkeys: Dictionary = {}
 static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
 static var _auto_pause: Dictionary = {}
+static var _tactical_flow_mode := DEFAULT_TACTICAL_FLOW_MODE
 static var _oni_dossier_banner_enabled := true
 static var _ship_cad_enabled := DEFAULT_SHIP_CAD
 static var _ship_render_mode := DEFAULT_SHIP_RENDER_MODE
@@ -116,6 +119,7 @@ static func load_settings() -> void:
 	_custom_formation_presets = []
 	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
+	_tactical_flow_mode = DEFAULT_TACTICAL_FLOW_MODE
 	_oni_dossier_banner_enabled = true
 	_ship_cad_enabled = DEFAULT_SHIP_CAD
 	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
@@ -168,6 +172,8 @@ static func load_settings() -> void:
 	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
 	_dispatch_filters = _sanitize_dispatch_filters(d.get("dispatch_filters", {}))
 	_auto_pause = _sanitize_auto_pause(d.get("auto_pause", {}))
+	var raw_tfm: String = str(d.get("tactical_flow_mode", DEFAULT_TACTICAL_FLOW_MODE)).strip_edges().to_lower()
+	_tactical_flow_mode = raw_tfm if raw_tfm in VALID_TACTICAL_FLOW_MODES else DEFAULT_TACTICAL_FLOW_MODE
 	var raw_oni_b = d.get("oni_dossier_banner_enabled", true)
 	_oni_dossier_banner_enabled = bool(raw_oni_b) if typeof(raw_oni_b) == TYPE_BOOL else true
 	var raw_cad = d.get("ship_cad_enabled", DEFAULT_SHIP_CAD)
@@ -221,6 +227,7 @@ static func save_settings() -> bool:
 		"formation_presets": _custom_formation_presets,
 		"dispatch_filters": _dispatch_filters,
 		"auto_pause": _auto_pause,
+		"tactical_flow_mode": _tactical_flow_mode,
 		"oni_dossier_banner_enabled": _oni_dossier_banner_enabled,
 		"ship_cad_enabled": _ship_cad_enabled,
 		"ship_render_mode": _ship_render_mode,
@@ -635,6 +642,26 @@ static func set_colorblind_mode(mode: String, persist: bool = true) -> String:
 	if persist:
 		save_settings()
 	return _colorblind_mode
+
+
+static func tactical_flow_mode() -> String:
+	if not _loaded:
+		load_settings()
+	return _tactical_flow_mode
+
+
+static func is_continuous_mode() -> bool:
+	return tactical_flow_mode() == "continuous"
+
+
+static func set_tactical_flow_mode(mode: String, persist: bool = true) -> String:
+	if not _loaded:
+		load_settings()
+	var m: String = mode.strip_edges().to_lower()
+	_tactical_flow_mode = m if m in VALID_TACTICAL_FLOW_MODES else DEFAULT_TACTICAL_FLOW_MODE
+	if persist:
+		save_settings()
+	return _tactical_flow_mode
 
 
 static func radio_subtitles_enabled() -> bool:

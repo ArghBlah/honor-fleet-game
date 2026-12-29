@@ -1138,6 +1138,16 @@ func _build_ui() -> void:
 	g.coast_btn.pressed.connect(g._on_toggle_coast)
 	form_box.add_child(g.coast_btn)
 
+	# Build 373: 1-click Tactical Flow Mode toggle (10s WeGo vs Continuous Pause-and-Order).
+	g.flow_mode_btn = Button.new()
+	g.flow_mode_btn.text = "MODE: WEGO"
+	g.flow_mode_btn.custom_minimum_size = Vector2(96.0, 34.0)
+	g.flow_mode_btn.focus_mode = Control.FOCUS_NONE
+	_style_cmd(g.flow_mode_btn, "commit", CMD_TURN_COL)
+	g.flow_mode_btn.tooltip_text = "Switch between 10s WeGo (classic turn-by-turn cycles) and Continuous Pause-and-Order (auto-continue across cycles; press Space anytime to pause and issue orders)."
+	g.flow_mode_btn.pressed.connect(g._toggle_tactical_flow_mode)
+	turn_left.add_child(g.flow_mode_btn)
+
 	g.resume_btn = Button.new()
 	g.resume_btn.text = "Resume"
 	g.resume_btn.custom_minimum_size = Vector2(76.0, 34.0)
@@ -1152,7 +1162,7 @@ func _build_ui() -> void:
 	g.commit_btn.custom_minimum_size = Vector2(118.0, 34.0)
 	_style_cmd(g.commit_btn, "commit", CMD_TURN_COL)
 	g.commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
-	g.commit_btn.pressed.connect(g._on_commit)
+	g.commit_btn.pressed.connect(g._on_commit_or_pause)
 	turn_left.add_child(g.commit_btn)
 
 	g.to_contact_btn = Button.new()
