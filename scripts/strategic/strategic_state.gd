@@ -2592,6 +2592,126 @@ func _encounter_fleet_ids(enc: Dictionary, list_key: String, single_key: String)
 	return ids
 
 
+func _estimate_auto_losses(flt_list: Array, severity: float) -> float:
+	var exp_lost: float = 0.0
+	var dmg_lo: float = severity * 45.0
+	var dmg_hi: float = severity * 105.0
+	var dmg_span: float = maxf(1.0, dmg_hi - dmg_lo)
+	for flt_item in flt_list:
+		var flt: Dictionary = flt_item
+		for sh_item in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_item
+			var hp: float = float(sh.get("hull_pct", 100.0))
+			var p_die: float = clampf((dmg_hi - hp) / dmg_span, 0.0, 1.0)
+			exp_lost += p_die
+	return exp_lost
+
+
+# Build 371 (AAA Polish #10): Analytical pre-battle Auto-Resolve forecast matching auto_resolve_pending().
+func preview_auto_resolve(enc: Dictionary) -> Dictionary:
+	if enc.is_empty():
+		return {}
+	var enc_kind: String = str(enc.get("encounter_kind", "fleet"))
+	var pf_ids: Array = _encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
+	var hf_ids: Array = _encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
+	var p_flts: Array = []
+	var h_flts: Array = []
+	var pp: float = 0.0
+	var hp: float = 0.0
+	var p_ships: int = 0
+	var h_ships: int = 0
+	for fid in pf_ids:
+		if fleets.has(fid):
+			var pf: Dictionary = fleets[fid]
+			p_flts.append(pf)
+			pp += fleet_power(pf)
+			p_ships += (pf.get("ships", []) as Array).size()
+	for fid in hf_ids:
+		if fleets.has(fid):
+			var hf: Dictionary = fleets[fid]
+			h_flts.append(hf)
+			hp += fleet_power(hf)
+			h_ships += (hf.get("ships", []) as Array).size()
+	var mod_notes: PackedStringArray = PackedStringArray()
+	if enc_kind == "convoy_ambush":
+		if str(enc.get("convoy_side", "hostile")) == "friendly":
+			pp += 8.0
+			mod_notes.append("Friendly Convoy Escort (+8 pwr)")
+		else:
+			hp += 8.0
+			mod_notes.append("Hostile Convoy Defense (+8 pwr)")
+	elif enc_kind == "pirate_base":
+		hp += 92.0
+		if h_flts.is_empty():
+			hp += 20.0
+		mod_notes.append("Pirate Base Fortifications (+92 pwr)")
+	var is_q_ambush: bool = bool(enc.get("qship_ambush", false))
+	if is_q_ambush:
+		pp *= 1.40
+		mod_notes.append("Q-Ship Ambush Surprise (1.40x Friendly Power)")
+
+	var ratio: float = pp / maxf(1.0, hp)
+	# roll = ratio * U(0.85, 1.15) >= 1.0  =>  U >= 1.0 / ratio
+	var win_prob: float = clampf((1.15 - (1.0 / maxf(0.01, ratio))) / 0.30, 0.0, 1.0)
+	var win_pct: int = clampi(roundi(win_prob * 100.0), 2, 98) if (pp > 0.0 and hp > 0.0) else (98 if pp > 0.0 else 2)
+
+	# Expected losses across favorable (roll_hi) vs unfavorable (roll_lo) bounds
+	var roll_hi: float = ratio * 1.12
+	var roll_lo: float = ratio * 0.88
+	var p_sev_best: float = clampf(0.32 / maxf(0.4, roll_hi), 0.08, 0.55) if roll_hi >= 1.0 else clampf(0.55 + 0.25 / maxf(0.2, roll_hi), 0.55, 0.95)
+	var p_sev_worst: float = clampf(0.32 / maxf(0.4, roll_lo), 0.08, 0.55) if roll_lo >= 1.0 else clampf(0.55 + 0.25 / maxf(0.2, roll_lo), 0.55, 0.95)
+	var h_sev_best: float = clampf(0.60 + 0.25 * minf(2.0, roll_hi), 0.55, 1.15) if roll_hi >= 1.0 else clampf(0.28 * roll_hi, 0.08, 0.48)
+	var h_sev_worst: float = clampf(0.60 + 0.25 * minf(2.0, roll_lo), 0.55, 1.15) if roll_lo >= 1.0 else clampf(0.28 * roll_lo, 0.08, 0.48)
+
+	var p_loss_lo: int = clampi(floori(_estimate_auto_losses(p_flts, minf(p_sev_best, p_sev_worst))), 0, p_ships)
+	var p_loss_hi: int = clampi(ceili(_estimate_auto_losses(p_flts, maxf(p_sev_best, p_sev_worst))), p_loss_lo, p_ships)
+	var h_loss_lo: int = clampi(floori(_estimate_auto_losses(h_flts, minf(h_sev_best, h_sev_worst))), 0, h_ships)
+	var h_loss_hi: int = clampi(ceili(_estimate_auto_losses(h_flts, maxf(h_sev_best, h_sev_worst))), h_loss_lo, h_ships)
+
+	var p_dmg_pct: int = clampi(roundi(((p_sev_best + p_sev_worst) * 0.5) * 75.0), 6, 95)
+	var h_dmg_pct: int = clampi(roundi(((h_sev_best + h_sev_worst) * 0.5) * 75.0), 6, 95)
+
+	var verdict: String = "CONTESTED"
+	var tone: String = "accent_secondary"
+	if win_pct >= 80:
+		verdict = "DECISIVE VICTORY"
+		tone = "good"
+	elif win_pct >= 62:
+		verdict = "LIKELY VICTORY"
+		tone = "accent_primary"
+	elif win_pct >= 42:
+		verdict = "CONTESTED"
+		tone = "accent_secondary"
+	elif win_pct >= 24:
+		verdict = "RISKY ENGAGEMENT"
+		tone = "alert"
+	else:
+		verdict = "UNFAVORABLE ODDS"
+		tone = "alert"
+
+	var p_loss_txt: String = "%d" % p_loss_lo if p_loss_lo == p_loss_hi else "%d–%d" % [p_loss_lo, p_loss_hi]
+	var h_loss_txt: String = "%d" % h_loss_lo if h_loss_lo == h_loss_hi else "%d–%d" % [h_loss_lo, h_loss_hi]
+	return {
+		"win_prob_pct": win_pct,
+		"verdict": verdict,
+		"verdict_tone": tone,
+		"friendly_power": pp,
+		"hostile_power": hp,
+		"power_ratio": ratio,
+		"friendly_ships": p_ships,
+		"hostile_ships": h_ships,
+		"friendly_loss_min": p_loss_lo,
+		"friendly_loss_max": p_loss_hi,
+		"hostile_loss_min": h_loss_lo,
+		"hostile_loss_max": h_loss_hi,
+		"friendly_loss_text": p_loss_txt,
+		"hostile_loss_text": h_loss_txt,
+		"friendly_dmg_pct": p_dmg_pct,
+		"hostile_dmg_pct": h_dmg_pct,
+		"modifiers_note": " · ".join(mod_notes),
+	}
+
+
 func auto_resolve_pending() -> Dictionary:
 	if pending_encounter.is_empty():
 		return {}

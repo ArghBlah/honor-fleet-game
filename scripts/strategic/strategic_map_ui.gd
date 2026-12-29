@@ -204,6 +204,11 @@ var sync_banner_lbl: Label
 var fleet_list_pager: CicPagedListType
 var fleet_list_box: VBoxContainer
 var _fleet_list_hdr_lbl: Label
+var _fleet_mgr_summary_lbl: Label
+var _fleet_mgr_filter: String = "all"
+var _fleet_mgr_sort: String = "power"
+var _fleet_mgr_filter_btns: Dictionary = {}
+var _fleet_mgr_sort_btn: Button
 var dispatch_bubble_bar: DispatchBubbleBarType
 var left_fleet_panel: MilspecPanelType
 var _left_fleet_banner: PanelContainer
@@ -1038,18 +1043,68 @@ func _build_hud() -> void:
 	)
 	sb_hb.add_child(sb_clr)
 
+	# Build 371 (AAA Polish #10): 4X Fleet Manager Empire Summary + Filter/Sort Controls
+	var fm_sum_card := PanelContainer.new()
+	fm_sum_card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(CicThemeType.token("border_main"), 0.12, 2, 7.0, 4.0))
+	lfp_v.add_child(fm_sum_card)
+	_fleet_mgr_summary_lbl = Label.new()
+	_fleet_mgr_summary_lbl.text = "0 Fleets · 0 Hulls · PWR 0"
+	_fleet_mgr_summary_lbl.add_theme_font_size_override("font_size", 10)
+	_fleet_mgr_summary_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+	CicThemeType.apply_mono(_fleet_mgr_summary_lbl, true)
+	fm_sum_card.add_child(_fleet_mgr_summary_lbl)
+
+	var fm_ctrl_row := HBoxContainer.new()
+	fm_ctrl_row.add_theme_constant_override("separation", 3)
+	lfp_v.add_child(fm_ctrl_row)
+	for f_spec in [
+		{"id": "all", "label": "All"},
+		{"id": "ready", "label": "Ready"},
+		{"id": "transit", "label": "Transit"},
+		{"id": "service", "label": "Service"},
+	]:
+		var fd: Dictionary = f_spec
+		var fid_k: String = str(fd["id"])
+		var fb := Button.new()
+		fb.text = str(fd["label"])
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.add_theme_font_size_override("font_size", 10)
+		fb.focus_mode = Control.FOCUS_NONE
+		fb.pressed.connect(func() -> void:
+			_fleet_mgr_filter = fid_k
+			_refresh_fleet_list()
+		)
+		fm_ctrl_row.add_child(fb)
+		_fleet_mgr_filter_btns[fid_k] = fb
+	_fleet_mgr_sort_btn = Button.new()
+	_fleet_mgr_sort_btn.text = "↕PWR"
+	_fleet_mgr_sort_btn.tooltip_text = "Cycle Fleet Manager sort order: Combat Power → Readiness → Name."
+	_fleet_mgr_sort_btn.add_theme_font_size_override("font_size", 10)
+	_fleet_mgr_sort_btn.focus_mode = Control.FOCUS_NONE
+	_fleet_mgr_sort_btn.pressed.connect(func() -> void:
+		match _fleet_mgr_sort:
+			"power":
+				_fleet_mgr_sort = "readiness"
+			"readiness":
+				_fleet_mgr_sort = "name"
+			_:
+				_fleet_mgr_sort = "power"
+		_refresh_fleet_list()
+	)
+	fm_ctrl_row.add_child(_fleet_mgr_sort_btn)
+
 	var fl_hdr_row := HBoxContainer.new()
 	fl_hdr_row.add_theme_constant_override("separation", 6)
 	lfp_v.add_child(fl_hdr_row)
 	_fleet_list_hdr_lbl = Label.new()
-	_fleet_list_hdr_lbl.text = "ACTIVE TASK FORCES (CHECK TO SYNC)"
+	_fleet_list_hdr_lbl.text = "FLEET MANAGER (CHECK TO SYNC)"
 	_fleet_list_hdr_lbl.clip_text = true
 	_fleet_list_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fleet_list_hdr_lbl.add_theme_font_size_override("font_size", 10)
 	_fleet_list_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 	fl_hdr_row.add_child(_fleet_list_hdr_lbl)
 
-	fleet_list_pager = CicPagedListType.new(5, 1, 6)
+	fleet_list_pager = CicPagedListType.new(4, 1, 6)
 	fleet_list_pager.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lfp_v.add_child(fleet_list_pager)
 	fleet_list_pager.attach_pager_to(fl_hdr_row)
@@ -1687,10 +1742,10 @@ func _build_hud() -> void:
 	encounter_panel.anchor_right = 0.5
 	encounter_panel.anchor_top = 0.5
 	encounter_panel.anchor_bottom = 0.5
-	encounter_panel.offset_left = -415.0
-	encounter_panel.offset_right = 415.0
-	encounter_panel.offset_top = -275.0
-	encounter_panel.offset_bottom = 275.0
+	encounter_panel.offset_left = -425.0
+	encounter_panel.offset_right = 425.0
+	encounter_panel.offset_top = -296.0
+	encounter_panel.offset_bottom = 296.0
 	encounter_panel.visible = false
 	add_child(encounter_panel)
 
@@ -3900,6 +3955,18 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	if state != null and not state.pending_encounter.is_empty():
 		state.pending_encounter["oni_dossier_log"] = oni_log_line
 		state.pending_encounter["oni_tactical_mods"] = oni_mods
+	if encounter_auto_btn != null and state != null and state.has_method("preview_auto_resolve"):
+		var ar_p: Dictionary = state.call("preview_auto_resolve", enc) as Dictionary
+		if not ar_p.is_empty():
+			var ar_w: int = int(ar_p.get("win_prob_pct", 50))
+			encounter_auto_btn.text = "Auto-Resolve (~%d%%)" % ar_w
+			encounter_auto_btn.tooltip_text = "%s (%d%% Win)\nEst. Losses: %s Friendly vs %s Hostile\nPower Ratio: %.2f:1" % [
+				str(ar_p.get("verdict", "CONTESTED")), ar_w,
+				str(ar_p.get("friendly_loss_text", "0")), str(ar_p.get("hostile_loss_text", "0")),
+				float(ar_p.get("power_ratio", 1.0)),
+			]
+		else:
+			encounter_auto_btn.text = "Auto-Resolve"
 	if encounter_dossier_panel != null:
 		encounter_dossier_panel.populate(state, enc, dossier)
 	encounter_panel.visible = true
@@ -4936,21 +5003,97 @@ func _refresh_fleet_list() -> void:
 		return
 	_fleet_list_dirty = false
 	CicWidgetsType.clear_children(fleet_list_box)
+	# Build 371 (AAA Polish #10): Collect, summarize, filter, and sort all player fleets.
+	var all_rows: Array = []
+	var tot_hulls: int = 0
+	var tot_pwr: float = 0.0
+	var srv_alerts: int = 0
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt["faction"]) != state.player_faction:
 			continue
-		var cap_fid := str(fid)
-		var is_sel_c: bool = (cap_fid == selected_fleet_id)
-		var is_sync_c: bool = (str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(cap_fid))
 		var ships_a: Array = flt.get("ships", []) as Array
 		var hull_s: float = 0.0
+		var mag_s: float = 0.0
 		var h_classes: Array = []
 		for sh_i in ships_a:
 			var sh_d: Dictionary = sh_i
 			hull_s += float(sh_d.get("hull_pct", 100.0))
+			mag_s += float(sh_d.get("mag_pct", 100.0))
 			h_classes.append(str(sh_d.get("hull_class", sh_d.get("class", "DD"))))
-		var avg_rdy: float = hull_s / maxf(1.0, float(ships_a.size()))
+		var n_sh: int = ships_a.size()
+		var avg_rdy: float = hull_s / maxf(1.0, float(n_sh))
+		var avg_mag: float = mag_s / maxf(1.0, float(n_sh))
+		var f_pwr: float = state.fleet_power(flt)
+		var fcs_chk: Dictionary = BuPersType.fleet_crew_status(flt)
+		var needs_srv: bool = (avg_rdy < 92.0) or (avg_mag < 70.0) or bool(fcs_chk.get("undercrewed", false))
+		var in_trans: bool = str(flt.get("transit_to", "")) != ""
+		tot_hulls += n_sh
+		tot_pwr += f_pwr
+		if needs_srv:
+			srv_alerts += 1
+		all_rows.append({
+			"fid": str(fid),
+			"flt": flt,
+			"ships": ships_a,
+			"h_classes": h_classes,
+			"avg_rdy": avg_rdy,
+			"avg_mag": avg_mag,
+			"pwr": f_pwr,
+			"needs_srv": needs_srv,
+			"in_trans": in_trans,
+			"name": str(flt.get("name", "Fleet")),
+		})
+	if _fleet_mgr_summary_lbl != null:
+		var srv_txt: String = " · %d NEED SERVICE" % srv_alerts if srv_alerts > 0 else " · ALL NOMINAL"
+		_fleet_mgr_summary_lbl.text = "%d Fleets · %d Hulls · PWR %.0f%s" % [all_rows.size(), tot_hulls, tot_pwr, srv_txt]
+		_fleet_mgr_summary_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary") if srv_alerts > 0 else CicThemeType.token("good"))
+	for fkey in _fleet_mgr_filter_btns.keys():
+		var fb_i: Button = _fleet_mgr_filter_btns[fkey] as Button
+		var is_f_sel: bool = str(fkey) == _fleet_mgr_filter
+		fb_i.modulate = CicThemeType.token("good") if is_f_sel else Color(0.80, 0.86, 0.90)
+	if _fleet_mgr_sort_btn != null:
+		match _fleet_mgr_sort:
+			"readiness":
+				_fleet_mgr_sort_btn.text = "↕RDY"
+			"name":
+				_fleet_mgr_sort_btn.text = "↕A-Z"
+			_:
+				_fleet_mgr_sort_btn.text = "↕PWR"
+	var filtered_rows: Array = []
+	for row_raw in all_rows:
+		var rd: Dictionary = row_raw as Dictionary
+		if _fleet_mgr_filter == "ready" and bool(rd["in_trans"]):
+			continue
+		if _fleet_mgr_filter == "transit" and not bool(rd["in_trans"]):
+			continue
+		if _fleet_mgr_filter == "service" and not bool(rd["needs_srv"]):
+			continue
+		filtered_rows.append(rd)
+	filtered_rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if _fleet_mgr_sort == "readiness":
+			return float(a["avg_rdy"]) < float(b["avg_rdy"])
+		if _fleet_mgr_sort == "name":
+			return str(a["name"]).naturalnocasecmp_to(str(b["name"])) < 0
+		return float(a["pwr"]) > float(b["pwr"])
+	)
+	if filtered_rows.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "No task forces match this filter."
+		empty_l.add_theme_font_size_override("font_size", 11)
+		empty_l.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+		fleet_list_box.add_child(empty_l)
+	for row_item in filtered_rows:
+		var r_d: Dictionary = row_item as Dictionary
+		var cap_fid: String = str(r_d["fid"])
+		var flt: Dictionary = r_d["flt"] as Dictionary
+		var is_sel_c: bool = (cap_fid == selected_fleet_id)
+		var is_sync_c: bool = (str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(cap_fid))
+		var ships_a: Array = r_d["ships"] as Array
+		var h_classes: Array = r_d["h_classes"] as Array
+		var avg_rdy: float = float(r_d["avg_rdy"])
+		var avg_mag: float = float(r_d["avg_mag"])
+		var f_pwr: float = float(r_d["pwr"])
 
 		var card := PanelContainer.new()
 		var border_c: Color = Color(0.42, 0.88, 0.80, 0.94) if is_sel_c else (Color(0.95, 0.82, 0.38, 0.78) if is_sync_c else Color(0.24, 0.44, 0.48, 0.52))
@@ -5060,12 +5203,12 @@ func _refresh_fleet_list() -> void:
 		rdy_row.add_theme_constant_override("separation", 6)
 		cv.add_child(rdy_row)
 		var r_lbl := Label.new()
-		r_lbl.text = "Readiness: %d%%" % roundi(avg_rdy)
+		r_lbl.text = "H:%d%% M:%d%% · PWR %.0f" % [roundi(avg_rdy), roundi(avg_mag), f_pwr]
 		r_lbl.add_theme_font_size_override("font_size", 10)
-		r_lbl.add_theme_color_override("font_color", Color(0.66, 0.78, 0.80))
+		r_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary") if (avg_rdy < 85.0 or avg_mag < 70.0) else Color(0.66, 0.78, 0.80))
 		CicThemeType.apply_mono(r_lbl)
 		rdy_row.add_child(r_lbl)
-		var pip_b := CicWidgetsType.SegmentedPipBar.new(avg_rdy, 12, Color(0.32, 0.78, 0.70, 1.0), "", false, 7.0)
+		var pip_b := CicWidgetsType.SegmentedPipBar.new(avg_rdy, 8, CicThemeType.token("good") if avg_rdy >= 85.0 else CicThemeType.token("accent_secondary"), "", false, 7.0)
 		rdy_row.add_child(pip_b)
 		var fcs_l: Dictionary = BuPersType.fleet_crew_status(flt)
 		if bool(fcs_l.get("undercrewed", false)):
@@ -5076,6 +5219,55 @@ func _refresh_fleet_list() -> void:
 			crew_l.tooltip_text = "%d ship(s) undercrewed (lowest %d%% ratings) — replenish in BuPers." % [int(fcs_l.get("undercrewed_count", 1)), roundi(float(fcs_l.get("min_pct", 100.0)))]
 			CicThemeType.apply_bold(crew_l)
 			rdy_row.add_child(crew_l)
+
+		# Build 371: Compact Fleet Manager Quick-Action Row (Focus / Reorg / Dock)
+		var act_r := HBoxContainer.new()
+		act_r.add_theme_constant_override("separation", 4)
+		cv.add_child(act_r)
+		var adm_d: Dictionary = flt.get("admiral", {}) as Dictionary if typeof(flt.get("admiral", {})) == TYPE_DICTIONARY else {}
+		var adm_lbl := Label.new()
+		adm_lbl.text = ("%s %s" % [str(adm_d.get("rank", "ADM")), str(adm_d.get("name", ""))]).strip_edges() if not adm_d.is_empty() else "No Flag Officer"
+		adm_lbl.clip_text = true
+		adm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		adm_lbl.add_theme_font_size_override("font_size", 10)
+		adm_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if not adm_d.is_empty() else CicThemeType.token("text_dim"))
+		act_r.add_child(adm_lbl)
+		var foc_b := Button.new()
+		foc_b.text = "Focus"
+		foc_b.add_theme_font_size_override("font_size", 10)
+		foc_b.focus_mode = Control.FOCUS_NONE
+		foc_b.pressed.connect(func() -> void:
+			selected_fleet_id = cap_fid
+			if state.fleets.has(cap_fid):
+				var f_pos_sys: String = str((state.fleets[cap_fid] as Dictionary).get("system_id", ""))
+				if f_pos_sys != "" and state.systems.has(f_pos_sys):
+					_cam_target_world = Vector2((state.systems[f_pos_sys] as Dictionary).get("pos", Vector2.ZERO))
+			_refresh_fleet_list()
+			_refresh_inspector()
+			queue_redraw()
+		)
+		act_r.add_child(foc_b)
+		var org_b := Button.new()
+		org_b.text = "Reorg"
+		org_b.tooltip_text = "Split, merge, transfer ships, or rename this task force."
+		org_b.add_theme_font_size_override("font_size", 10)
+		org_b.focus_mode = Control.FOCUS_NONE
+		org_b.pressed.connect(func() -> void:
+			selected_fleet_id = cap_fid
+			_open_fleet_org_modal(cap_fid)
+		)
+		act_r.add_child(org_b)
+		var dck_b := Button.new()
+		dck_b.text = "Dock"
+		dck_b.tooltip_text = "Dock at best friendly shipyard or depot in-system for repair and rearm."
+		dck_b.add_theme_font_size_override("font_size", 10)
+		dck_b.focus_mode = Control.FOCUS_NONE
+		dck_b.disabled = str(flt.get("transit_to", "")) != ""
+		dck_b.pressed.connect(func() -> void:
+			selected_fleet_id = cap_fid
+			_on_quick_fleet_dock()
+		)
+		act_r.add_child(dck_b)
 	if fleet_list_pager != null:
 		fleet_list_pager.sync_pages()
 	GameSettingsType.apply_scale_to_tree(fleet_list_box)

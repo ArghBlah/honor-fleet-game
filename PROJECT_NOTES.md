@@ -5,7 +5,15 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 370 (**Build 370: AAA Polish #9 — Accessibility Pass: Colorblind Modes, Live Radio Subtitles & In-Game Naval Glossary `F1`**; `BUILD_LABEL` in `scripts/playtest.gd` reads `370`).
+- Latest build: 371 (**Build 371: AAA Polish #10 — Pre-Battle Auto-Resolve Preview, 4X Fleet Manager & Glossary 4X Click Fix**; `BUILD_LABEL` in `scripts/playtest.gd` reads `371`).
+
+### Build 371 — AAA Polish #10: Pre-Battle Auto-Resolve Preview, 4X Fleet Manager & Glossary 4X Click Fix
+- **Glossary 4X Click Fix (`scripts/playtest.gd`):** Fixed Build 370 issue where `GlossaryOverlay` tabs rendered above the 4X map (`z_index = 205`) but were unclickable because `strategic_ui` sat later in scene-tree hit-test order. `open_glossary()` and `toggle_glossary()` now call `move_child(glossary_ui, get_child_count() - 1)` when opening (matching `settings_ui` and `pause_menu_ui`).
+- **Pre-Battle Auto-Resolve Preview (`scripts/strategic/strategic_state.gd`, `scripts/strategic/ui/battle_dossier_panel.gd`, `scripts/strategic/strategic_map_ui.gd`):**
+  - Added `StrategicState.preview_auto_resolve(enc)` matching `auto_resolve_pending()` math analytically (fleet power, convoy/pirate-base/Q-ship modifiers, `0.85..1.15` roll probability, and per-ship hull-damage loss distribution across favorable/unfavorable roll bounds).
+  - Added a compact **AUTO-RESOLVE FORECAST** Milspec strip to `BattleDossierPanel` displaying win probability %, verdict badge, segmented probability bar, estimated friendly/hostile ship losses, power ratio, and full modifier breakdown tooltip.
+  - Updated the encounter modal's `Auto-Resolve` button label dynamically to `Auto-Resolve (~XX%)` with casualty/power tooltip.
+- **4X Fleet Manager (`scripts/strategic/strategic_map_ui.gd`):** Upgraded the zero-scrollbar `left_fleet_panel` (`Fleets (N)`) into an Admiralty **Fleet Manager** with an Empire Fleet Summary bar (total fleets, hulls, combined combat power, and service-alert count), one-click **Filter** (`All` / `Ready` / `Transit` / `Service`) and **Sort** (`↕PWR` / `↕RDY` / `↕A-Z`) controls, Flag Officer + Hull % + Missile % + Combat Power telemetry on every task-force card, and per-fleet **Focus** / **Reorg** / **Dock** quick-action buttons.
 
 ### Build 370 — AAA Polish #9: Accessibility Pass (Colorblind Modes, Live Radio Subtitles & In-Game Naval Glossary `F1`)
 - **Colorblind Modes (`scripts/ui/cic_theme.gd`, `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/playtest.gd`):** Added persistent `colorblind_mode` (`off`, `deuteranopia`, `protanopia`, `tritanopia`) selectable in Settings → Display (`Off`, `Deuteranopia`, `Protanopia`, `Tritanopia`, also included in `Reset All Defaults`). Active modes remap semantic CIC theme tokens (`good`, `alert`, `accent_primary`, `accent_secondary`) and tactical Friendly/Hostile ship palettes (`CicTheme.tactical_ship_palette`) live using Okabe-Ito-inspired high-contrast hues (vivid sky-blue vs. bright amber-orange for Deuteranopia/Protanopia; crisp turquoise-teal vs. vivid crimson-magenta for Tritanopia).

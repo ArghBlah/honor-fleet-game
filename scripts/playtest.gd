@@ -247,7 +247,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "370"
+const BUILD_LABEL := "371"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1991,6 +1991,7 @@ func open_glossary(initial_cat: String = "") -> void:
 	if cat == "":
 		cat = "strategic" if (strategic_ui != null and strategic_ui.visible) else "combat"
 	glossary_ui.open_modal(cat)
+	move_child(glossary_ui, get_child_count() - 1)
 
 
 func toggle_glossary(initial_cat: String = "") -> void:
@@ -2000,6 +2001,8 @@ func toggle_glossary(initial_cat: String = "") -> void:
 	if cat == "":
 		cat = "strategic" if (strategic_ui != null and strategic_ui.visible) else "combat"
 	glossary_ui.toggle_modal(cat)
+	if glossary_ui.visible:
+		move_child(glossary_ui, get_child_count() - 1)
 
 
 func _active_friendly() -> Dictionary:

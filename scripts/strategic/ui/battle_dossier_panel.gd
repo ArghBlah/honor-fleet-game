@@ -432,6 +432,65 @@ func populate(state, enc: Dictionary, dossier: Dictionary) -> void:
 		more_e.add_theme_color_override("font_color", Color(1.0, 0.72, 0.66))
 		e_vb.add_child(more_e)
 
+	# Row 3.5: Build 371 (AAA Polish #10) — Pre-Battle Auto-Resolve Forecast Strip
+	if state.has_method("preview_auto_resolve"):
+		var ar_prev: Dictionary = state.call("preview_auto_resolve", enc) as Dictionary
+		if not ar_prev.is_empty():
+			var ar_pct: int = int(ar_prev.get("win_prob_pct", 50))
+			var ar_verdict: String = str(ar_prev.get("verdict", "CONTESTED"))
+			var ar_tone: String = str(ar_prev.get("verdict_tone", "accent_secondary"))
+			var ar_col: Color = CicThemeType.token(ar_tone)
+			var ar_card := PanelContainer.new()
+			ar_card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(ar_col.r, ar_col.g, ar_col.b, 0.78), 0.10, 3, 10.0, 5.0))
+			var ar_mods: String = str(ar_prev.get("modifiers_note", ""))
+			ar_card.tooltip_text = "Auto-Resolve Simulation Forecast\n• Fleet Power: %.0f Friendly vs %.0f Hostile (%.2f:1)\n• Expected Hull Damage: ~%d%% Friendly vs ~%d%% Hostile\n• Expected Ship Losses: %s Friendly vs %s Hostile%s\nCommanding the battle tactically lets you outperform auto-resolve." % [
+				float(ar_prev.get("friendly_power", 0.0)),
+				float(ar_prev.get("hostile_power", 0.0)),
+				float(ar_prev.get("power_ratio", 1.0)),
+				int(ar_prev.get("friendly_dmg_pct", 25)),
+				int(ar_prev.get("hostile_dmg_pct", 50)),
+				str(ar_prev.get("friendly_loss_text", "0")),
+				str(ar_prev.get("hostile_loss_text", "0")),
+				("\n• Modifiers: " + ar_mods) if ar_mods != "" else "",
+			]
+			add_child(ar_card)
+
+			var ar_hb := HBoxContainer.new()
+			ar_hb.add_theme_constant_override("separation", 10)
+			ar_card.add_child(ar_hb)
+
+			var ar_tag := Label.new()
+			ar_tag.text = "AUTO-RESOLVE"
+			ar_tag.add_theme_font_size_override("font_size", 10)
+			ar_tag.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+			CicThemeType.apply_mono(ar_tag, true)
+			ar_hb.add_child(ar_tag)
+
+			var ar_v_lbl := Label.new()
+			ar_v_lbl.text = "%d%% · %s" % [ar_pct, ar_verdict]
+			ar_v_lbl.add_theme_font_size_override("font_size", 11)
+			ar_v_lbl.add_theme_color_override("font_color", ar_col)
+			CicThemeType.apply_bold(ar_v_lbl)
+			ar_hb.add_child(ar_v_lbl)
+
+			var ar_pip := CicWidgetsType.SegmentedPipBar.new(float(ar_pct), 10, ar_col, "", false, 7.0)
+			ar_hb.add_child(ar_pip)
+
+			var ar_sp := Control.new()
+			ar_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ar_hb.add_child(ar_sp)
+
+			var ar_loss := Label.new()
+			ar_loss.text = "EST. LOSSES: %s Friendly  |  %s Hostile  (PWR %.2f:1)" % [
+				str(ar_prev.get("friendly_loss_text", "0")),
+				str(ar_prev.get("hostile_loss_text", "0")),
+				float(ar_prev.get("power_ratio", 1.0)),
+			]
+			ar_loss.add_theme_font_size_override("font_size", 10)
+			ar_loss.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+			CicThemeType.apply_mono(ar_loss, false)
+			ar_hb.add_child(ar_loss)
+
 	# Row 4: ONI Analyst Footer Note
 	var foot_lbl := Label.new()
 	foot_lbl.text = str(dossier.get("analyst_note", ""))
