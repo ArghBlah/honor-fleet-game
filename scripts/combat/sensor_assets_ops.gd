@@ -532,7 +532,7 @@ func _step_mine_strikes(dt: float) -> void:
 		field["strike_out"] = false
 		var wrecked := 0
 		for i in range(int(k["n"])):
-			if int(field["pods"]) - wrecked > 0 and randi_range(1, 100) <= g.MINE_POD_KILL_CHANCE:
+			if int(field["pods"]) - wrecked > 0 and g.damage_rng.randi_range(1, 100) <= g.MINE_POD_KILL_CHANCE:
 				wrecked += 1
 		field["pods"] = int(field["pods"]) - wrecked
 		_flash_at(Vector2(field["pos"]), "-%d pods" % wrecked if wrecked > 0 else "miss")
@@ -913,7 +913,7 @@ func _step_sat_hacks() -> void:
 		if g.probes.find(pr) < 0 or str(pr.get("side", "")) == side:
 			continue
 		var chance: float = _hack_chance(hacker, mode)
-		if randf() < chance:
+		if g.damage_rng.randf() < chance:
 			if mode == "takeover":
 				var new_owner: Dictionary = hacker if (not hacker.is_empty() and bool(hacker.get("alive", false))) else g._side_decider(g.hostiles if side == "hostile" else g.friendlies)
 				pr["side"] = side
@@ -962,8 +962,8 @@ func _ai_consider_sat_hack() -> void:
 		var hacker: Dictionary = _best_hacker_for(pr, "hostile")
 		if hacker.is_empty():
 			continue
-		if randf() < 0.30:
-			var mode: String = "spoof" if randf() < 0.60 else "takeover"
+		if g.damage_rng.randf() < 0.30:
+			var mode: String = "spoof" if g.damage_rng.randf() < 0.60 else "takeover"
 			_send_sat_hack(pr, hacker, "hostile", mode)
 			return
 

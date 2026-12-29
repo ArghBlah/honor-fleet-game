@@ -23,6 +23,7 @@ const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
+const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
@@ -2204,6 +2205,7 @@ func _is_modal_blocking() -> bool:
 		or (victory_modal != null and victory_modal.visible) \
 		or SettingsOverlayType.is_open() \
 		or GlossaryOverlayType.is_open() \
+		or SaveBrowserOverlayType.is_open() \
 		or PauseMenuOverlayType.is_open()
 
 
@@ -3973,6 +3975,7 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	_play_sfx("contact_alert", 0.90)
 	_enforce_modal_z_order()
 	GameSettingsType.apply_scale_to_tree(encounter_panel)
+	CicThemeType.tween_modal_open(encounter_panel)
 
 
 func _process(delta: float) -> void:
@@ -4178,7 +4181,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible or state == null:
 		return
-	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open() or GlossaryOverlayType.is_open():
+	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open() or GlossaryOverlayType.is_open() or SaveBrowserOverlayType.is_open():
 		return
 	if quick_convoy_modal != null and quick_convoy_modal.visible:
 		return

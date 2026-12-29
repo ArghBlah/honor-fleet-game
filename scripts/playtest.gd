@@ -53,6 +53,7 @@ const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")  
 const TacticalTransitionOverlayType = preload("res://scripts/ui/tactical_transition_overlay.gd") # Build 366
 const RadioSubtitleBannerType = preload("res://scripts/ui/radio_subtitle_banner.gd") # Build 370
 const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")        # Build 370
+const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd") # Build 372
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")                      # Build 132
 const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")   # Build 133
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
@@ -170,6 +171,7 @@ var pause_menu_ui: PauseMenuOverlayType
 var transition_overlay: TacticalTransitionOverlayType
 var radio_subtitle_banner: RadioSubtitleBannerType
 var glossary_ui: GlossaryOverlayType
+var save_browser_ui: SaveBrowserOverlayType
 var active_strategic_encounter: Dictionary = {}
 var active_friendly_admiral: Dictionary = {}
 var active_hostile_admiral: Dictionary = {}
@@ -247,7 +249,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "371"
+const BUILD_LABEL := "372"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -979,6 +981,7 @@ func _ready() -> void:
 	pause_menu_ui.save_requested.connect(strategic_bridge_ops._on_pause_menu_save)
 	pause_menu_ui.load_requested.connect(strategic_bridge_ops._on_pause_menu_load)
 	pause_menu_ui.load_prebattle_requested.connect(strategic_bridge_ops._on_pause_menu_load_prebattle)
+	pause_menu_ui.save_browser_requested.connect(strategic_bridge_ops._open_save_browser)
 	pause_menu_ui.settings_requested.connect(strategic_bridge_ops._open_settings)
 	pause_menu_ui.glossary_requested.connect(func() -> void: open_glossary())
 	pause_menu_ui.quick_skirmish_requested.connect(strategic_bridge_ops._on_pause_menu_quick_skirmish)
@@ -1014,6 +1017,10 @@ func _ready() -> void:
 	add_child(radio_subtitle_banner)
 	glossary_ui = GlossaryOverlayType.new()
 	add_child(glossary_ui)
+	save_browser_ui = SaveBrowserOverlayType.new()
+	save_browser_ui.save_slot_requested.connect(strategic_bridge_ops._on_save_browser_save_slot)
+	save_browser_ui.load_slot_requested.connect(strategic_bridge_ops._on_save_browser_load_slot)
+	add_child(save_browser_ui)
 	transition_overlay = TacticalTransitionOverlayType.new()
 	add_child(transition_overlay)
 	call_deferred("_apply_ui_text_scale")
@@ -4410,9 +4417,9 @@ func _process(delta: float) -> void:
 	if overlay_blocks_tac and estimate_strip != null:
 		estimate_strip.visible = false
 	if radio_subtitle_banner != null:
-		var subs_ok: bool = (not overlay_blocks_tac) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open() and not GlossaryOverlayType.is_open()
+		var subs_ok: bool = (not overlay_blocks_tac) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open() and not GlossaryOverlayType.is_open() and not SaveBrowserOverlayType.is_open()
 		radio_subtitle_banner.step(delta, subs_ok)
-	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open() or GlossaryOverlayType.is_open():
+	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open() or GlossaryOverlayType.is_open() or SaveBrowserOverlayType.is_open():
 		return
 	if tactical_map_draw_ops != null:
 		tactical_map_draw_ops.poll_backdrop_bake()

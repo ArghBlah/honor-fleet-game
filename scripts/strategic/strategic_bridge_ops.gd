@@ -136,6 +136,55 @@ func _on_pause_menu_load_prebattle() -> void:
 	g.move_child(g.strategic_ui, g.get_child_count() - 1)
 
 
+func _open_save_browser() -> void:
+	if g.save_browser_ui == null:
+		return
+	var can_save: bool = (g.strategic_state != null and not g.strategic_state.systems.is_empty() and ((g.strategic_ui != null and g.strategic_ui.visible) or not g.active_strategic_encounter.is_empty()))
+	g.save_browser_ui.open_modal(can_save)
+	g.move_child(g.save_browser_ui, g.get_child_count() - 1)
+
+
+func _on_save_browser_save_slot(slot_id: String) -> void:
+	if g.strategic_state == null or g.strategic_state.systems.is_empty():
+		if g.save_browser_ui != null:
+			g.save_browser_ui.set_status("No active 4X campaign to save.", Color(1.0, 0.72, 0.42))
+		return
+	if g.strategic_state.save_slot(slot_id):
+		if g.save_browser_ui != null:
+			g.save_browser_ui.set_status("Saved campaign (%s) to %s." % [g.strategic_state.date_string(), slot_id.to_upper()], Color(0.45, 1.0, 0.72))
+		if g.strategic_ui != null and g.strategic_ui.visible:
+			g.strategic_ui._show_toast("Campaign saved (%s)." % slot_id.to_upper())
+	elif g.save_browser_ui != null:
+		g.save_browser_ui.set_status("Failed to write save slot.", Color(1.0, 0.48, 0.45))
+
+
+func _on_save_browser_load_slot(slot_id: String) -> void:
+	if g.strategic_state == null or not g.strategic_state.load_slot(slot_id):
+		if g.save_browser_ui != null:
+			g.save_browser_ui.set_status("Could not load save slot %s." % slot_id.to_upper(), Color(1.0, 0.62, 0.45))
+		return
+	if g.save_browser_ui != null and g.save_browser_ui.visible:
+		g.save_browser_ui.close_modal()
+	if g.pause_menu_ui != null and g.pause_menu_ui.visible:
+		g.pause_menu_ui.close_menu(false)
+	if g.deploy_popup != null and g.deploy_popup.visible:
+		g.deploy_popup.hide()
+	if g.wardroom_popup != null and g.wardroom_popup.visible:
+		g.wardroom_popup.hide()
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	g.active_strategic_encounter.clear()
+	if g.main_menu_ui != null:
+		g.main_menu_ui.visible = false
+	g.strategic_ui.bind_state(g.strategic_state)
+	g.strategic_ui.visible = true
+	g.strategic_ui.sim_paused = true
+	g.strategic_ui._show_toast("Loaded campaign from %s (%s)." % [slot_id.to_upper(), g.strategic_state.date_string()])
+	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
 func _on_pause_menu_quick_skirmish() -> void:
 	if g.strategic_ui != null:
 		g.strategic_ui.sim_paused = true
@@ -1250,7 +1299,7 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 			wave_fac = str(g.strategic_state.player_faction) if g.strategic_state != null else "manticore"
 		elif not (g.active_strategic_encounter as Dictionary).is_empty():
 			wave_fac = str((g.active_strategic_encounter as Dictionary).get("hostile_faction", (g.active_strategic_encounter as Dictionary).get("enemy_faction", "haven")))
-		s["captain"] = {"name": g.CampaignStateType.random_name(wave_fac), "personality": g.OfficerPersonalityType.pick(randi_range(1, g.OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
+		s["captain"] = {"name": g.CampaignStateType.random_name(wave_fac), "personality": g.OfficerPersonalityType.pick(g.damage_rng.randi_range(1, g.OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
 		var r_offs := {}
 		for role in g.GRADE_ROLES:
 			var rg = g._grade(s, role)

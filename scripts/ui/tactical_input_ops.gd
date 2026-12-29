@@ -10,6 +10,7 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
+const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd")
 
 var g: Control
 func _init(host: Control) -> void:
@@ -776,6 +777,12 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_ESCAPE:
 			if g.settings_ui != null:
 				g.settings_ui.close_modal()
+			g.get_viewport().set_input_as_handled()
+		return
+	if SaveBrowserOverlayType.is_open():
+		if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_ESCAPE:
+			if g.save_browser_ui != null:
+				g.save_browser_ui.close_modal()
 			g.get_viewport().set_input_as_handled()
 		return
 	if GlossaryOverlayType.is_open():

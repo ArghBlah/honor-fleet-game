@@ -42,6 +42,16 @@ const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_de
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
+const AUTOSAVE_PATHS: Array[String] = [
+	"user://strategic_autosave_1.json",
+	"user://strategic_autosave_2.json",
+	"user://strategic_autosave_3.json",
+]
+const MANUAL_SLOT_PATHS: Array[String] = [
+	"user://strategic_slot_1.json",
+	"user://strategic_slot_2.json",
+	"user://strategic_slot_3.json",
+]
 const START_YEAR := 1905
 const DAYS_PER_MONTH := 30
 const DAYS_PER_YEAR := 360
@@ -1946,9 +1956,13 @@ func step_days(dt_days: float) -> Dictionary:
 	FogOfWarType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
+	var month_advanced: bool = false
 	while last_month_tick < cur_month:
 		last_month_tick += 1
 		_run_monthly_tick()
+		month_advanced = true
+	if month_advanced and not systems.is_empty():
+		rotate_autosave()
 	# 3. Annual Government Budget cycle
 	var cur_year := int(floor(day_float / float(DAYS_PER_YEAR)))
 	while last_year_tick < cur_year:
@@ -3792,6 +3806,129 @@ func load_prebattle_checkpoint() -> bool:
 	return _load_from_path(PREBATTLE_SAVE_PATH)
 
 
+# Build 372 (AAA Polish #11): 3-Slot Rotating Autosave & Multi-Slot Save Browser API.
+static func slot_path(slot_id: String) -> String:
+	match slot_id:
+		"quick":
+			return SAVE_PATH
+		"prebattle":
+			return PREBATTLE_SAVE_PATH
+		"auto_1":
+			return AUTOSAVE_PATHS[0]
+		"auto_2":
+			return AUTOSAVE_PATHS[1]
+		"auto_3":
+			return AUTOSAVE_PATHS[2]
+		"slot_1":
+			return MANUAL_SLOT_PATHS[0]
+		"slot_2":
+			return MANUAL_SLOT_PATHS[1]
+		"slot_3":
+			return MANUAL_SLOT_PATHS[2]
+		_:
+			return ""
+
+
+func rotate_autosave() -> bool:
+	if systems.is_empty():
+		return false
+	for idx in range(AUTOSAVE_PATHS.size() - 1, 0, -1):
+		var src_p: String = AUTOSAVE_PATHS[idx - 1]
+		var dst_p: String = AUTOSAVE_PATHS[idx]
+		if FileAccess.file_exists(src_p):
+			DirAccess.copy_absolute(ProjectSettings.globalize_path(src_p), ProjectSettings.globalize_path(dst_p))
+	return _save_to_path(AUTOSAVE_PATHS[0])
+
+
+func save_slot(slot_id: String) -> bool:
+	var p: String = slot_path(slot_id)
+	if p == "":
+		return false
+	return _save_to_path(p)
+
+
+func load_slot(slot_id: String) -> bool:
+	var p: String = slot_path(slot_id)
+	if p == "":
+		return false
+	return _load_from_path(p)
+
+
+static func delete_slot(slot_id: String) -> bool:
+	var p: String = slot_path(slot_id)
+	if p == "" or not FileAccess.file_exists(p):
+		return false
+	return DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK
+
+
+static func _inspect_save_file(slot_id: String, label: String, kind: String, writable: bool) -> Dictionary:
+	var p: String = slot_path(slot_id)
+	var exists: bool = p != "" and FileAccess.file_exists(p)
+	var info: Dictionary = {
+		"id": slot_id,
+		"label": label,
+		"kind": kind,
+		"writable": writable,
+		"exists": exists,
+		"date_str": "Empty Slot",
+		"faction": "",
+		"summary": "No campaign recorded in this slot.",
+		"timestamp": "",
+	}
+	if not exists:
+		return info
+	var mtime: int = int(FileAccess.get_modified_time(p))
+	if mtime > 0:
+		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(mtime)
+		info["timestamp"] = "%04d-%02d-%02d %02d:%02d" % [int(dt.get("year", 0)), int(dt.get("month", 0)), int(dt.get("day", 0)), int(dt.get("hour", 0)), int(dt.get("minute", 0))]
+	var f := FileAccess.open(p, FileAccess.READ)
+	if f == null:
+		return info
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY:
+		info["summary"] = "Corrupted save file"
+		return info
+	var d: Dictionary = parsed as Dictionary
+	var df: float = float(d.get("day_float", 0.0))
+	var yr: int = START_YEAR + int(floor(df / float(DAYS_PER_YEAR)))
+	var rem: int = int(floor(df)) % DAYS_PER_YEAR
+	var mo: int = 1 + int(rem / DAYS_PER_MONTH)
+	var da: int = 1 + (rem % DAYS_PER_MONTH)
+	var pfac: String = str(d.get("player_faction", "manticore"))
+	var fdef: Dictionary = FACTION_DEFS.get(pfac, {}) as Dictionary
+	var fshort: String = str(fdef.get("short", pfac.to_upper()))
+	var flts: Dictionary = d.get("fleets", {}) as Dictionary if typeof(d.get("fleets", {})) == TYPE_DICTIONARY else {}
+	var syss: Dictionary = d.get("systems", {}) as Dictionary if typeof(d.get("systems", {})) == TYPE_DICTIONARY else {}
+	var emps: Dictionary = d.get("empires", {}) as Dictionary if typeof(d.get("empires", {})) == TYPE_DICTIONARY else {}
+	var p_flts: int = 0
+	for fl_v in flts.values():
+		if typeof(fl_v) == TYPE_DICTIONARY and str((fl_v as Dictionary).get("faction", "")) == pfac:
+			p_flts += 1
+	var p_sys: int = 0
+	for sy_v in syss.values():
+		if typeof(sy_v) == TYPE_DICTIONARY and str((sy_v as Dictionary).get("owner", "")) == pfac:
+			p_sys += 1
+	var treas: float = float((emps.get(pfac, {}) as Dictionary).get("treasury", 0.0)) if typeof(emps.get(pfac, {})) == TYPE_DICTIONARY else 0.0
+	info["date_str"] = "%d P.D. · M%02d D%02d" % [yr, mo, da]
+	info["faction"] = fshort
+	info["summary"] = "%s  ·  %d Fleets · %d Systems · %.0f Cr" % [fshort, p_flts, p_sys, treas]
+	return info
+
+
+static func list_save_slots() -> Array:
+	return [
+		_inspect_save_file("slot_1", "Manual Slot 1", "manual", true),
+		_inspect_save_file("slot_2", "Manual Slot 2", "manual", true),
+		_inspect_save_file("slot_3", "Manual Slot 3", "manual", true),
+		_inspect_save_file("quick", "Quick Save", "quick", true),
+		_inspect_save_file("prebattle", "Pre-Battle Checkpoint", "checkpoint", false),
+		_inspect_save_file("auto_1", "Autosave #1 (Newest)", "autosave", false),
+		_inspect_save_file("auto_2", "Autosave #2 (Previous)", "autosave", false),
+		_inspect_save_file("auto_3", "Autosave #3 (Oldest)", "autosave", false),
+	]
+
+
 # Build 204: False-Flag Captured Ships — a fleet composed solely of captured prize hulls from the same
 # former faction may fly its old colors to scout covertly, risking a diplomatic penalty if discovered.
 func fleet_false_flag_candidate(flt: Dictionary) -> String:
@@ -3868,7 +4005,7 @@ func _step_false_flag_fleets(dt_days: float) -> void:
 			var caps_ff: Dictionary = (oni as Dictionary).get("capabilities", {}) as Dictionary
 			dc_lvl = int(caps_ff.get("deep_cover", 0))
 		var det_p: float = clampf(0.035 * risk_mult * maxf(0.45, 1.0 - 0.15 * float(dc_lvl)) * dt_days, 0.0, 0.35)
-		if randf() < det_p:
+		if rng.randf() < det_p:
 			flt["false_flag_faction"] = ""
 			if empires.has(ff_fac) and ff_fac != f_fac:
 				DiplomacySystemType.adjust_relation(self, f_fac, ff_fac, -18)

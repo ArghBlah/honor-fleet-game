@@ -1404,6 +1404,7 @@ func open_modal(initial_tab: String = "") -> void:
 	visible = true
 	_sync_open_count()
 	refresh()
+	CicThemeType.tween_modal_open(_main_card)
 
 
 func close_modal() -> void:

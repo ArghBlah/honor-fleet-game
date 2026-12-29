@@ -530,7 +530,7 @@ func _ai_consider_ping() -> void:
 					return
 				centre /= float(count)
 				s["probe_queued"] = true
-				s["probe_aim"] = (centre - Vector2(s["pos"])).angle() + deg_to_rad(randf_range(-15.0, 15.0))
+				s["probe_aim"] = (centre - Vector2(s["pos"])).angle() + deg_to_rad(g.damage_rng.randf_range(-15.0, 15.0))
 				return
 	if blind_c < int(g.AI_PING_AFTER_BLIND):
 		return

@@ -297,7 +297,7 @@ func _damage_control(s: Dictionary) -> void:
 		var rolls := PackedStringArray()
 		var item_need: int = need + g.EngineeringOpsType.dc_priority_mod(s, str(item["key"])) + g.EngineeringOpsType.dc_triage_roll_mod(s, str(item["key"]))
 		for i in range(int(a["tries"])):
-			var roll := randi_range(1, 10)
+			var roll: int = g.damage_rng.randi_range(1, 10)
 			rolls.append(str(roll))
 			if roll <= item_need:
 				success = true

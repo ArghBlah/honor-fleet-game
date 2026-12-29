@@ -396,6 +396,7 @@ func open_modal(initial_cat: String = "") -> void:
 	visible = true
 	refresh_cic_theme()
 	GameSettingsType.apply_scale_to_tree(self)
+	CicThemeType.tween_modal_open(_card, _dim)
 
 
 func close_modal() -> void:

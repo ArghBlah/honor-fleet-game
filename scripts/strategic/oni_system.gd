@@ -1649,7 +1649,7 @@ static func dispatch_fleet_order(state, flt: Dictionary, path: Array) -> Diction
 	var use_messenger: bool = false
 	if is_player:
 		use_messenger = (get_comms_mode(state) == "messenger")
-	elif fid != "pirates" and _faction_at_war(state, fid) and randf() < 0.35:
+	elif fid != "pirates" and _faction_at_war(state, fid) and state.rng.randf() < 0.35:
 		use_messenger = true
 	if use_messenger and str(flt.get("transit_to", "")) == "":
 		var delay: float = _enqueue_courier(state, flt, "move", path)
@@ -1662,7 +1662,7 @@ static func dispatch_fleet_order(state, flt: Dictionary, path: Array) -> Diction
 	var intercepted: bool = false
 	if is_player:
 		var chance: float = radio_intercept_chance(state, fid)
-		intercepted = _faction_at_war(state, fid) and randf() < chance
+		intercepted = _faction_at_war(state, fid) and state.rng.randf() < chance
 		if intercepted:
 			flt["sigint_exposed_until"] = float(state.day_float) + 12.0
 			state.add_log("SIGINT ALERT: Enemy listening posts intercepted Homeworld radio orders for %s!" % str(flt.get("name", fleet_id)), "alert")
@@ -1775,7 +1775,7 @@ static func attack_courier(state, attacker_fleet_id: String, courier_id: String,
 		if typeof(raw_pl) == TYPE_DICTIONARY:
 			dest_name = str((raw_pl as Dictionary).get("label", "In-System Directive"))
 	if board_capture:
-		var capture_ok: bool = randf() < 0.80
+		var capture_ok: bool = state.rng.randf() < 0.80
 		if capture_ok:
 			if state.fleets.has(tgt_fid):
 				(state.fleets[tgt_fid] as Dictionary)["spotted_until_day"] = float(state.day_float) + 25.0
@@ -1836,8 +1836,8 @@ static func step_courier_dispatches(state, dt_days: float) -> void:
 					has_escort = true
 				elif f_fac != str(state.player_faction) and bool(state.is_hostile(c_fac, f_fac)):
 					hunter_id = str(fd.get("id", ""))
-			if hunter_id != "" and not has_escort and randf() < 0.25 * dt_days:
-				attack_courier(state, hunter_id, str(item.get("id", "")), randf() < 0.45)
+			if hunter_id != "" and not has_escort and state.rng.randf() < 0.25 * dt_days:
+				attack_courier(state, hunter_id, str(item.get("id", "")), state.rng.randf() < 0.45)
 				continue
 		var rem: float = float(item.get("days_left", 0.0)) - dt_days
 		item["days_left"] = rem
@@ -1970,9 +1970,9 @@ static func step_radio_dispatches(state, dt_days: float) -> void:
 				tamper_sid = csid
 				tamper_fac = tfac
 				break
-		if tamper_sid != "" and randf() < 0.70:
+		if tamper_sid != "" and state.rng.randf() < 0.70:
 			var t_sys_name: String = str((state.systems[tamper_sid] as Dictionary).get("name", tamper_sid))
-			var exposed: bool = randf() < 0.45
+			var exposed: bool = state.rng.randf() < 0.45
 			if exposed:
 				SensorNetSystemType.reveal_system_hack(state, tamper_sid, false)
 			if r_kind == "roe":
@@ -1991,7 +1991,7 @@ static func step_radio_dispatches(state, dt_days: float) -> void:
 			else:
 				var cur_sys: String = str(flt.get("system_id", ""))
 				var nbrs: Array = state.neighbors_of(cur_sys) if cur_sys != "" else []
-				if not nbrs.is_empty() and randf() < 0.65:
+				if not nbrs.is_empty() and state.rng.randf() < 0.65:
 					var pick_n: Dictionary = nbrs[int(state.rng.randi_range(0, nbrs.size() - 1))] as Dictionary
 					var divert_sid: String = str(pick_n.get("to", ""))
 					if divert_sid != "" and state.systems.has(divert_sid):

@@ -494,3 +494,27 @@ static func apply_bold(ctrl: Control) -> void:
 	else:
 		ctrl.add_theme_font_override("font", bold_font())
 
+
+# Build 372 (AAA Polish #11): Crisp, non-blocking cubic modal entrance tween (safe in headless mode).
+static func tween_modal_open(card: Control, dim: Control = null, duration: float = 0.16) -> void:
+	if card == null or not card.is_inside_tree():
+		return
+	if DisplayServer.get_name() == "headless":
+		card.modulate.a = 1.0
+		card.scale = Vector2.ONE
+		if dim != null:
+			dim.modulate.a = 1.0
+		return
+	card.pivot_offset = card.size * 0.5
+	card.modulate.a = 0.0
+	card.scale = Vector2(0.965, 0.965)
+	var tw: Tween = card.create_tween()
+	tw.set_parallel(true)
+	tw.set_trans(Tween.TRANS_CUBIC)
+	tw.set_ease(Tween.EASE_OUT)
+	tw.tween_property(card, "modulate:a", 1.0, duration)
+	tw.tween_property(card, "scale", Vector2.ONE, duration)
+	if dim != null and dim.is_inside_tree():
+		dim.modulate.a = 0.0
+		tw.tween_property(dim, "modulate:a", 1.0, duration * 0.85)
+

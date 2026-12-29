@@ -297,7 +297,7 @@ func _ai_consider_withdraw() -> void:
 		chance -= 10.0
 	if chance <= 0.0:
 		return
-	var roll := randi_range(1, 100)
+	var roll: int = g.damage_rng.randi_range(1, 100)
 	g._log("[color=gray]%s's commander weighs withdrawing (strength ratio %.2f): rolled %d, withdraws on %d or less.[/color]" % [g._shown_name(decider), ratio, roll, clampi(roundi(chance), 0, 95)])
 	if roll > clampi(roundi(chance), 0, 95):
 		return

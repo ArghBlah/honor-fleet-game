@@ -188,7 +188,7 @@ func _ai_consider_surrender(ai: Dictionary) -> void:
 	var chance = OfficerPersonalityType.individual_strike_chance(base_chance, personality, stakes)
 	if chance <= 0:
 		return
-	var roll = randi_range(1, 10)
+	var roll: int = g.damage_rng.randi_range(1, 10)
 	var stakes_note = " [%s]" % ("must hold" if stakes == "must_hold" else "ordinary")
 	g._log("%s's captain weighs striking (%s%s): rolled %d, strikes on %d or less." % [g._shown_name(ai), ", ".join(reasons), stakes_note, roll, chance])
 	if roll <= chance:
@@ -234,7 +234,7 @@ func _ai_consider_fleet_surrender() -> void:
 	var cycle_chance = int(round(float(chance) * 0.5))
 	if cycle_chance <= 0:
 		return
-	var roll = randi_range(1, 100)
+	var roll: int = g.damage_rng.randi_range(1, 100)
 	if roll <= cycle_chance:
 		g._log("[color=#80ff99]Enemy commander aboard %s judges the fleet beaten (%d/%d able, %s): orders a general surrender (rolled %d <= %d).[/color]" % [
 			g._shown_name(flag), able, start_n, "must hold" if stakes == "must_hold" else "ordinary stakes", roll, cycle_chance])
@@ -360,7 +360,7 @@ func _step_demand() -> void:
 				if g._disabled_reason(e) == "":
 					able += 1
 		var chance = OfficerPersonalityType.surrender_chance(g._side_strength(g.hostiles), g._side_strength(g.friendlies), able, total, personality, g.enemy_refusals, demander, str(g.battle_stakes))
-		var roll = randi_range(1, 100)
+		var roll: int = g.damage_rng.randi_range(1, 100)
 		g.pending_demand["decided"] = true
 		g.pending_demand["accepted"] = roll <= chance
 		g.pending_demand["chance"] = chance

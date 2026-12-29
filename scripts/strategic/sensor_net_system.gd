@@ -866,7 +866,7 @@ static func _step_system_hacking(state, sid: String, sys: Dictionary, dt_days: f
 					var h_mode: String = str(op.get("mode", "ghost"))
 					var chance: float = float(op.get("chance", 0.5))
 					sys["sensor_hack_op"] = {}
-					if randf() < chance:
+					if state.rng.randf() < chance:
 						sys["sensor_hacked_by"] = att_fac
 						sys["sensor_hack_mode"] = h_mode
 						sys["sensor_hack_days_left"] = HACK_DURATION_DAYS
@@ -893,10 +893,10 @@ static func _step_system_hacking(state, sid: String, sys: Dictionary, dt_days: f
 				var ci_sc: int = intel_apparatus_score(state, s_owner, true)
 				var gp_mult: float = 2.0 if bool(sys.get("sensor_gravitic_pulse", false)) else 1.0
 				var det_p: float = clampf((0.04 + 0.025 * float(ci_sc)) * gp_mult * dt_days, 0.0, 0.45)
-				if randf() < det_p:
+				if state.rng.randf() < det_p:
 					reveal_system_hack(state, sid, false)
 			elif s_owner != str(state.player_faction) and state.empires.has(s_owner):
-				if randf() < 0.22 * dt_days:
+				if state.rng.randf() < 0.22 * dt_days:
 					purge_sensor_hack(state, s_owner, sid)
 	# C. Pirates & hostile AI fleets attempt to hack uncompromised system sensor nets
 	if effective_sat_count(sys) > 0 and str(sys.get("sensor_hacked_by", "")) == "" and (sys.get("sensor_hack_op", {}) as Dictionary).is_empty():
@@ -908,7 +908,7 @@ static func _step_system_hacking(state, sid: String, sys: Dictionary, dt_days: f
 				if f_fac == str(state.player_faction) or f_fac == s_own:
 					continue
 				if f_fac == "pirates" or bool(state.is_hostile(f_fac, s_own)):
-					if randf() < 0.14 * dt_days:
+					if state.rng.randf() < 0.14 * dt_days:
 						var ai_mode: String = "tamper" if (f_fac != "pirates" and can_signal_tamper(state, f_fac)) else ("tap" if (f_fac != "pirates" and can_traffic_tap(state, f_fac)) else "ghost")
 						start_system_hack(state, str(fd["id"]), sid, ai_mode)
 						break

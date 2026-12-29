@@ -12,6 +12,7 @@ signal resumed()
 signal save_requested()
 signal load_requested()
 signal load_prebattle_requested()
+signal save_browser_requested()
 signal settings_requested()
 signal glossary_requested()
 signal quick_skirmish_requested()
@@ -150,6 +151,14 @@ func _build_ui() -> void:
 	)
 	vb.add_child(load_prebattle_btn)
 
+	var browser_btn := _make_menu_button("Save / Load Browser  (Slots & Autosaves)", Color(0.54, 0.92, 1.0), "Browse manual slots 1–3, Quick Save, Pre-Battle Checkpoint, and 3-slot rotating monthly autosaves.")
+	browser_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		close_menu(false)
+		save_browser_requested.emit()
+	)
+	vb.add_child(browser_btn)
+
 	settings_btn = _make_menu_button("Settings  (Display, Audio & Accessibility)", Color(0.72, 0.90, 1.0), "Adjust UI text scale, colorblind mode, radio subtitles, SFX volume, and auto-pause triggers.")
 	settings_btn.pressed.connect(func() -> void:
 		_disarm_exit()
@@ -269,6 +278,7 @@ func open_menu(mode: String = "strategic", can_save: bool = true) -> void:
 	visible = true
 	_sync_open_count()
 	GameSettingsType.apply_scale_to_tree(self)
+	CicThemeType.tween_modal_open(_card)
 
 
 func refresh_cic_theme() -> void:

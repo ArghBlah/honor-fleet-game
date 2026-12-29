@@ -5,7 +5,14 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 371 (**Build 371: AAA Polish #10 — Pre-Battle Auto-Resolve Preview, 4X Fleet Manager & Glossary 4X Click Fix**; `BUILD_LABEL` in `scripts/playtest.gd` reads `371`).
+- Latest build: 372 (**Build 372: AAA Polish #11 — Technical & Polish: Deterministic RNG Cleanup, 3-Slot Rotating Autosave / Save Browser & UI Panel Tweening**; `BUILD_LABEL` in `scripts/playtest.gd` reads `372`).
+
+### Build 372 — AAA Polish #11: Technical & Polish (Deterministic RNG Cleanup, 3-Slot Rotating Autosave / Save Browser & UI Panel Tweening)
+- **Deterministic RNG Cleanup (`damage_control_ops.gd`, `sensor_assets_ops.gd`, `sensor_contact_ops.gd`, `strike_ops.gd`, `withdraw_ops.gd`, `strategic_bridge_ops.gd`, `sensor_net_system.gd`, `oni_system.gd`, `strategic_state.gd`):** Routed all remaining 22 bare global `randf`/`randi` simulation rolls (damage control, minefield pod kills, satellite hacking, AI probe spread, surrender/strike-colors, withdrawal, reinforcement captain traits, sensor-net hacks, ONI courier/SIGINT interception, false-flag detection) through seeded `g.damage_rng` / `state.rng` / `rng` instances.
+- **3-Slot Rotating Autosave & Save Browser (`scripts/strategic/strategic_state.gd`, `scripts/ui/save_browser_overlay.gd`, `scripts/ui/pause_menu_overlay.gd`, `scripts/strategic/strategic_bridge_ops.gd`, `scripts/playtest.gd`):**
+  - Added `StrategicState.rotate_autosave()` shifting `strategic_autosave_1..3.json` automatically on every monthly rollover, alongside 3 Manual Save Slots (`strategic_slot_1..3.json`), Quick Save, and Pre-Battle Checkpoint (`save_slot`, `load_slot`, `delete_slot`, `list_save_slots`).
+  - Built a zero-scrollbar **Admiralty Campaign Save & Load Browser** (`SaveBrowserOverlay`, opened via `ESC` Pause Menu) showing campaign date, faction, fleets/systems/treasury, real-world timestamp, and one-click Save / Overwrite / Load / Delete per slot.
+- **UI Panel Tweening (`scripts/ui/cic_theme.gd`, `settings_overlay.gd`, `glossary_overlay.gd`, `pause_menu_overlay.gd`, `save_browser_overlay.gd`, `strategic_map_ui.gd`):** Added headless-safe `CicTheme.tween_modal_open()` (`0.16s` cubic fade-in + `96.5%→100%` centered scale pop) across all major CIC modals and the 4X pre-battle encounter panel.
 
 ### Build 371 — AAA Polish #10: Pre-Battle Auto-Resolve Preview, 4X Fleet Manager & Glossary 4X Click Fix
 - **Glossary 4X Click Fix (`scripts/playtest.gd`):** Fixed Build 370 issue where `GlossaryOverlay` tabs rendered above the 4X map (`z_index = 205`) but were unclickable because `strategic_ui` sat later in scene-tree hit-test order. `open_glossary()` and `toggle_glossary()` now call `move_child(glossary_ui, get_child_count() - 1)` when opening (matching `settings_ui` and `pause_menu_ui`).
