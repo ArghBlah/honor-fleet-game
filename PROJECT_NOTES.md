@@ -5,7 +5,18 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 374 (**Build 374: Bug Fix — Tactical Missiles Drawer Contextual LAC & Pod Visibility**; `BUILD_LABEL` in `scripts/playtest.gd` reads `374`).
+- Latest build: 375 (**Build 375: Soundtrack Expansion — 4 New Mastered Orchestral Tracks + Roadmap Backlog Update**; `BUILD_LABEL` in `scripts/playtest.gd` reads `375`).
+
+### Build 375 — Soundtrack Expansion (4 New Mastered Orchestral Tracks) & Roadmap Backlog Update
+- **Soundtrack Mastering (`assets/music/*.mp3` via `tools/prepare_music.py --only-untracked --force-mp3`):**
+  - Mastered 4 new tracks to the Build 337 standard (leading/trailing silence trim below `-55 dB`, 2-pass linear EBU R128 normalization to `-16.0 LUFS / -1.5 dBTP`, `25ms` fade-in / `0.40s` fade-out, 44.1 kHz stereo VBR MP3 `-q:a 3` with Xing header + ID3v2.3; raw originals backed up to `/tmp/hf_music_raw_backup`):
+    - `4X_The Clock of E Minor.mp3` (`195.01s → 192.91s`, `-14.4 → -16.0 LUFS`, Peak `-1.4 → -2.7 dB`, `4.44 → 4.05 MB`)
+    - `4X_The Watchful Horizon.mp3` (`169.85s → 168.77s`, `-15.1 → -16.0 LUFS`, Peak `+0.2 → -1.5 dB`, `3.94 → 3.61 MB`)
+    - `Battle_Clockwork Ostinato(1).mp3` (`164.77s → 164.07s`, `-13.6 → -15.9 LUFS`, Peak `-1.8 → -3.9 dB`, `3.83 → 3.42 MB`)
+    - `Battle_Fleet Assault C Minor.mp3` (`165.21s → 163.97s`, `-14.2 → -16.0 LUFS`, Peak `-0.8 → -2.8 dB`, `3.84 → 3.41 MB`)
+  - Total auto-discovered soundtrack in `MusicManager` is now **20 mastered tracks** (`3 Intro`, `7 4X`, `10 Battle`).
+- **Roadmap Backlog Additions (`STATUS.md`):**
+  - Added **3D Escape Pods** (single shared tiny-proportion `.glb` model across all empires/pirates/polities) and **Unified Countermissile / Anti-Probe / Mine-Sweep Missile Rendering + 50% Reduced Missile/CM Glow**.
 
 ### Build 374 — Bug Fix: Tactical Missiles Drawer Contextual LAC & Pod Visibility
 - **Contextual Visibility Guard in Orders Drawer (`scripts/ui/tactical_hud_ops.gd`):**
