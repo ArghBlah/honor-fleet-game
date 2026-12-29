@@ -97,10 +97,12 @@ var sim_speed := 1.0          # Playback speed multiplier (1x = 0.50 d/s Galaxy,
 var anim_t := 0.0
 var ui_anim_t: float = 0.0
 var star_dots: Array = []
+var _galaxy_parallax_stars: Array = []
 var _neb_a_tex: GradientTexture2D
 var _neb_b_tex: GradientTexture2D
 var _dust_c_tex: GradientTexture2D
 var _dust_d_tex: GradientTexture2D
+var _galaxy_core_tex: GradientTexture2D
 var _bloom_tex_cache: Dictionary = {}
 var _territory_cache: Dictionary = {}
 var _territory_cache_sig: String = ""
@@ -5955,6 +5957,60 @@ func _get_cached_single_hover_path(from_h: String, to_h: String) -> Array:
 	return p_path
 
 
+# Build 369: Deterministic 3-layer parallax spectral starfield for Galaxy Map depth.
+func _ensure_galaxy_parallax_stars() -> void:
+	if not _galaxy_parallax_stars.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3691905
+	var spec_cols: Array[Color] = [
+		Color(0.68, 0.84, 1.0),
+		Color(0.84, 0.92, 1.0),
+		Color(0.98, 0.97, 0.92),
+		Color(1.0, 0.90, 0.72),
+		Color(1.0, 0.76, 0.56),
+	]
+	for i in range(240):
+		var layer: int = 0 if i < 140 else (1 if i < 220 else 2)
+		var depth: float = 0.16 if layer == 0 else (0.36 if layer == 1 else 0.60)
+		var rad: float = rng.randf_range(0.65, 1.15) if layer == 0 else (rng.randf_range(1.05, 1.65) if layer == 1 else rng.randf_range(1.55, 2.25))
+		var alpha: float = rng.randf_range(0.18, 0.42) if layer == 0 else (rng.randf_range(0.32, 0.62) if layer == 1 else rng.randf_range(0.55, 0.85))
+		_galaxy_parallax_stars.append({
+			"u": rng.randf(),
+			"v": rng.randf(),
+			"depth": depth,
+			"r": rad,
+			"a": alpha,
+			"col": spec_cols[rng.randi_range(0, spec_cols.size() - 1)],
+			"phase": rng.randf() * TAU,
+			"spike": (layer == 2 and i % 2 == 0),
+		})
+
+
+func _draw_galaxy_parallax_stars(dive_fade: float) -> void:
+	if dive_fade <= 0.02 or size.x < 100.0 or size.y < 100.0:
+		return
+	_ensure_galaxy_parallax_stars()
+	var z_scale: float = clampf(map_zoom, 0.55, 1.45)
+	var t_twinkle: float = ui_anim_t * 1.4
+	for st_raw in _galaxy_parallax_stars:
+		var st: Dictionary = st_raw
+		var depth: float = float(st["depth"])
+		var sx: float = fposmod(float(st["u"]) * size.x - cam_world.x * depth * z_scale, size.x)
+		var sy: float = fposmod(float(st["v"]) * size.y - cam_world.y * depth * z_scale, size.y)
+		var tw: float = 0.78 + 0.22 * sin(t_twinkle + float(st["phase"]))
+		var c: Color = st["col"]
+		var a: float = float(st["a"]) * tw * dive_fade
+		var rad: float = float(st["r"])
+		var sp := Vector2(sx, sy)
+		draw_circle(sp, rad, Color(c.r, c.g, c.b, a))
+		if bool(st["spike"]):
+			var spk: float = rad * 3.4
+			var sc_c := Color(c.r, c.g, c.b, a * 0.42)
+			draw_line(sp - Vector2(spk, 0.0), sp + Vector2(spk, 0.0), sc_c, 1.0, true)
+			draw_line(sp - Vector2(0.0, spk), sp + Vector2(0.0, spk), sc_c, 1.0, true)
+
+
 func _draw() -> void:
 	_quest_charm_rects.clear()
 	_flashpoint_charm_rect = Rect2()
@@ -5969,20 +6025,25 @@ func _draw() -> void:
 	var dive_fade: float = clampf(_galaxy_dive_fade, 0.0, 1.0)
 	# Deep galactic petrol-slate backdrop + subtle deep-space dust wisps with gentle parallax
 	draw_rect(Rect2(Vector2.ZERO, size), CicThemeType.token("bg_space"))
-	if is_frontier:
-		if _neb_a_tex == null:
-			_neb_a_tex = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.23, 0.27, 0.24), Color(0.04, 0.13, 0.17, 0.11), Color(0.0, 0.0, 0.0, 0.0), 128)
-		if _neb_b_tex == null:
-			_neb_b_tex = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.15, 0.21, 0.18), Color(0.05, 0.09, 0.14, 0.08), Color(0.0, 0.0, 0.0, 0.0), 128)
-		if _dust_c_tex == null:
-			_dust_c_tex = CicWidgetsType.make_radial_glow_texture(Color(0.18, 0.28, 0.34, 0.13), Color(0.08, 0.16, 0.22, 0.055), Color(0.0, 0.0, 0.0, 0.0), 128)
-		if _dust_d_tex == null:
-			_dust_d_tex = CicWidgetsType.make_radial_glow_texture(Color(0.24, 0.19, 0.14, 0.11), Color(0.10, 0.09, 0.10, 0.045), Color(0.0, 0.0, 0.0, 0.0), 128)
-		var par_off: Vector2 = -cam_world * 0.22 * clampf(map_zoom, 0.6, 1.4)
-		draw_texture_rect(_neb_a_tex, Rect2(size * Vector2(0.02, 0.00) + par_off * 0.4, size * Vector2(0.76, 0.84)), false)
-		draw_texture_rect(_neb_b_tex, Rect2(size * Vector2(0.30, 0.20) + par_off * 0.3, size * Vector2(0.68, 0.74)), false)
-		draw_texture_rect(_dust_c_tex, Rect2(size * Vector2(0.16, 0.28) + par_off * 0.55, size * Vector2(0.56, 0.52)), false)
-		draw_texture_rect(_dust_d_tex, Rect2(size * Vector2(0.46, 0.08) + par_off * 0.45, size * Vector2(0.48, 0.46)), false)
+	# Build 369: Galaxy Map Visual Atmosphere — volumetric galactic dust arm, layered nebulae & 3-layer parallax spectral starfield
+	if _neb_a_tex == null:
+		_neb_a_tex = CicWidgetsType.make_radial_glow_texture(Color(0.09, 0.28, 0.34, 0.30), Color(0.04, 0.14, 0.20, 0.13), Color(0.0, 0.0, 0.0, 0.0), 128)
+	if _neb_b_tex == null:
+		_neb_b_tex = CicWidgetsType.make_radial_glow_texture(Color(0.18, 0.16, 0.28, 0.24), Color(0.07, 0.10, 0.18, 0.10), Color(0.0, 0.0, 0.0, 0.0), 128)
+	if _dust_c_tex == null:
+		_dust_c_tex = CicWidgetsType.make_radial_glow_texture(Color(0.20, 0.32, 0.40, 0.18), Color(0.08, 0.18, 0.24, 0.07), Color(0.0, 0.0, 0.0, 0.0), 128)
+	if _dust_d_tex == null:
+		_dust_d_tex = CicWidgetsType.make_radial_glow_texture(Color(0.32, 0.23, 0.15, 0.16), Color(0.14, 0.10, 0.10, 0.06), Color(0.0, 0.0, 0.0, 0.0), 128)
+	if _galaxy_core_tex == null:
+		_galaxy_core_tex = CicWidgetsType.make_radial_glow_texture(Color(0.28, 0.36, 0.46, 0.15), Color(0.12, 0.19, 0.28, 0.06), Color(0.0, 0.0, 0.0, 0.0), 128)
+	var par_off: Vector2 = -cam_world * 0.22 * clampf(map_zoom, 0.55, 1.45)
+	var neb_mod := Color(1.0, 1.0, 1.0, dive_fade * (1.0 if is_frontier else 0.78))
+	draw_texture_rect(_galaxy_core_tex, Rect2(size * Vector2(-0.10, 0.18) + par_off * 0.22, size * Vector2(1.22, 0.62)), false, neb_mod)
+	draw_texture_rect(_neb_a_tex, Rect2(size * Vector2(0.00, -0.02) + par_off * 0.38, size * Vector2(0.78, 0.86)), false, neb_mod)
+	draw_texture_rect(_neb_b_tex, Rect2(size * Vector2(0.28, 0.18) + par_off * 0.30, size * Vector2(0.72, 0.78)), false, neb_mod)
+	draw_texture_rect(_dust_c_tex, Rect2(size * Vector2(0.14, 0.26) + par_off * 0.52, size * Vector2(0.58, 0.54)), false, neb_mod)
+	draw_texture_rect(_dust_d_tex, Rect2(size * Vector2(0.46, 0.06) + par_off * 0.44, size * Vector2(0.52, 0.48)), false, neb_mod)
+	_draw_galaxy_parallax_stars(dive_fade)
 	# Whisper-faint (3-5% opacity max) polar sector coordinate grid beneath territory washes
 	if show_cic_grid:
 		var step: float = 64.0
@@ -6043,13 +6104,17 @@ func _draw() -> void:
 				var fill_a: float = (0.048 if towner == "neutral" else 0.088) * dive_fade
 				draw_colored_polygon(poly_s, Color(wcol.r, wcol.g, wcol.b, fill_a))
 			var bsegs: Array = tc.get("border_segs", []) as Array
-			var bd_a: float = (0.22 if towner == "neutral" else 0.42) * dive_fade
-			var bd_w: float = 1.15 if towner == "neutral" else 1.65
+			var bd_a: float = (0.26 if towner == "neutral" else 0.58) * dive_fade
+			var bd_w: float = 1.25 if towner == "neutral" else 1.85
 			var bd_col := Color(wcol.r, wcol.g, wcol.b, bd_a)
+			var glow_col := Color(wcol.r, wcol.g, wcol.b, (0.06 if towner == "neutral" else 0.15) * dive_fade)
 			for seg_raw in bsegs:
 				var seg_a: Array = seg_raw as Array
 				if seg_a.size() >= 2:
-					draw_line(_world_to_screen(Vector2(seg_a[0])), _world_to_screen(Vector2(seg_a[1])), bd_col, bd_w, true)
+					var sp0: Vector2 = _world_to_screen(Vector2(seg_a[0]))
+					var sp1: Vector2 = _world_to_screen(Vector2(seg_a[1]))
+					draw_line(sp0, sp1, glow_col, 5.0 if towner != "neutral" else 3.2, true)
+					draw_line(sp0, sp1, bd_col, bd_w, true)
 	# Subtle background stars
 	var cull_r := Rect2(Vector2(-120.0, -120.0), size + Vector2(240.0, 240.0))
 	for st in star_dots:
@@ -6079,6 +6144,13 @@ func _draw() -> void:
 				if owner_id != "neutral":
 					var orbit_r: float = (22.0 if is_yard else 16.0) * clampf(map_zoom, 0.72, 1.35)
 					draw_arc(sp, orbit_r, 0.0, TAU, 36, Color(fcol.r, fcol.g, fcol.b, 0.36), 1.0, true)
+					if is_yard or bool(s.get("wormhole_hub", false)):
+						var tick_rot: float = ui_anim_t * 0.16
+						var tick_col := Color(fcol.r, fcol.g, fcol.b, 0.48 * dive_fade)
+						for ci in range(4):
+							var ca: float = tick_rot + float(ci) * (PI * 0.5)
+							var cdir := Vector2.from_angle(ca)
+							draw_line(sp + cdir * (orbit_r + 2.0), sp + cdir * (orbit_r + 6.5), tick_col, 1.2, true)
 			else:
 				var rad_out := (74.0 if is_yard else 54.0) * map_zoom
 				var rad_in := (46.0 if is_yard else 34.0) * map_zoom

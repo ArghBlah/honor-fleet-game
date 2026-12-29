@@ -5,7 +5,15 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 368 (**Build 368: AAA Polish #6 — Default 3D Warships, Zoom-Out Icon LOD, BuShips Ship Thumbnails, 2D/3D Seam Tightening & Pause Frame Alignment Fix**; `BUILD_LABEL` in `scripts/playtest.gd` reads `368`).
+- Latest build: 369 (**Build 369: AAA Polish #7 — Galaxy Map Visual Atmosphere Upgrade & Zoom-Out LOD Icon Polish**; `BUILD_LABEL` in `scripts/playtest.gd` reads `369`).
+
+### Build 369 — AAA Polish #7: Galaxy Map Visual Atmosphere Upgrade & Zoom-Out LOD Icon Polish
+- **Zoom-Out LOD Icon Polish (`scripts/ui/tactical_map_draw_ops.gd`):** Suppressed `titanic_vfx_layer.add_impeller_wedge` (curved cyan/orange sidewall/wedge parentheses) and `draw_hull_breaches` whenever Zoom-Out Tactical Icon LOD (`use_zoom_lod`) is active, and enlarged all class-tiered NATO/naval symbols ~35% with bolder outlines (Capitals `11.5px / 2.2px`, Cruisers `9.5px / 1.9px`, Escorts/LACs `7.6px / 1.65px`, Stations `10.0px / 2.0px`, damage arc `13.5px`) so 24v24 walls of battle read cleanly at strategic zoom.
+- **Galaxy Map Visual Atmosphere Upgrade (`scripts/strategic/strategic_map_ui.gd`):**
+  - Added a deterministic 240-star **3-Layer Parallax Spectral Starfield** (`_ensure_galaxy_parallax_stars`, `_draw_galaxy_parallax_stars`) with O/B/A/F/G/K star temperatures, gentle twinkle, camera-pan depth parallax (`0.16x` / `0.36x` / `0.60x`), and subtle cross-diffraction spikes on bright foreground stars.
+  - Added a **Galactic Core Dust Arm** (`_galaxy_core_tex`) and richer 4-cloud volumetric nebula wisps enabled across all palettes (not just Frontier).
+  - Upgraded Voronoi faction territories to **Dual-Pass Luminous Frontier Borders** (soft `5.0px` holographic outer glow + crisp `1.85px` inner Admiralty line).
+  - Added slowly rotating 4-point **Admiralty Compass Ticks** around Wormhole Hubs and Capital Shipyards.
 
 ### Build 368 — AAA Polish #6: Default 3D Warships, Zoom-Out Icon LOD, BuShips Ship Thumbnails, 2D/3D Seam Tightening & Pause Frame Alignment Fix
 - **Pause Frame Alignment Fix (`scripts/strategic/strategic_map_ui.gd`, `scripts/ui/tactical_map_draw_ops.gd`):** Fixed Build 367 visual alignment issues reported in playtest screenshots: the 4X amber pause frame now dynamically measures `top_bar.size.y` and `bottom_telemetry_bar.size.y` so all 4 edges and corner L-brackets sit cleanly between the bureau header and bottom coordinate bar; the tactical battle pause frame dynamically measures `tactical_header.size.y` so the crisp 2px bright amber top border and corner brackets are fully visible, and positions the `❚❚ PAUSED` status pill cleanly below `readout_strip` with zero overlap.

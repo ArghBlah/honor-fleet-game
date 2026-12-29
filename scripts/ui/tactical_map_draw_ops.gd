@@ -1427,63 +1427,63 @@ func _draw_3d_grounding_halo(sc: Vector2, facing: float, half_len: float, col: C
 	g.draw_line(sc - rgt * (ring_r - 1.5), sc - rgt * (ring_r + 2.0), Color(col.r, col.g, col.b, tick_a * 0.5), 1.0, true)
 
 
-# Build 368: Zoom-Out Naval Tactical Icon LOD — crisp class-tiered chevrons/diamonds when zoomed out.
+# Build 368/369: Zoom-Out Naval Tactical Icon LOD — bold, high-contrast class-tiered NATO/naval symbols when zoomed out.
 func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: float, col: Color, hull_frac: float) -> void:
 	var fwd := Vector2.from_angle(facing)
 	var rgt := Vector2(-fwd.y, fwd.x)
 	var is_stn: bool = bool(s.get("is_station", false))
-	var fill_c := Color(0.04, 0.07, 0.11, 0.90)
-	var rim_c := Color(col.r, col.g, col.b, 0.96)
+	var fill_c := Color(0.03, 0.06, 0.10, 0.92)
+	var rim_c := Color(col.r, col.g, col.b, 0.98)
 	if is_stn:
-		var rad: float = 7.5
+		var rad: float = 10.0
 		var pts := PackedVector2Array()
 		for i in range(8):
 			var ang: float = float(i) * TAU / 8.0 + PI / 8.0
 			pts.append(sc + Vector2.from_angle(ang) * rad)
 		g.draw_colored_polygon(pts, fill_c)
 		pts.append(pts[0])
-		g.draw_polyline(pts, rim_c, 1.6, true)
-		g.draw_circle(sc, 2.2, rim_c)
+		g.draw_polyline(pts, rim_c, 2.0, true)
+		g.draw_circle(sc, 3.0, rim_c)
 	elif tons >= 1000000:
 		# Capital ship (SD/DN/BB/CLAC): bold warship chevron + inner core pip
-		var sz: float = 8.5
+		var sz: float = 11.5
 		var pts := PackedVector2Array([
 			sc + fwd * sz,
-			sc - fwd * (sz * 0.55) + rgt * (sz * 0.72),
-			sc - fwd * (sz * 0.20),
-			sc - fwd * (sz * 0.55) - rgt * (sz * 0.72),
+			sc - fwd * (sz * 0.55) + rgt * (sz * 0.74),
+			sc - fwd * (sz * 0.18),
+			sc - fwd * (sz * 0.55) - rgt * (sz * 0.74),
 		])
 		g.draw_colored_polygon(pts, fill_c)
 		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
-		g.draw_polyline(ol, rim_c, 1.8, true)
-		g.draw_circle(sc + fwd * 1.2, 2.0, rim_c)
+		g.draw_polyline(ol, rim_c, 2.2, true)
+		g.draw_circle(sc + fwd * 1.4, 2.8, rim_c)
 	elif tons >= 200000:
 		# Cruiser (BC/CA/CL): crisp naval diamond-chevron
-		var sz: float = 7.0
+		var sz: float = 9.5
 		var pts := PackedVector2Array([
 			sc + fwd * sz,
-			sc + rgt * (sz * 0.58),
-			sc - fwd * (sz * 0.65),
-			sc - rgt * (sz * 0.58),
+			sc + rgt * (sz * 0.60),
+			sc - fwd * (sz * 0.68),
+			sc - rgt * (sz * 0.60),
 		])
 		g.draw_colored_polygon(pts, fill_c)
 		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
-		g.draw_polyline(ol, rim_c, 1.5, true)
+		g.draw_polyline(ol, rim_c, 1.9, true)
 	else:
 		# Escort / LAC (DD/FF/LAC): tight dart chevron
-		var sz: float = 5.6
+		var sz: float = 7.6
 		var pts := PackedVector2Array([
 			sc + fwd * sz,
-			sc - fwd * (sz * 0.65) + rgt * (sz * 0.62),
-			sc - fwd * (sz * 0.25),
-			sc - fwd * (sz * 0.65) - rgt * (sz * 0.62),
+			sc - fwd * (sz * 0.65) + rgt * (sz * 0.64),
+			sc - fwd * (sz * 0.24),
+			sc - fwd * (sz * 0.65) - rgt * (sz * 0.64),
 		])
 		g.draw_colored_polygon(pts, fill_c)
 		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
-		g.draw_polyline(ol, rim_c, 1.35, true)
+		g.draw_polyline(ol, rim_c, 1.65, true)
 	if hull_frac < 0.99:
-		var dmg_c := Color(0.32, 0.92, 0.56, 0.85) if hull_frac >= 0.6 else (Color(1.0, 0.78, 0.24, 0.90) if hull_frac >= 0.3 else Color(1.0, 0.30, 0.25, 0.95))
-		g.draw_arc(sc, 10.5, PI * 0.15, PI * 0.15 + PI * 0.70 * clampf(hull_frac, 0.05, 1.0), 12, dmg_c, 1.6, true)
+		var dmg_c := Color(0.32, 0.92, 0.56, 0.88) if hull_frac >= 0.6 else (Color(1.0, 0.78, 0.24, 0.92) if hull_frac >= 0.3 else Color(1.0, 0.30, 0.25, 0.96))
+		g.draw_arc(sc, 13.5, PI * 0.15, PI * 0.15 + PI * 0.70 * clampf(hull_frac, 0.05, 1.0), 14, dmg_c, 2.0, true)
 
 
 func _draw_curved_dashed_arc(a: Vector2, b: Vector2, bend: float, col: Color, width: float = 1.35, steps: int = 16) -> void:
@@ -2718,7 +2718,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	else:
 		_draw_wedge_glow(s, tons, sc, half_len)
 		_draw_silhouette(tons, sc, use_facing, half_len, col)
-	if g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and half_len >= 9.0 and not is_q_disg and not bool(s.get("is_lac_squadron", false)) and not StealthType.is_dark(s):
+	if not use_zoom_lod and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and half_len >= 9.0 and not is_q_disg and not bool(s.get("is_lac_squadron", false)) and not StealthType.is_dark(s):
 		var wedge_val: float = float(g._wedge_strength(s))
 		if wedge_val > 0.05:
 			var is_ot: bool = bool(s.get("overthrust", false))
@@ -2729,7 +2729,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			var w_phase: float = float(g.game_time) + float(ship_key.hash() & 63) * 0.21
 			var w_hdr: float = 1.55 if (g.vector_vfx != null and bool(g.vector_vfx.bloom_enabled)) else 1.05
 			g.titanic_vfx_layer.add_impeller_wedge(sc, use_facing, half_len, w_col, thrust_i, w_phase, 1.0 if is_roll else 0.0, w_hdr)
-	if g.vector_vfx != null:
+	if not use_zoom_lod and g.vector_vfx != null:
 		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
 	if cad_hull_frac < 0.84 and half_len >= 12.0:
 		_draw_hull_damage_plumes(s, sc, use_facing, half_len, cad_hull_frac)
