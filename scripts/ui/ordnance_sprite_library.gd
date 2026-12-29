@@ -58,10 +58,10 @@ static func draw_missile(
 			lerpf(1.0, tint_col.r, 0.35),
 			lerpf(0.68, tint_col.g, 0.35),
 			lerpf(0.28, tint_col.b, 0.35),
-			0.48 * tint_col.a
+			0.24 * tint_col.a
 		)
-		var inner_col: Color = Color(1.0, 0.96, 0.82, 0.88 * tint_col.a)
-		canvas.draw_circle(tail_pt - fwd * (plume_len * 0.16), plume_w * 1.15, Color(outer_col.r, outer_col.g, outer_col.b, 0.24 * tint_col.a))
+		var inner_col: Color = Color(1.0, 0.96, 0.82, 0.72 * tint_col.a)
+		canvas.draw_circle(tail_pt - fwd * (plume_len * 0.16), plume_w * 0.95, Color(outer_col.r, outer_col.g, outer_col.b, 0.11 * tint_col.a))
 		canvas.draw_colored_polygon(
 			PackedVector2Array([
 				tail_pt + perp * plume_w,
@@ -83,9 +83,9 @@ static func draw_missile(
 	canvas.draw_texture_rect(tex, half_rect, false, Color(0.0, 0.0, 0.0, 0.36 * tint_col.a))
 
 	var mod_col: Color = Color(
-		lerpf(1.06, tint_col.r * 1.08, 0.30),
-		lerpf(1.06, tint_col.g * 1.08, 0.30),
-		lerpf(1.06, tint_col.b * 1.08, 0.30),
+		lerpf(1.04, tint_col.r * 1.04, 0.22),
+		lerpf(1.04, tint_col.g * 1.04, 0.22),
+		lerpf(1.04, tint_col.b * 1.04, 0.22),
 		tint_col.a
 	)
 	canvas.draw_set_transform(center, angle, Vector2.ONE)

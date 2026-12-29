@@ -1181,12 +1181,13 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			continue
 		var mv := Vector2(m["vel"])
 		var mdir := mv.normalized() if mv.length_squared() > 0.001 else Vector2.RIGHT
-		var mcol := Color(1.95 * hdr_boost, 0.55 * hdr_boost, 0.25 * hdr_boost, 0.78) if bool(g._is_hostile_salvo(m)) else Color(0.35 * hdr_boost, 1.55 * hdr_boost, 2.1 * hdr_boost, 0.78)
-		msl_pts.append(ms)
-		msl_pts.append(ms - mdir * clampf(8.0 + px * 0.22, 8.0, 26.0))
+		# Build 376: Tone down additive HDR missile drive flare by ~50% and anchor aft of hull so missiles stay crisp.
+		var mcol := Color(1.15 * hdr_boost, 0.34 * hdr_boost, 0.16 * hdr_boost, 0.36) if bool(g._is_hostile_salvo(m)) else Color(0.22 * hdr_boost, 0.92 * hdr_boost, 1.25 * hdr_boost, 0.36)
+		msl_pts.append(ms - mdir * 2.5)
+		msl_pts.append(ms - mdir * clampf(6.0 + px * 0.14, 6.0, 16.0))
 		msl_cols.append(mcol)
 	if not msl_pts.is_empty():
-		canvas.draw_multiline_colors(msl_pts, msl_cols, 3.0)
+		canvas.draw_multiline_colors(msl_pts, msl_cols, 1.8)
 
 	# Build 362: Suppress legacy 2D overthrust streaks & 2D breach flames when 3D hulls are active.
 	var use_3d_ships: bool = is_3d_ships_active()

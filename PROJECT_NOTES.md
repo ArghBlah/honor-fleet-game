@@ -5,7 +5,17 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 375 (**Build 375: Soundtrack Expansion — 4 New Mastered Orchestral Tracks + Roadmap Backlog Update**; `BUILD_LABEL` in `scripts/playtest.gd` reads `375`).
+- Latest build: 376 (**Build 376: 3D Escape Pods, Unified Countermissile/Anti-Probe/Mine-Sweep Rendering & 50% Reduced Missile/CM Glow**; `BUILD_LABEL` in `scripts/playtest.gd` reads `376`).
+
+### Build 376 — 3D Escape Pods, Unified Countermissile/Anti-Probe/Mine-Sweep Rendering & 50% Reduced Missile/CM Glow
+- **3D Escape Pods (`assets/ship_models/misc/escape_pod.glb`, `tools/build_escape_pod_glb.py`, `scripts/ui/ship_3d_layer.gd`, `scripts/playtest.gd`):**
+  - Built a shared PBR-lit glTF 2.0 3D escape pod model (`276` triangles, `5` PBR materials: off-white ceramic thermal hull, international rescue-orange bands, dark titanium ablative nosecap/4 radial aft stabilizer fins/3 vernier bells, armored dorsal viewport canopy, and emissive amber dorsal distress beacon), normalized to `+X` forward / unit length `1.0` matching all 52 ship `.glb` models.
+  - Added `Ship3DLayer.add_escape_pod()` (without attaching unused warship wedge/plume quads, with `MAX_POOL_PER_MODEL` raised `64 → 128`) and prewarmed `ESCAPE_POD_MODEL_PATH` in `_prewarm_fleet_3d_models()`.
+  - Updated `_draw_ew_bursts_pods_and_debris()` in `scripts/playtest.gd` to render drifting escape pods across all empires, pirates, and polities as tiny, realistically proportioned tumbling 3D capsules (`clampf(px * 0.42, 4.5, 11.5)` px) with a subtle pulsing distress transponder blip instead of red/green squares (preserving 2D fallback when 3D mode is disabled).
+- **Unified Countermissile / Anti-Probe / Mine-Sweep Missile Rendering (`scripts/ui/tactical_map_draw_ops.gd`, `scripts/playtest.gd`, `scripts/combat/sensor_assets_ops.gd`):**
+  - Recorded short flight trails (`trail` / `trail_times`) on anti-probe countermissiles (`probe_killers`) and mine-sweeping missile volleys (`mine_strikes`) and routed all three (standard `cms`, `probe_killers`, and `mine_strikes`) through the unified countermissile pass in `tactical_map_draw_ops.gd` (staggered V-chevron `cm` ordnance sprites, curled smoke plumes, wake trails, and faction colors, replacing legacy bare lines).
+- **50% Reduced Missile & Countermissile Glow (`scripts/ui/vector_vfx.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/ui/ordnance_sprite_library.gd`):**
+  - Cut additive HDR missile drive flare intensity by ~50% (`0.78 → 0.36` alpha, `3.0 → 1.8px` width) and anchored it aft of the missile body in `vector_vfx.gd`, reduced `add_salvo_glow` alpha by ~50% (`0.42 → 0.19` CM, `0.38 → 0.18` missile sprite, `0.34 → 0.16` vector) and tightened glow radii in `tactical_map_draw_ops.gd`, and cut exhaust plume halo alpha by ~50% in `ordnance_sprite_library.gd` so the missiles themselves stay crisp and clearly visible.
 
 ### Build 375 — Soundtrack Expansion (4 New Mastered Orchestral Tracks) & Roadmap Backlog Update
 - **Soundtrack Mastering (`assets/music/*.mp3` via `tools/prepare_music.py --only-untracked --force-mp3`):**

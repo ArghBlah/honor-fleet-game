@@ -268,7 +268,6 @@ func draw_map() -> void:
 		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
 	_draw_probes_clustered(mid_world, mid_screen, px, font)
 	_draw_relay_telemetry(mid_world, mid_screen, px, view, font)
-	g._draw_probe_killers(mid_world, mid_screen, px)
 	g.withdraw_ops._draw_edge(mid_world, mid_screen, px, font)
 	g.sensor_assets_ops._draw_light_signals(mid_world, mid_screen, px, font)
 	if g.scenario_rt != null:
@@ -294,7 +293,60 @@ func draw_map() -> void:
 	var use_realistic_missiles: bool = GameSettingsType.uses_sprite_assets() and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	var use_ordnance_sprites: bool = GameSettingsType.uses_sprite_assets()
 	var msl_bloom: bool = g.vector_vfx != null and bool(g.vector_vfx.bloom_enabled)
-	var cms_arr: Array = g.cms
+	# Build 376: Unified countermissile rendering pass (standard CMs + anti-probe CMs + mine-sweeping missiles).
+	var cms_arr: Array = []
+	for cm_raw in (g.cms as Array):
+		cms_arr.append(cm_raw)
+	var pk_arr: Array = g.probe_killers
+	for pk_i in range(pk_arr.size()):
+		var pk: Dictionary = pk_arr[pk_i]
+		var pr_t: Dictionary = g.sensor_assets_ops._probe_by_id(str(pk.get("probe_id", "")))
+		if pr_t.is_empty():
+			continue
+		var pk_pos: Vector2 = Vector2(pk["pos"])
+		if str(pk.get("side", "friendly")) == "hostile":
+			var vis_pk: bool = false
+			for f_pk in (g.friendlies as Array):
+				var f_d: Dictionary = f_pk
+				if bool(f_d["alive"]) and Vector2(f_d["pos"]).distance_to(pk_pos) <= float(g.PASSIVE_SHIP_RANGE):
+					vis_pk = true
+					break
+			if not vis_pk:
+				continue
+		var pk_delta: Vector2 = Vector2(pr_t["pos"]) - pk_pos
+		var pk_dir: Vector2 = pk_delta.normalized() if pk_delta.length_squared() > 0.0001 else Vector2.RIGHT
+		cms_arr.append({
+			"id": 900000 + pk_i,
+			"pos": pk_pos,
+			"vel": pk_dir * float(g.CM_SPEED),
+			"side": str(pk.get("side", "friendly")),
+			"n": 1,
+			"visual_count": 1,
+			"trail": pk.get("trail", []),
+			"trail_times": pk.get("trail_times", []),
+			"label_override": "",
+		})
+	var ms_arr: Array = g.mine_strikes
+	for ms_i in range(ms_arr.size()):
+		var msk: Dictionary = ms_arr[ms_i]
+		var mf_t: Dictionary = g.sensor_assets_ops._minefield_by_id(str(msk.get("field_id", "")))
+		if mf_t.is_empty():
+			continue
+		var msk_pos: Vector2 = Vector2(msk["pos"])
+		var msk_delta: Vector2 = Vector2(mf_t["pos"]) - msk_pos
+		var msk_dir: Vector2 = msk_delta.normalized() if msk_delta.length_squared() > 0.0001 else Vector2.RIGHT
+		var msk_n: int = maxi(1, int(msk.get("n", 2)))
+		cms_arr.append({
+			"id": 950000 + ms_i,
+			"pos": msk_pos,
+			"vel": msk_dir * float(g.MISSILE_SPEED),
+			"side": str(msk.get("side", "friendly")),
+			"n": msk_n,
+			"visual_count": mini(8, msk_n),
+			"trail": msk.get("trail", []),
+			"trail_times": msk.get("trail_times", []),
+			"label_override": "SWEEP ×%d" % msk_n,
+		})
 	var tri_pts: PackedVector2Array = g._batch_tri_pts
 	var tri_cols: PackedColorArray = g._batch_tri_cols
 	var tri_idx: PackedInt32Array = g._batch_tri_idx
@@ -312,7 +364,7 @@ func draw_map() -> void:
 		tri_idx.clear()
 		var cm_len: float = clampf(7.5 + px * 0.14, 7.5, 22.0)
 		var cm_w: float = clampf(2.6 + px * 0.045, 2.6, 7.2)
-		var cm_hdr: float = 1.85 if msl_bloom else 1.20
+		var cm_hdr: float = 1.32 if msl_bloom else 1.08
 		var cm_trail_life: float = 2.4
 		var now_cm_t: float = float(g.game_time)
 		var host_cm_col: Color = g.HOSTILE_CM_COL
@@ -370,8 +422,8 @@ func draw_map() -> void:
 				cm_trail_pts.append(cs)
 				cm_trail_pts.append(cs - cm_dir * 12.0)
 				cm_trail_cols.append(Color(cm_col, 0.55))
-			# Build 331: Proportional multi-CM volley in staggered V-chevron intercept formation
-			var vis_n: int = clampi(int(cm.get("visual_count", mini(6, maxi(2, int(cm.get("n", 4)))))), 2, 12)
+			# Build 331 / Build 376: Proportional multi-CM volley in staggered V-chevron intercept formation
+			var vis_n: int = clampi(int(cm.get("visual_count", mini(6, maxi(2, int(cm.get("n", 4)))))), 1, 12)
 			if px < 1.6:
 				vis_n = mini(vis_n, 4)
 			var spread_cm: float = clampf(2.8 + px * 0.075, 2.8, 9.5)
@@ -382,7 +434,7 @@ func draw_map() -> void:
 				var sub_cs: Vector2 = cs + sub_off
 				if use_ordnance_sprites and OrdnanceSpriteLibraryType.draw_missile(g, "cm", sub_cs, cm_dir.angle(), cm_len * 1.25, cm_col, true, now_cm_t + float(ci) * 0.27):
 					if use_realistic_missiles:
-						g.titanic_vfx_layer.add_salvo_glow(sub_cs - cm_dir * (cm_len * 0.5), cm_len * 0.85, Color(cm_col.r, cm_col.g, cm_col.b, 0.42))
+						g.titanic_vfx_layer.add_salvo_glow(sub_cs - cm_dir * (cm_len * 0.5), cm_len * 0.58, Color(cm_col.r, cm_col.g, cm_col.b, 0.19))
 				elif use_realistic_missiles:
 					g.titanic_vfx_layer.add_missile_body(sub_cs, cm_dir.angle(), cm_len, cm_w, cm_col, true, now_cm_t + float(ci) * 0.27, 1.0, cm_hdr)
 				else:
@@ -402,7 +454,9 @@ func draw_map() -> void:
 					tri_idx.append(d_base + 1)
 					tri_idx.append(d_base + 2)
 			if px >= 3.0 and cms_arr.size() <= 16:
-				g.draw_string(font, cs + Vector2(8.0, -5.0), "CM ×%d" % vis_n, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(cm_col.r, cm_col.g, cm_col.b, 0.78))
+				var cm_tag: String = str(cm.get("label_override", "CM ×%d" % vis_n))
+				if cm_tag != "":
+					g.draw_string(font, cs + Vector2(8.0, -5.0), cm_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(cm_col.r, cm_col.g, cm_col.b, 0.78))
 		if not cm_smoke_pts.is_empty():
 			var cm_smoke_outer := PackedColorArray()
 			cm_smoke_outer.resize(cm_smoke_cols.size())
@@ -561,7 +615,7 @@ func draw_map() -> void:
 			var m_ang: float = missile_dir.angle()
 			var r_len: float = clampf(12.0 + px * 0.22, 12.0, 34.0)
 			var r_w: float = clampf(4.6 + px * 0.08, 4.6, 13.0)
-			var m_hdr: float = 1.90 if msl_bloom else 1.20
+			var m_hdr: float = 1.35 if msl_bloom else 1.08
 			var m_var: float = 2.0 if is_probe_m else 0.0
 			var m_kind: String = "probe" if is_probe_m else "antiship"
 			var spread_lat: float = clampf(3.2 + px * 0.08, 3.2, 11.0)
@@ -575,17 +629,17 @@ func draw_map() -> void:
 				var sub_pos: Vector2 = ms + sub_off
 				if OrdnanceSpriteLibraryType.draw_missile(g, m_kind, sub_pos, m_ang, r_len * 1.15, col, m_powered, now_t + float(int(m["id"]) + ci) * 0.37):
 					if use_realistic_missiles and m_powered:
-						g.titanic_vfx_layer.add_salvo_glow(sub_pos - missile_dir * (r_len * 0.46), r_len * 0.72, Color(col.r, col.g, col.b, 0.38))
+						g.titanic_vfx_layer.add_salvo_glow(sub_pos - missile_dir * (r_len * 0.46), r_len * 0.50, Color(col.r, col.g, col.b, 0.18))
 				elif use_realistic_missiles:
 					g.titanic_vfx_layer.add_missile_body(sub_pos, m_ang, r_len, r_w, col, m_powered, now_t + float(int(m["id"]) + ci) * 0.37, m_var, m_hdr)
 		else:
 			if m_powered and px >= 2.0:
 				var motor_pt: Vector2 = ms - missile_dir * (missile_len * 0.48)
 				var flame_r: float = clampf(missile_w * 1.15, 1.8, 4.6)
-				g.draw_circle(motor_pt, flame_r * 1.75, Color(1.0, 0.62, 0.22, 0.28))
-				g.draw_circle(motor_pt, flame_r * 0.85, Color(1.0, 0.94, 0.76, 0.92))
+				g.draw_circle(motor_pt, flame_r * 1.45, Color(1.0, 0.62, 0.22, 0.14))
+				g.draw_circle(motor_pt, flame_r * 0.78, Color(1.0, 0.94, 0.76, 0.74))
 			if g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and m_powered:
-				g.titanic_vfx_layer.add_salvo_glow(ms, missile_len * 1.15, Color(col.r, col.g, col.b, 0.34))
+				g.titanic_vfx_layer.add_salvo_glow(ms, missile_len * 0.78, Color(col.r, col.g, col.b, 0.16))
 			if hostile_msl:
 				var e_w: float = missile_w * 1.25
 				var v0: Vector2 = ms + missile_dir * (missile_len * 1.1)

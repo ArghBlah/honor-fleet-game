@@ -511,7 +511,16 @@ func _ai_strike_minefields() -> void:
 		if fired == 0:
 			continue
 		field["strike_out"] = true
-		g.mine_strikes.append({"pos": Vector2(best["pos"]), "field_id": str(field["id"]), "n": fired, "shooter_name": g._shown_name(best), "side": "hostile"})
+		g.mine_strikes.append({
+			"pos": Vector2(best["pos"]),
+			"field_id": str(field["id"]),
+			"n": fired,
+			"shooter_name": g._shown_name(best),
+			"side": "hostile",
+			"trail": [Vector2(best["pos"])],
+			"trail_times": [float(g.game_time)],
+			"last_trail_t": float(g.game_time),
+		})
 		g._log("[color=orange]%s fires %d missiles at your minefield %s to clear the way (%d hexes).[/color]" % [g._shown_name(best), fired, field["id"], roundi(best_d)])
 
 
@@ -527,6 +536,18 @@ func _step_mine_strikes(dt: float) -> void:
 		var step = g.MISSILE_SPEED * dt
 		if to_field.length() > step:
 			k["pos"] = Vector2(k["pos"]) + to_field.normalized() * step
+			var lt: float = float(k.get("last_trail_t", -1.0))
+			if float(g.game_time) - lt >= 0.18:
+				var tr: Array = k.get("trail", []) as Array
+				var ts: Array = k.get("trail_times", []) as Array
+				tr.append(Vector2(k["pos"]))
+				ts.append(float(g.game_time))
+				if tr.size() > 10:
+					tr.pop_front()
+					ts.pop_front()
+				k["trail"] = tr
+				k["trail_times"] = ts
+				k["last_trail_t"] = float(g.game_time)
 			keep.append(k)
 			continue
 		field["strike_out"] = false
@@ -578,15 +599,7 @@ func _draw_minefields(mid_world: Vector2, mid_screen: Vector2, px: float, font: 
 		if friendly and bool(field["known"]):
 			tag += "  (found)"
 		g.draw_string(font, at + Vector2(12, -8), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.9))
-	for k in g.mine_strikes:
-		var field := _minefield_by_id(str(k["field_id"]))
-		if field.is_empty():
-			continue
-		var at2: Vector2 = mid_screen + (Vector2(k["pos"]) - mid_world) * px
-		var strike_delta: Vector2 = Vector2(field["pos"]) - Vector2(k["pos"])
-		var heading := strike_delta.normalized() if strike_delta.length_squared() > 1e-6 else Vector2.RIGHT
-		g.draw_line(at2 - heading * 10.0, at2, Color(1.0, 0.55, 0.3), 2.5)
-		g.draw_string(font, at2 + Vector2(6, -4), "×%d" % int(k["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.55, 0.3))
+	# Build 376: Mine-sweeping missiles are rendered in the unified countermissile pass in tactical_map_draw_ops.gd.
 
 
 # ---------- recon probes (HOUSE; PROJECT_NOTES section 6a item D, request 3) ----------
@@ -1038,6 +1051,9 @@ func _on_sweep_mines_pressed() -> void:
 		"n": fired,
 		"shooter_name": str(s["name"]),
 		"side": "friendly",
+		"trail": [Vector2(s["pos"])],
+		"trail_times": [float(g.game_time)],
+		"last_trail_t": float(g.game_time),
 	})
 	g._log("[color=#66f2ff]%s launches %d mine-sweeping missiles at enemy minefield %s (%d hexes)![/color]" % [str(s["name"]), fired, str(best_field["id"]), roundi(best_d)])
 	g._update_status()

@@ -27,6 +27,7 @@ const OfficerPersonalityType = preload("res://scripts/combat/officer_personality
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")   # Build 97
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")   # Build 99
 const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")       # Build 99
+const ESCAPE_POD_MODEL_PATH := "res://assets/ship_models/misc/escape_pod.glb"  # Build 376
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd") # Build 100
 const ScenarioRuntimeType = preload("res://scripts/scenarios/scenario_runtime.gd") # Build 100
 const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_ops.gd") # Build 100
@@ -249,7 +250,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "375"
+const BUILD_LABEL := "376"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4459,6 +4460,9 @@ func _prewarm_fleet_3d_models(ships: Array) -> void:
 		if mp != "" and not seen.has(mp):
 			seen[mp] = true
 			paths.append(mp)
+	if not seen.has(ESCAPE_POD_MODEL_PATH):
+		seen[ESCAPE_POD_MODEL_PATH] = true
+		paths.append(ESCAPE_POD_MODEL_PATH)
 	if not paths.is_empty():
 		vector_vfx.ship_3d_layer.prewarm_models(paths)
 
@@ -5350,7 +5354,15 @@ func _step_probe_killers(dt: float) -> void:
 			continue
 		best["cm_magazine"] = int(best["cm_magazine"]) - 1
 		pr["killer_out"] = true
-		probe_killers.append({"pos": Vector2(best["pos"]), "probe_id": str(pr["id"]), "shooter_name": _shown_name(best), "side": "hostile" if _is_hostile(best) else "friendly"})
+		probe_killers.append({
+			"pos": Vector2(best["pos"]),
+			"probe_id": str(pr["id"]),
+			"shooter_name": _shown_name(best),
+			"side": "hostile" if _is_hostile(best) else "friendly",
+			"trail": [Vector2(best["pos"])],
+			"trail_times": [float(game_time)],
+			"last_trail_t": float(game_time),
+		})
 		if str(pr["side"]) == "friendly":
 			_log("[color=orange]%s fires a countermissile at your probe %s (%d hexes).[/color]" % [_shown_name(best), pr["id"], roundi(best_d)])
 		else:
@@ -5367,6 +5379,18 @@ func _step_probe_killers(dt: float) -> void:
 		var step := CM_SPEED * dt
 		if to_probe.length() > CM_INTERCEPT + step:
 			k["pos"] = Vector2(k["pos"]) + to_probe.normalized() * step
+			var lt: float = float(k.get("last_trail_t", -1.0))
+			if float(game_time) - lt >= 0.18:
+				var tr: Array = k.get("trail", []) as Array
+				var ts: Array = k.get("trail_times", []) as Array
+				tr.append(Vector2(k["pos"]))
+				ts.append(float(game_time))
+				if tr.size() > 10:
+					tr.pop_front()
+					ts.pop_front()
+				k["trail"] = tr
+				k["trail_times"] = ts
+				k["last_trail_t"] = float(game_time)
 			keep.append(k)
 			continue
 		pr["killer_out"] = false
@@ -8905,6 +8929,8 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 			draw_multiline_colors(deb_pts, deb_cols, 1.5)
 	if not escape_pods.is_empty():
 		var pulse := 0.55 + 0.45 * sin(game_time * 6.0)
+		var use_3d_pods: bool = (vector_vfx != null and vector_vfx.is_3d_ship_mode() and vector_vfx.ship_3d_layer != null)
+		var pod_len_px: float = clampf(px * 0.42, 4.5, 11.5)
 		var pod_core_pts := PackedVector2Array()
 		var pod_core_cols := PackedColorArray()
 		var pod_halo_pts := PackedVector2Array()
@@ -8921,6 +8947,16 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 					continue
 				if not first_s.is_finite():
 					first_s = ps
+				var pod_phase: float = float(pod.get("phase", 0.0))
+				var pvel: Vector2 = Vector2(pod.get("vel", Vector2.RIGHT))
+				var pyaw: float = pvel.angle() if pvel.length_squared() > 0.0001 else pod_phase
+				if use_3d_pods:
+					var proll: float = sin(game_time * 0.75 + pod_phase) * 55.0
+					var ppitch: float = cos(game_time * 0.52 + pod_phase * 1.3) * 24.0
+					if vector_vfx.ship_3d_layer.add_escape_pod(ESCAPE_POD_MODEL_PATH, ps, pyaw, proll, ppitch, pod_len_px):
+						var b_pulse: float = 0.35 + 0.65 * pow(maxf(0.0, sin(game_time * 4.5 + pod_phase * 2.1)), 3.0)
+						draw_circle(ps, 1.15, Color(pcol.r, pcol.g, pcol.b, 0.42 * b_pulse))
+						continue
 				pod_core_pts.append(ps + Vector2(-2.2, 0.0))
 				pod_core_pts.append(ps + Vector2(2.2, 0.0))
 				pod_core_cols.append(c_core)

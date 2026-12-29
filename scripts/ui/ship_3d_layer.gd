@@ -6,7 +6,7 @@
 class_name Ship3DLayer
 extends Node2D
 
-const MAX_POOL_PER_MODEL := 64
+const MAX_POOL_PER_MODEL := 128
 
 var _sub_vp: SubViewport = null
 var _display_sprite: Sprite2D = null
@@ -442,7 +442,7 @@ func _compute_hull_min_x(root: Node3D, hull_meshes: Array[MeshInstance3D]) -> fl
 	return min_x
 
 
-func _acquire_instance(model_path: String) -> Node3D:
+func _acquire_instance(model_path: String, attach_vfx: bool = true) -> Node3D:
 	var pool: Array = _pools.get(model_path, []) as Array
 	var used: int = int(_used_counts.get(model_path, 0))
 	if used < pool.size():
@@ -458,7 +458,8 @@ func _acquire_instance(model_path: String) -> Node3D:
 	var clone: Node3D = proto.duplicate() as Node3D
 	if clone == null:
 		return null
-	_attach_vfx_children(clone)
+	if attach_vfx:
+		_attach_vfx_children(clone)
 	_ships_root.add_child(clone)
 	pool.append(clone)
 	_pools[model_path] = pool
@@ -514,6 +515,29 @@ func add_ship(
 	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
 	node.basis = (yaw_b * roll_b).scaled(Vector3.ONE * draw_length_px)
 	_apply_tactical_vfx(node, hull_frac, hit_flash, vfx)
+	_frame_total += 1
+	return true
+
+
+# Build 376: Render tiny tumbling 3D escape pods in the shared orthographic SubViewport.
+func add_escape_pod(
+	model_path: String,
+	screen_pos: Vector2,
+	yaw: float,
+	roll_deg: float,
+	pitch_deg: float,
+	draw_length_px: float
+) -> bool:
+	if model_path == "" or draw_length_px <= 1.0:
+		return false
+	var node: Node3D = _acquire_instance(model_path, false)
+	if node == null:
+		return false
+	node.position = Vector3(screen_pos.x, -screen_pos.y, 6.0)
+	var yaw_b := Basis(Vector3.BACK, -yaw)
+	var pitch_b := Basis(Vector3.UP, deg_to_rad(pitch_deg))
+	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
+	node.basis = (yaw_b * pitch_b * roll_b).scaled(Vector3.ONE * draw_length_px)
 	_frame_total += 1
 	return true
 
