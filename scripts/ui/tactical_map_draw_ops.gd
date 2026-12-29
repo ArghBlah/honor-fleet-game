@@ -1132,8 +1132,8 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 	var pill_h: float = 24.0
 	var pill_x: float = (g_size.x - pill_w) * 0.5
 	var pill_y: float = top_y + 8.0
-	if g.readout_strip != null and bool(g.readout_strip.visible) and float(g.readout_strip.size.y) > 4.0:
-		pill_y = maxf(pill_y, float(g.readout_strip.position.y) + float(g.readout_strip.size.y) + 6.0)
+	if g.estimate_strip != null and bool(g.estimate_strip.visible) and float(g.estimate_strip.size.y) > 4.0:
+		pill_y = maxf(pill_y, float(g.estimate_strip.position.y) + float(g.estimate_strip.size.y) + 6.0)
 	var pill_rect := Rect2(pill_x, pill_y, pill_w, pill_h)
 	g.draw_rect(pill_rect, Color(0.05, 0.06, 0.09, 0.86), true)
 	g.draw_rect(pill_rect, Color(c_amb.r, c_amb.g, c_amb.b, 0.82 if is_mid_pause else 0.65), false, 1.5)
