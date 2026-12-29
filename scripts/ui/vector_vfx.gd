@@ -465,6 +465,7 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 		for _v in range(3):
 			_add_vent_body(ship_pos, ship_vel + out_dir * vfx_rng.randf_range(0.18, 0.75) + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * 0.15, _v == 0)
 	add_warp_impulse(Vector2(ship.get("pos", Vector2.ZERO)), clampf(8.0 + float(hull_damage) * 0.35, 8.0, 26.0), 22.0, Color(1.0, 0.55, 0.25))
+	add_camera_trauma(clampf(0.08 + float(hull_damage) * 0.0045 + float(hits) * 0.015, 0.08, 0.36), Vector2(ship.get("pos", Vector2.ZERO)), 0.12)
 
 
 func spawn_ship_breakup(ship: Dictionary, col: Color, exploded: bool) -> void:
@@ -540,8 +541,25 @@ func trigger_ship_explosion(ship: Dictionary, heft: float, is_reactor_breach: bo
 	add_warp_impulse(pos, 58.0, maxf(36.0, blast_radius_hx * 2.1), Color(1.0, 0.62, 0.22))
 
 
+func add_camera_trauma(amount: float, world_pos: Vector2 = Vector2.INF, min_offscreen_scale: float = 0.15) -> void:
+	if breakup_vfx == null or amount <= 0.0:
+		return
+	var scale_f: float = 1.0
+	if world_pos.is_finite() and g != null and cam_px > 0.01:
+		var sp: Vector2 = cam_mid_screen + (world_pos - cam_mid_world) * cam_px
+		var vp_rect := Rect2(Vector2.ZERO, Vector2(g.size.x, cam_map_h))
+		if not vp_rect.has_point(sp):
+			var near_p := Vector2(clampf(sp.x, 0.0, vp_rect.size.x), clampf(sp.y, 0.0, vp_rect.size.y))
+			var off_px: float = sp.distance_to(near_p)
+			var span: float = maxf(400.0, vp_rect.size.length() * 0.85)
+			scale_f = clampf(1.0 - (off_px / span) * 0.85, min_offscreen_scale, 1.0)
+	breakup_vfx.add_trauma(amount * scale_f)
+
+
 func get_camera_shake_offset() -> Vector2:
 	if breakup_vfx == null:
+		return Vector2.ZERO
+	if g != null and str(g.state) != "exec":
 		return Vector2.ZERO
 	return breakup_vfx.get_shake_offset(visual_time)
 
@@ -641,7 +659,7 @@ func step(delta: float, sim_running: bool) -> void:
 		for sid in breaches_by_ship.keys():
 			var list: Array = breaches_by_ship[sid]
 			var ship: Dictionary = g._ship(str(sid)) if g != null else {}
-			var emit_ok := not ship.is_empty() and (bool(ship.get("alive", false)) or bool(ship.get("struck", false))) and not bool(ship.get("withdrawn", false))
+			var emit_ok := not ship.is_empty() and (bool(ship.get("alive", false)) or bool(ship.get("struck", false)) or bool(ship.get("hulked", false)) or bool(ship.get("going_critical", false))) and not bool(ship.get("withdrawn", false))
 			for b in list:
 				if float(b["heat"]) > 0.0:
 					b["heat"] = maxf(0.0, float(b["heat"]) - delta / BREACH_COOL_S)
@@ -1287,7 +1305,7 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	if not use_3d_ships:
 		for sid in breaches_by_ship.keys():
 			var ship: Dictionary = g._ship(str(sid))
-			if ship.is_empty() or bool(ship.get("withdrawn", false)) or (not bool(ship["alive"]) and not bool(ship.get("struck", false))):
+			if ship.is_empty() or bool(ship.get("withdrawn", false)) or (not bool(ship["alive"]) and not bool(ship.get("struck", false)) and not bool(ship.get("hulked", false)) and not bool(ship.get("going_critical", false))):
 				continue
 			if bool(g._is_hostile(ship)) and not bool(g._detected_ship(ship)):
 				continue
@@ -1393,6 +1411,40 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 
 	if not flame_pts.is_empty():
 		canvas.draw_multiline_colors(flame_pts, flame_cols, 2.2)
+
+	# D2. Build 366: Beat 1 Critical Reactor Breach — accelerating amber/white containment flare & venting arcs
+	for s_crit_v in g.fleet:
+		var s_crit: Dictionary = s_crit_v as Dictionary
+		if not bool(s_crit.get("going_critical", false)):
+			continue
+		if bool(g._is_hostile(s_crit)) and not bool(g._detected_ship(s_crit)):
+			continue
+		var c_sc: Vector2 = mid_screen + (Vector2(s_crit["pos"]) - mid_world) * px
+		if not view.has_point(c_sc):
+			continue
+		var c_dur: float = maxf(0.2, float(s_crit.get("critical_dur", 2.8)))
+		var c_prog: float = clampf(float(s_crit.get("critical_t", 0.0)) / c_dur, 0.0, 1.0)
+		var c_hl: float = maxf(10.0, float(g._ship_screen_half_length(s_crit, px)))
+		var pulse_f: float = lerpf(8.0, 34.0, c_prog * c_prog)
+		var pulse_w: float = 0.55 + 0.45 * sin(float(g.game_time) * pulse_f)
+		var core_r_c: float = c_hl * lerpf(0.32, 0.92, c_prog) * (0.85 + 0.30 * pulse_w)
+		var outer_col := Color(2.4 * hdr_boost, lerpf(0.85, 1.85, c_prog) * hdr_boost, lerpf(0.18, 1.15, c_prog) * hdr_boost, (0.34 + 0.36 * c_prog) * pulse_w)
+		var inner_col := Color(2.6 * hdr_boost, lerpf(1.7, 2.5, c_prog) * hdr_boost, lerpf(0.75, 2.4, c_prog) * hdr_boost, 0.72 + 0.25 * c_prog)
+		canvas.draw_circle(c_sc, core_r_c * 1.65, outer_col)
+		canvas.draw_circle(c_sc, core_r_c * 0.78, inner_col)
+		var ring_r_c: float = c_hl * lerpf(1.65, 0.75, c_prog) + 6.0 * pulse_w
+		canvas.draw_arc(c_sc, ring_r_c, 0.0, TAU, 36, Color(2.2 * hdr_boost, 0.62 * hdr_boost, 0.24 * hdr_boost, 0.55 + 0.40 * c_prog), 2.2)
+		var arc_pts := PackedVector2Array()
+		var arc_cols := PackedColorArray()
+		var arc_n: int = 4 + int(c_prog * 5.0)
+		for ai in range(arc_n):
+			var aa: float = float(ai) * (TAU / float(arc_n)) + float(g.game_time) * (3.2 + 5.0 * c_prog)
+			var a_len: float = c_hl * lerpf(0.65, 1.55, c_prog) * (0.7 + 0.3 * sin(aa * 3.0 + float(g.game_time) * 19.0))
+			arc_pts.append(c_sc)
+			arc_pts.append(c_sc + Vector2.from_angle(aa) * a_len)
+			arc_cols.append(Color(1.2 * hdr_boost, 2.1 * hdr_boost, 2.8 * hdr_boost, 0.62 + 0.32 * c_prog))
+		if not arc_pts.is_empty():
+			canvas.draw_multiline_colors(arc_pts, arc_cols, 1.8)
 
 	# E. Close-Zoom Only (px >= 32): Atmosphere Venting Frost & Tumbling EVA/Crew Silhouettes
 	if px >= CLOSE_ZOOM_PX and not vent_bodies.is_empty():

@@ -50,6 +50,8 @@ func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> 
 			var rep_f: Dictionary = g._nearest_living_friendly(Vector2(s.get("pos", Vector2.ZERO)))
 			if not rep_f.is_empty():
 				g._chatter_emit("enemy_destroyed", rep_f, {"target_name": str(s["name"]), "detail": "struck colors"})
+	if g.has_method("_launch_escape_pods") and (float(g._health_fraction(s)) < 0.65 or str(g._disabled_reason(s)) != ""):
+		g._launch_escape_pods(s, false, "from the battered hulk")
 	_send_strike_notice(s)
 	if was_flag and fleet_order:
 		_order_fleet_strike(s, side_ships)

@@ -346,6 +346,8 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	if g.strategic_result_panel != null:
 		g.strategic_result_panel.visible = false
 	_start_scenario_battle(sc)
+	if g.has_method("play_mode_transition"):
+		g.play_mode_transition("TACTICAL ENGAGEMENT", sc_name, Color(1.0, 0.54, 0.30))
 	# Build 175: Place multi-fleet / off-axis friendly and hostile task forces in their directional approach zones
 	# while preserving saved relative formation offsets around each arrival vector anchor.
 	if bool(dir_plan.get("multi_vector", false)):
@@ -1170,6 +1172,8 @@ func _finish_strategic_battle() -> void:
 	g.strategic_ui._refresh_all()
 	g.strategic_ui.queue_redraw()
 	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+	if g.has_method("play_mode_transition"):
+		g.play_mode_transition("STRATEGIC COMMAND", "GALACTIC STAR CHART", Color(0.32, 0.88, 1.0))
 
 
 func _start_scenario_battle(sc: Dictionary) -> void:

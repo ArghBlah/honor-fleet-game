@@ -25,7 +25,13 @@ var _fireball_cursor: int = 0
 var _det_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var shake_trauma: float = 0.0
-var shake_max_px: float = 10.0
+var shake_max_px: float = 14.0
+
+
+func add_trauma(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	shake_trauma = minf(1.0, shake_trauma + amount)
 
 
 func _init() -> void:
@@ -349,8 +355,8 @@ func trigger_detonation(
 	add_fireball(world_pos, ship_vel * 0.15, pinch_r_hx * 0.45, pinch_r_hx * 1.45, 0.26 if is_catastrophic else 0.18, pinch_col, 2.6 if is_catastrophic else 1.8, 1.0)
 
 	# Tactile camera micro-shake impulse
-	var trauma_add: float = clampf((0.42 + h * 0.58) if is_catastrophic else (0.14 + h * 0.22), 0.0, 0.95)
-	shake_trauma = minf(1.0, shake_trauma + trauma_add)
+	var trauma_add: float = clampf((0.55 + h * 0.45) if is_catastrophic else (0.18 + h * 0.22), 0.0, 1.0)
+	add_trauma(trauma_add)
 
 
 func add_shockwave(
@@ -441,9 +447,9 @@ func step(delta: float, sim_dt: float) -> bool:
 	var any_active: bool = false
 	pending_audio_events.clear()
 
-	# Decay camera micro-shake trauma smoothly
-	if shake_trauma > 0.001:
-		shake_trauma = maxf(0.0, shake_trauma - delta * 1.45)
+	# Decay camera micro-shake trauma smoothly (pauses cleanly when sim_dt == 0)
+	if sim_dt > 0.0 and shake_trauma > 0.001:
+		shake_trauma = maxf(0.0, shake_trauma - sim_dt * 1.45)
 		any_active = true
 
 	# Multi-stage detonation choreography

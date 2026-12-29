@@ -50,6 +50,7 @@ const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")    
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")              # Build 110
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")     # Build 123
+const TacticalTransitionOverlayType = preload("res://scripts/ui/tactical_transition_overlay.gd") # Build 366
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")                      # Build 132
 const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")   # Build 133
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
@@ -164,6 +165,7 @@ var strategic_ui: StrategicMapUIType
 var main_menu_ui: MainMenuOverlayType
 var settings_ui: SettingsOverlayType
 var pause_menu_ui: PauseMenuOverlayType
+var transition_overlay: TacticalTransitionOverlayType
 var active_strategic_encounter: Dictionary = {}
 var active_friendly_admiral: Dictionary = {}
 var active_hostile_admiral: Dictionary = {}
@@ -241,7 +243,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "365"
+const BUILD_LABEL := "366"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -995,6 +997,8 @@ func _ready() -> void:
 	)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
+	transition_overlay = TacticalTransitionOverlayType.new()
+	add_child(transition_overlay)
 	call_deferred("_apply_ui_text_scale")
 	call_deferred("_open_main_menu")
 
@@ -5266,15 +5270,22 @@ const ENG_MINES := 3
 const ENG_SATS := 4
 
 
-# A struck or captured ship: out of the fight, but its hull is still there to be seen and boarded.
+func play_mode_transition(title: String, subtitle: String, accent: Color = Color(0.32, 0.88, 1.0)) -> void:
+	if transition_overlay != null:
+		transition_overlay.play_reveal(title, subtitle, accent)
+	if tactical_audio != null:
+		tactical_audio.play("ui_commit")
+
+
+# A struck, captured, or non-explosively hulked ship: out of the fight, but its intact hull drifts on.
 func _is_hulk(s: Dictionary) -> bool:
-	return not bool(s.get("alive", false)) and (bool(s.get("struck", false)) or bool(s.get("captured", false))) and not bool(s.get("exploded", false))
+	return not bool(s.get("alive", false)) and (bool(s.get("struck", false)) or bool(s.get("captured", false)) or bool(s.get("hulked", false))) and not bool(s.get("exploded", false)) and not bool(s.get("going_critical", false))
 
 
-# Build 76: hulks keep drifting on their last velocity instead of stopping dead.
+# Build 76 / Build 366: hulks and ships going critical keep drifting on their last velocity.
 func _drift_hulks(dt: float) -> void:
 	for s in fleet:
-		if _is_hulk(s):
+		if _is_hulk(s) or bool(s.get("going_critical", false)):
 			s["pos"] = Vector2(s["pos"]) + Vector2(s["vel"]) * dt
 
 
@@ -5586,6 +5597,7 @@ func _step(dt: float) -> void:
 				debris_pieces[write_deb] = dp
 				write_deb += 1
 		debris_pieces.resize(write_deb)
+	_step_critical_ships(dt)
 	_process_destroyed_ships()
 	if not pending_blasts.is_empty():
 		var blasts := pending_blasts
@@ -6941,6 +6953,15 @@ func _finish_cycle() -> void:
 	if scenario_rt != null:
 		scenario_rt.on_cycle_end()
 	if battle_end_pending:
+		for s_rem_v in fleet:
+			var s_rem: Dictionary = s_rem_v as Dictionary
+			if bool(s_rem.get("going_critical", false)):
+				_complete_critical_detonation(s_rem)
+		if not pending_blasts.is_empty():
+			var rem_blasts: Array = pending_blasts
+			pending_blasts = []
+			for rb in rem_blasts:
+				_resolve_blast(rb)
 		if stand_down_resolve_until < 0.0 and _any_alive(friendlies) and not _any_alive(hostiles) and _has_pending_missile_stand_downs():
 			stand_down_resolve_until = game_time + 18.0
 			cycle_t = 0.0
@@ -8400,25 +8421,36 @@ func _check_bridge_casualties(ship: Dictionary, brg_hits: int, flg_hits: int) ->
 # Rules in combat/ship_explosion.gd. The blast is resolved after the destruction loop. Ships it
 # destroys don't explode in turn.
 
-# Build 99 (Option A): launch drifting escape pods & wreckage debris fragments from a destroyed ship.
-func _spawn_escape_pods_and_debris(s: Dictionary, exploded: bool) -> void:
+# Build 99 / Build 366: launch drifting escape pods from a hulked, struck, or critical ship (at most once per ship).
+func _launch_escape_pods(s: Dictionary, exploded: bool, reason_tag: String = "") -> void:
+	if s.is_empty() or bool(s.get("pods_launched", false)):
+		return
+	s["pods_launched"] = true
 	var tons := _ship_tons(s)
 	var side_s := "hostile" if _is_hostile(s) else "friendly"
 	var cluster := EscapePodsType.make_pod_cluster(str(s["id"]), str(s["name"]), side_s, Vector2(s["pos"]), Vector2(s["vel"]), tons, exploded, damage_rng)
 	escape_pods.append(cluster)
-	if vector_vfx != null:
-		vector_vfx.spawn_ship_breakup(s, _ship_color(s), exploded)
-	if tactical_audio != null and not exploded and (not _is_hostile(s) or _detected_ship(s)):
-		tactical_audio.play("ship_breakup", Vector2(s["pos"]), 1.1)
+	var pod_n: int = (cluster["pods"] as Array).size()
+	_record_event("escape_pods", {"ship_id": str(s["id"]), "count": pod_n, "exploded": exploded})
+	if not _is_hostile(s) or _detected_ship(s):
+		var tail := (" " + reason_tag) if reason_tag != "" else (" before the wreck blows" if exploded else "")
+		_log("[color=#ffd27a]%s launches %d escape pod%s into the void%s.[/color]" % [
+			_shown_name(s), pod_n, "" if pod_n == 1 else "s", tail])
+
+
+# Build 99 / Build 366: launch escape pods, debris fragments, and (when do_breakup is true) shatter the hull.
+func _spawn_escape_pods_and_debris(s: Dictionary, exploded: bool, do_breakup: bool = true) -> void:
+	var tons := _ship_tons(s)
+	_launch_escape_pods(s, exploded)
+	if do_breakup:
+		if vector_vfx != null:
+			vector_vfx.spawn_ship_breakup(s, _ship_color(s), exploded)
+		if tactical_audio != null and not exploded and (not _is_hostile(s) or _detected_ship(s)):
+			tactical_audio.play("ship_breakup", Vector2(s["pos"]), 1.1)
 	var new_debris := EscapePodsType.make_debris(Vector2(s["pos"]), Vector2(s["vel"]), ShipSilhouetteType.heft(tons), exploded, damage_rng)
 	debris_pieces.append_array(new_debris)
 	if debris_pieces.size() > EscapePodsType.DEBRIS_CAP:
 		debris_pieces = debris_pieces.slice(debris_pieces.size() - EscapePodsType.DEBRIS_CAP)
-	_record_event("escape_pods", {"ship_id": str(s["id"]), "count": (cluster["pods"] as Array).size(), "exploded": exploded})
-	if not _is_hostile(s) or _detected_ship(s):
-		_log("[color=#ffd27a]%s launches %d escape pod%s into the void%s.[/color]" % [
-			_shown_name(s), (cluster["pods"] as Array).size(), "" if (cluster["pods"] as Array).size() == 1 else "s",
-			" before the wreck blows" if exploded else ""])
 
 
 func _ship_explodes(s: Dictionary) -> void:
@@ -8434,6 +8466,29 @@ func _ship_explodes(s: Dictionary) -> void:
 		vector_vfx.trigger_ship_explosion(s, heft, bool(s.get("reactor_breach", false)), ShipExplosionType.BLAST_RADIUS)
 	if tactical_audio != null:
 		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
+
+
+# Build 366: Beat 2 of catastrophic 3-beat ship death — detonation, UV hull shatter & blast wave.
+func _complete_critical_detonation(s: Dictionary) -> void:
+	s["going_critical"] = false
+	_ship_explodes(s)
+	_spawn_escape_pods_and_debris(s, true, true)
+
+
+# Build 366: Advance Beat 1 critical reactor-breach countdowns so crews have time to eject escape pods.
+func _step_critical_ships(dt: float) -> void:
+	for s_v in fleet:
+		var s: Dictionary = s_v as Dictionary
+		if not bool(s.get("going_critical", false)):
+			continue
+		var next_t: float = float(s.get("critical_t", 0.0)) + dt
+		s["critical_t"] = next_t
+		var dur: float = maxf(0.2, float(s.get("critical_dur", 2.8)))
+		if vector_vfx != null and next_t < dur:
+			var prog: float = clampf(next_t / dur, 0.0, 1.0)
+			vector_vfx.add_camera_trauma(dt * (0.08 + 0.18 * prog), Vector2(s["pos"]), 0.10)
+		if next_t >= dur:
+			_complete_critical_detonation(s)
 
 
 func _process_destroyed_ships() -> void:
@@ -8459,13 +8514,33 @@ func _process_destroyed_ships() -> void:
 					_trigger_command_moment(killer_rep, "command_press_advantage", {"target_name": _shown_name(s)})
 			if was_side_flag:
 				_on_flagship_lost(s)
-			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
-			# killed by a blast doesn't explode itself (no chain reactions).
+			# Build 70/71/366: explosive deaths trigger a 3-beat catastrophic reactor breach (2.4-3.2s escape-pod
+			# launch window -> detonation + UV breakup -> afterglow). Most non-explosive kills remain intact
+			# floating burning hulks launching escape pods.
 			var did_explode := ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false))
 			if did_explode:
-				_ship_explodes(s)
-			_spawn_escape_pods_and_debris(s, did_explode)
-		elif _is_hulk(s) and lost:
+				var heft_c: float = ShipSilhouetteType.heft(_ship_tons(s))
+				var crit_dur: float = lerpf(2.4, 3.2, heft_c)
+				s["going_critical"] = true
+				s["critical_t"] = 0.0
+				s["critical_dur"] = crit_dur
+				_launch_escape_pods(s, false, "as fusion containment fails")
+				if vector_vfx != null:
+					vector_vfx.add_camera_trauma(0.16, Vector2(s["pos"]), 0.12)
+				if tactical_audio != null and (not _is_hostile(s) or _detected_ship(s)):
+					tactical_audio.play("cookoff", Vector2(s["pos"]), 1.05)
+				if not _is_hostile(s) or _detected_ship(s):
+					_log("[color=#ff9844]CRITICAL REACTOR BREACH on %s — containment failing! Detonation in %.1f s; crew evacuating![/color]" % [_shown_name(s), crit_dur])
+			else:
+				var breaks_apart: bool = bool(s.get("blast_victim", false)) or damage_rng.randi_range(1, 100) <= 30
+				if breaks_apart:
+					_spawn_escape_pods_and_debris(s, false, true)
+				else:
+					s["hulked"] = true
+					_spawn_escape_pods_and_debris(s, false, false)
+					if not _is_hostile(s) or _detected_ship(s):
+						_log("[color=orange]%s is reduced to an intact burning hulk and drifts out of action.[/color]" % _shown_name(s))
+		elif _is_hulk(s) and not bool(s.get("hulked", false)) and lost:
 			# Build 77: missiles still in flight when she struck have finished the hulk off.
 			s["struck"] = false
 			s["captured"] = false
@@ -8473,6 +8548,7 @@ func _process_destroyed_ships() -> void:
 			s.erase("boarding")
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending, "hulk": true})
 			_log("[color=red]The struck hulk of %s breaks up under fire that was already on its way.[/color]" % _shown_name(s))
+			_spawn_escape_pods_and_debris(s, false, true)
 
 
 func _resolve_blast(b: Dictionary) -> void:

@@ -2367,18 +2367,19 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var l_px: float = float(g.last_px)
 	var sel_ship: String = str(g.selected_ship)
 	var is_host: bool = bool(g._is_hostile(s))
-	if bool(g._is_hulk(s)):
+	if bool(g._is_hulk(s)) or bool(s.get("going_critical", false)):
+		var is_crit: bool = bool(s.get("going_critical", false))
 		var hulk_tons: int = int(g._ship_tons(s))
 		var hulk_len: float = float(g._ship_half_length(hulk_tons, float(g._ship_scale(l_px))))
-		var dim := Color(col.r * 0.55 + 0.15, col.g * 0.55 + 0.15, col.b * 0.55 + 0.15, 0.75)
+		var dim := Color(1.0, 0.72, 0.35, 0.96) if is_crit else Color(col.r * 0.55 + 0.15, col.g * 0.55 + 0.15, col.b * 0.55 + 0.15, 0.75)
 		if is_host and int(g._id_stage(s)) == int(g.ID_NONE):
 			g.draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
 		else:
 			if use_sprite:
-				if not _submit_sprite_hull(s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15):
-					ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15)
+				if not _submit_sprite_hull(s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, 1.0 if is_crit else cad_flash, 0.15):
+					ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, 1.0 if is_crit else cad_flash, 0.15)
 			elif use_cad:
-				ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15)
+				ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, 1.0 if is_crit else cad_flash, 0.15)
 			else:
 				_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
 			if g.vector_vfx != null:
@@ -2387,8 +2388,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		if sel_ship == str(s["id"]):
 			g.draw_arc(sc, hulk_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 		var hulk_hov: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, hulk_ring + 8.0)
-		if bool(g.map_overlay.show_ship_label(sel_ship == str(s["id"]), hulk_hov)):
-			var tag: String = "captured" if bool(s.get("captured", false)) else "struck"
+		if is_crit or bool(g.map_overlay.show_ship_label(sel_ship == str(s["id"]), hulk_hov)):
+			var tag: String = "CRITICAL!" if is_crit else ("captured" if bool(s.get("captured", false)) else ("hulk" if bool(s.get("hulked", false)) else "struck"))
 			var h_txt: String = "%s (%s)%s" % [g._shown_name(s), tag, lag_note]
 			var h_sz: Vector2 = font.get_string_size(h_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 			var h_w: float = h_sz.x + 12.0
