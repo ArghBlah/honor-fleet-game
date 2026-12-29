@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 376 (**Build 376: 3D Escape Pods, Unified Countermissile/Anti-Probe/Mine-Sweep Rendering & 50% Reduced Missile/CM Glow**; `BUILD_LABEL` in `scripts/playtest.gd` reads `376`).
+- Latest build: 377 (**Build 377: Hotfix — Fix `VectorVfx.is_3d_ships_active()` Call for 3D Escape Pods**; `BUILD_LABEL` in `scripts/playtest.gd` reads `377`).
+
+### Build 377 — Hotfix: Fix `VectorVfx.is_3d_ships_active()` Call for 3D Escape Pods
+- Fixed Build 376 runtime error (`Nonexistent function 'is_3d_ship_mode' in base 'RefCounted (VectorVfx)'`) in `scripts/playtest.gd` (`_draw_ew_bursts_pods_and_debris`) by calling `vector_vfx.is_3d_ships_active()`.
 
 ### Build 376 — 3D Escape Pods, Unified Countermissile/Anti-Probe/Mine-Sweep Rendering & 50% Reduced Missile/CM Glow
 - **3D Escape Pods (`assets/ship_models/misc/escape_pod.glb`, `tools/build_escape_pod_glb.py`, `scripts/ui/ship_3d_layer.gd`, `scripts/playtest.gd`):**
@@ -20,10 +23,10 @@
 ### Build 375 — Soundtrack Expansion (4 New Mastered Orchestral Tracks) & Roadmap Backlog Update
 - **Soundtrack Mastering (`assets/music/*.mp3` via `tools/prepare_music.py --only-untracked --force-mp3`):**
   - Mastered 4 new tracks to the Build 337 standard (leading/trailing silence trim below `-55 dB`, 2-pass linear EBU R128 normalization to `-16.0 LUFS / -1.5 dBTP`, `25ms` fade-in / `0.40s` fade-out, 44.1 kHz stereo VBR MP3 `-q:a 3` with Xing header + ID3v2.3; raw originals backed up to `/tmp/hf_music_raw_backup`):
-    - `4X_The Clock of E Minor.mp3` (`195.01s → 192.91s`, `-14.4 → -16.0 LUFS`, Peak `-1.4 → -2.7 dB`, `4.44 → 4.05 MB`)
-    - `4X_The Watchful Horizon.mp3` (`169.85s → 168.77s`, `-15.1 → -16.0 LUFS`, Peak `+0.2 → -1.5 dB`, `3.94 → 3.61 MB`)
-    - `Battle_Clockwork Ostinato(1).mp3` (`164.77s → 164.07s`, `-13.6 → -15.9 LUFS`, Peak `-1.8 → -3.9 dB`, `3.83 → 3.42 MB`)
-    - `Battle_Fleet Assault C Minor.mp3` (`165.21s → 163.97s`, `-14.2 → -16.0 LUFS`, Peak `-0.8 → -2.8 dB`, `3.84 → 3.41 MB`)
+	- `4X_The Clock of E Minor.mp3` (`195.01s → 192.91s`, `-14.4 → -16.0 LUFS`, Peak `-1.4 → -2.7 dB`, `4.44 → 4.05 MB`)
+	- `4X_The Watchful Horizon.mp3` (`169.85s → 168.77s`, `-15.1 → -16.0 LUFS`, Peak `+0.2 → -1.5 dB`, `3.94 → 3.61 MB`)
+	- `Battle_Clockwork Ostinato(1).mp3` (`164.77s → 164.07s`, `-13.6 → -15.9 LUFS`, Peak `-1.8 → -3.9 dB`, `3.83 → 3.42 MB`)
+	- `Battle_Fleet Assault C Minor.mp3` (`165.21s → 163.97s`, `-14.2 → -16.0 LUFS`, Peak `-0.8 → -2.8 dB`, `3.84 → 3.41 MB`)
   - Total auto-discovered soundtrack in `MusicManager` is now **20 mastered tracks** (`3 Intro`, `7 4X`, `10 Battle`).
 - **Roadmap Backlog Additions (`STATUS.md`):**
   - Added **3D Escape Pods** (single shared tiny-proportion `.glb` model across all empires/pirates/polities) and **Unified Countermissile / Anti-Probe / Mine-Sweep Missile Rendering + 50% Reduced Missile/CM Glow**.

@@ -250,7 +250,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "376"
+const BUILD_LABEL := "377"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -8929,7 +8929,7 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 			draw_multiline_colors(deb_pts, deb_cols, 1.5)
 	if not escape_pods.is_empty():
 		var pulse := 0.55 + 0.45 * sin(game_time * 6.0)
-		var use_3d_pods: bool = (vector_vfx != null and vector_vfx.is_3d_ship_mode() and vector_vfx.ship_3d_layer != null)
+		var use_3d_pods: bool = (vector_vfx != null and vector_vfx.is_3d_ships_active() and vector_vfx.ship_3d_layer != null)
 		var pod_len_px: float = clampf(px * 0.42, 4.5, 11.5)
 		var pod_core_pts := PackedVector2Array()
 		var pod_core_cols := PackedColorArray()
