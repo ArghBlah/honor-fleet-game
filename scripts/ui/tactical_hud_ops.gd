@@ -2344,7 +2344,13 @@ func open_orders_drawer(key: String) -> void:
 		if k == key:
 			for ch_v in pg.get_children():
 				if ch_v is Control:
+					# Build 374: Preserve contextual visibility for pod_box and lac_box (never force LAC/pod rows on non-carrier/non-pod fleets).
+					if ch_v == g.pod_box or ch_v == g.lac_box:
+						continue
 					(ch_v as Control).visible = true
+	if key == "missiles":
+		g._refresh_pod_controls()
+		g._refresh_lac_controls()
 	if g.options_btn != null:
 		g.options_btn.set_pressed_no_signal(key == "options")
 	if g.options_frame != null:

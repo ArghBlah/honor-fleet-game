@@ -5,7 +5,12 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 373 (**Build 373: AAA Polish #8 — Continuous Pause-and-Order Mode (Thin Auto-Continue Layer Alongside 10s WeGo)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `373`).
+- Latest build: 374 (**Build 374: Bug Fix — Tactical Missiles Drawer Contextual LAC & Pod Visibility**; `BUILD_LABEL` in `scripts/playtest.gd` reads `374`).
+
+### Build 374 — Bug Fix: Tactical Missiles Drawer Contextual LAC & Pod Visibility
+- **Contextual Visibility Guard in Orders Drawer (`scripts/ui/tactical_hud_ops.gd`):**
+  - Fixed `open_orders_drawer(key)` unconditionally setting `visible = true` on every direct child of the active drawer page, which forced `g.lac_box` (Wing doctrine dropdown, Launch LACs, Recall Wing, Recover LACs) and `g.pod_box` to appear whenever the player selected a non-carrier/non-pod fleet and then clicked the **MISSILES** order tile.
+  - `open_orders_drawer()` now skips forcing visibility on `g.pod_box` and `g.lac_box`, and invokes `g._refresh_pod_controls()` and `g._refresh_lac_controls()` when opening `"missiles"` so drawer visibility and minimum-size calculation always match the active selection before `_position_orders_drawer()` runs.
 
 ### Build 373 — AAA Polish #8: Continuous Pause-and-Order Mode (Thin Auto-Continue Layer Alongside 10s WeGo)
 - **Persistent Battle Flow Setting & 1-Click Mode Toggle (`scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/ui/tactical_hud_ops.gd`, `scripts/ui/ship_card_ops.gd`):**
