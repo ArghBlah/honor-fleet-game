@@ -11,18 +11,25 @@ const TIER_MODELS := 1
 const TIER_ICONS := 2
 const TIER_CLUSTERS := 3
 
-# Zoom thresholds with hysteresis deadbands so scrolling near a boundary never flickers.
-const ENTER_ICONS_PX := 3.6
-const EXIT_ICONS_PX := 3.95
-const ENTER_ICONS_HALF_LEN := 13.0
-const EXIT_ICONS_HALF_LEN := 14.4
-
-const ENTER_CLUSTERS_PX := 1.85
-const EXIT_CLUSTERS_PX := 2.15
+# Build 385: Unified 0..100 logarithmic zoom-meter thresholds with hysteresis deadbands.
+# Default battle zoom (1.0) sits at ~39 on the 0..100 meter, keeping 3D ship models visible
+# until you intentionally zoom further out past 28 (Class Icons) and 16 (Group/Contact Badges).
+const ENTER_ICONS_METER := 28.0
+const EXIT_ICONS_METER := 30.0
+const ENTER_GROUPS_METER := 16.0
+const EXIT_GROUPS_METER := 18.0
 
 # Close-formation auto-clustering inside Tier 2 when ships physically stack on screen.
-const TIGHT_OVERLAP_MAX_PX := 2.85
+const TIGHT_OVERLAP_MAX_METER := 24.0
 const TIGHT_OVERLAP_RADIUS_PX := 24.0
+
+# Legacy px thresholds retained for fallback callers.
+const ENTER_ICONS_PX := 2.2
+const EXIT_ICONS_PX := 2.5
+const ENTER_ICONS_HALF_LEN := 8.5
+const EXIT_ICONS_HALF_LEN := 9.6
+const ENTER_CLUSTERS_PX := 1.25
+const EXIT_CLUSTERS_PX := 1.50
 
 # Tier 3 clustering radii:
 # - Friendly Control Groups cluster generously up to 92px on screen (split groups > 92px stay separate!).
@@ -32,6 +39,38 @@ const SPATIAL_CLUSTER_RADIUS_PX := 36.0
 const CLUSTER_HIT_RADIUS_PX := 24.0
 
 const CLASS_ORDER := ["SD", "DN", "BB", "CLAC", "BC", "CA", "CL", "DD", "FF", "LAC", "STN"]
+
+
+# Maps tactical camera zoom (ZOOM_MIN..ZOOM_MAX) logarithmically onto a 0..100 scale.
+static func zoom_to_meter(zoom: float, zoom_min: float = 0.03, zoom_max: float = 240.0) -> float:
+	var z_lo: float = maxf(0.0001, zoom_min)
+	var z_hi: float = maxf(z_lo * 1.01, zoom_max)
+	var z_clamped: float = clampf(zoom, z_lo, z_hi)
+	var denom: float = log(z_hi / z_lo)
+	if denom <= 0.0001:
+		return 50.0
+	return clampf((log(z_clamped / z_lo) / denom) * 100.0, 0.0, 100.0)
+
+
+static func resolve_lod_tier_from_meter(meter_val: float, prev_tier: int = TIER_MODELS) -> int:
+	if prev_tier == TIER_CLUSTERS:
+		if meter_val < EXIT_GROUPS_METER:
+			return TIER_CLUSTERS
+		if meter_val < EXIT_ICONS_METER:
+			return TIER_ICONS
+		return TIER_MODELS
+	if prev_tier == TIER_ICONS:
+		if meter_val < ENTER_GROUPS_METER:
+			return TIER_CLUSTERS
+		if meter_val >= EXIT_ICONS_METER:
+			return TIER_MODELS
+		return TIER_ICONS
+	# Currently in TIER_MODELS
+	if meter_val < ENTER_GROUPS_METER:
+		return TIER_CLUSTERS
+	if meter_val < ENTER_ICONS_METER:
+		return TIER_ICONS
+	return TIER_MODELS
 
 
 static func resolve_lod_tier(px: float, sample_half_len: float, prev_tier: int = TIER_MODELS) -> int:
@@ -47,7 +86,6 @@ static func resolve_lod_tier(px: float, sample_half_len: float, prev_tier: int =
 		if px >= EXIT_ICONS_PX and sample_half_len >= EXIT_ICONS_HALF_LEN:
 			return TIER_MODELS
 		return TIER_ICONS
-	# Currently in TIER_MODELS
 	if px < ENTER_CLUSTERS_PX:
 		return TIER_CLUSTERS
 	if px < ENTER_ICONS_PX or sample_half_len < ENTER_ICONS_HALF_LEN:
@@ -55,10 +93,8 @@ static func resolve_lod_tier(px: float, sample_half_len: float, prev_tier: int =
 	return TIER_MODELS
 
 
-static func should_draw_individual_icon(px: float, half_len: float, active_tier: int) -> bool:
-	if active_tier >= TIER_ICONS:
-		return true
-	return (px < ENTER_ICONS_PX) or (half_len < ENTER_ICONS_HALF_LEN)
+static func should_draw_individual_icon(active_tier: int) -> bool:
+	return active_tier >= TIER_ICONS
 
 
 static func class_code_for_ship(s: Dictionary, tons: int) -> String:
@@ -222,13 +258,13 @@ static func _summarize_cluster(members: Array, kind: String, group_num: int, gro
 
 # Builds hybrid clusters for Tier 3 (strategic zoom) or Tier 2 tight-formation overlap.
 # Returns {"clusters": Array[Dictionary], "clustered_ids": Dictionary, "singles": Array[Dictionary]}.
-static func build_clusters(entries: Array, px: float, active_tier: int) -> Dictionary:
+static func build_clusters(entries: Array, meter_val: float, active_tier: int) -> Dictionary:
 	var clusters: Array = []
 	var clustered_ids: Dictionary = {}
 	var singles: Array = []
 
 	var allow_group_cluster: bool = (active_tier >= TIER_CLUSTERS)
-	var allow_tight_cluster: bool = (active_tier >= TIER_ICONS) and (px < TIGHT_OVERLAP_MAX_PX)
+	var allow_tight_cluster: bool = (active_tier >= TIER_ICONS) and (meter_val < TIGHT_OVERLAP_MAX_METER)
 	if not allow_group_cluster and not allow_tight_cluster:
 		for e_v in entries:
 			singles.append(e_v)

@@ -93,10 +93,12 @@ static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
 static var _auto_pause: Dictionary = {}
 static var _tactical_flow_mode := DEFAULT_TACTICAL_FLOW_MODE
+const DEFAULT_SHOW_ZOOM_METER := true
 static var _oni_dossier_banner_enabled := true
 static var _ship_cad_enabled := DEFAULT_SHIP_CAD
 static var _ship_render_mode := DEFAULT_SHIP_RENDER_MODE
 static var _backdrop_intensity := DEFAULT_BACKDROP_INTENSITY
+static var _show_zoom_meter := DEFAULT_SHOW_ZOOM_METER
 
 
 static func load_settings() -> void:
@@ -124,6 +126,7 @@ static func load_settings() -> void:
 	_ship_cad_enabled = DEFAULT_SHIP_CAD
 	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
 	_backdrop_intensity = DEFAULT_BACKDROP_INTENSITY
+	_show_zoom_meter = DEFAULT_SHOW_ZOOM_METER
 	CicThemeType.set_active_palette(_ui_palette)
 	CicThemeType.set_colorblind_mode(_colorblind_mode)
 	if not FileAccess.file_exists(SETTINGS_PATH):
@@ -185,6 +188,8 @@ static func load_settings() -> void:
 		_ship_render_mode = DEFAULT_SHIP_RENDER_MODE if _ship_cad_enabled else "legacy"
 	var raw_bi := str(d.get("backdrop_intensity", DEFAULT_BACKDROP_INTENSITY)).strip_edges().to_lower()
 	_backdrop_intensity = raw_bi if raw_bi in VALID_BACKDROP_INTENSITIES else DEFAULT_BACKDROP_INTENSITY
+	var raw_zm = d.get("show_zoom_meter", DEFAULT_SHOW_ZOOM_METER)
+	_show_zoom_meter = bool(raw_zm) if typeof(raw_zm) == TYPE_BOOL else DEFAULT_SHOW_ZOOM_METER
 	# One-time migration to v13 Frontier CIC Slate palette & starkly lit top-down ship sprites
 	if saved_ver < 13:
 		_ui_palette = DEFAULT_UI_PALETTE
@@ -232,6 +237,7 @@ static func save_settings() -> bool:
 		"ship_cad_enabled": _ship_cad_enabled,
 		"ship_render_mode": _ship_render_mode,
 		"backdrop_intensity": _backdrop_intensity,
+		"show_zoom_meter": _show_zoom_meter,
 	}))
 	f.close()
 	return true
@@ -662,6 +668,21 @@ static func set_tactical_flow_mode(mode: String, persist: bool = true) -> String
 	if persist:
 		save_settings()
 	return _tactical_flow_mode
+
+
+static func show_zoom_meter() -> bool:
+	if not _loaded:
+		load_settings()
+	return _show_zoom_meter
+
+
+static func set_show_zoom_meter(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_show_zoom_meter = enabled
+	if persist:
+		save_settings()
+	return _show_zoom_meter
 
 
 static func radio_subtitles_enabled() -> bool:

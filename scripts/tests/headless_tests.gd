@@ -4224,16 +4224,24 @@ func _test_build_383_3d_hull_breakup() -> void:
 
 func _test_build_384_tactical_lod_clustering() -> void:
 	var LodType = preload("res://scripts/ui/tactical_lod_cluster.gd")
+	var SettingsType = preload("res://scripts/ui/game_settings.gd")
 
-	# 1. Verify 3-tier zoom LOD transitions & hysteresis deadbands
-	var t1: int = LodType.resolve_lod_tier(6.0, 20.0, LodType.TIER_MODELS)
-	var t2: int = LodType.resolve_lod_tier(3.1, 10.5, t1)
-	var t2_hold: int = LodType.resolve_lod_tier(3.75, 13.5, t2)
-	var t3: int = LodType.resolve_lod_tier(1.5, 5.0, t2_hold)
-	var t3_hold: int = LodType.resolve_lod_tier(2.0, 6.8, t3)
-	var t2_back: int = LodType.resolve_lod_tier(2.4, 8.2, t3_hold)
-	_check(t1 == LodType.TIER_MODELS and t2 == LodType.TIER_ICONS and t2_hold == LodType.TIER_ICONS and t3 == LodType.TIER_CLUSTERS and t3_hold == LodType.TIER_CLUSTERS and t2_back == LodType.TIER_ICONS,
-		"Build 384 LOD Clustering: 3-tier zoom LOD transitions and hysteresis deadbands prevent flicker")
+	# 1. Verify unified 0..100 logarithmic zoom meter & 3-tier LOD hysteresis deadbands (Build 385)
+	var m_min: float = LodType.zoom_to_meter(0.03, 0.03, 240.0)
+	var m_max: float = LodType.zoom_to_meter(240.0, 0.03, 240.0)
+	var m_def: float = LodType.zoom_to_meter(1.0, 0.03, 240.0)
+	var t1: int = LodType.resolve_lod_tier_from_meter(39.0, LodType.TIER_MODELS)
+	var t2: int = LodType.resolve_lod_tier_from_meter(27.0, t1)
+	var t2_hold: int = LodType.resolve_lod_tier_from_meter(29.0, t2)
+	var t1_back: int = LodType.resolve_lod_tier_from_meter(31.0, t2_hold)
+	var t3: int = LodType.resolve_lod_tier_from_meter(15.0, t2_hold)
+	var t3_hold: int = LodType.resolve_lod_tier_from_meter(17.0, t3)
+	var t2_back: int = LodType.resolve_lod_tier_from_meter(19.0, t3_hold)
+	_check(absf(m_min - 0.0) < 0.01 and absf(m_max - 100.0) < 0.01 and m_def > 37.0 and m_def < 41.0
+		and t1 == LodType.TIER_MODELS and t2 == LodType.TIER_ICONS and t2_hold == LodType.TIER_ICONS
+		and t1_back == LodType.TIER_MODELS and t3 == LodType.TIER_CLUSTERS and t3_hold == LodType.TIER_CLUSTERS
+		and t2_back == LodType.TIER_ICONS and LodType.should_draw_individual_icon(t2) and not LodType.should_draw_individual_icon(t1),
+		"Build 384/385 LOD Clustering: 0-100 log zoom meter and 3-tier LOD hysteresis deadbands prevent flicker")
 
 	# 2. Verify Hybrid Clustering: Control Groups cluster with split-group safety, Hostiles cluster spatially, Stations never cluster
 	var entries: Array = [
@@ -4248,7 +4256,7 @@ func _test_build_384_tactical_lod_clustering() -> void:
 		{"id": "h1", "name": "Bogey 1", "is_hostile": true, "faction": "haven", "class_code": "SD", "tons": 5200000, "hull_frac": 1.0, "facing": PI, "screen_pos": Vector2(700, 300), "world_pos": Vector2(150, 50), "group_num": 0, "group_name": "", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": false, "detected_coarse": true, "color": Color.RED},
 		{"id": "h2", "name": "Bogey 2", "is_hostile": true, "faction": "haven", "class_code": "CA", "tons": 320000, "hull_frac": 1.0, "facing": PI, "screen_pos": Vector2(720, 310), "world_pos": Vector2(152, 51), "group_num": 0, "group_name": "", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": false, "detected_coarse": true, "color": Color.RED},
 	]
-	var res: Dictionary = LodType.build_clusters(entries, 1.4, LodType.TIER_CLUSTERS)
+	var res: Dictionary = LodType.build_clusters(entries, 12.0, LodType.TIER_CLUSTERS)
 	var cls: Array = res["clusters"] as Array
 	var cl_ids: Dictionary = res["clustered_ids"] as Dictionary
 	var fg_ok: bool = false
@@ -4268,6 +4276,16 @@ func _test_build_384_tactical_lod_clustering() -> void:
 	var hit_none: Dictionary = LodType.cluster_at_point(cls, Vector2(400, 400))
 	_check(str(hit_f.get("kind", "")) == "control_group" and hit_none.is_empty(),
 		"Build 384 LOD Clustering: cluster_at_point hit-tests cluster badges accurately")
+
+	# 4. Verify Build 385 Zoom Meter settings toggle
+	var prev_zm: bool = SettingsType.show_zoom_meter()
+	SettingsType.set_show_zoom_meter(false, false)
+	var zm_off: bool = not SettingsType.show_zoom_meter()
+	SettingsType.set_show_zoom_meter(true, false)
+	var zm_on: bool = SettingsType.show_zoom_meter()
+	SettingsType.set_show_zoom_meter(prev_zm, false)
+	_check(zm_off and zm_on,
+		"Build 385 Zoom Meter: GameSettings show_zoom_meter toggles cleanly")
 
 
 

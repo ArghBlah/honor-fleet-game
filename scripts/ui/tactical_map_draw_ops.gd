@@ -35,6 +35,7 @@ var _deferred_labels: Array = []
 var _deferred_placed: Dictionary = {}
 var _deferred_font: Font = null
 var _deferred_px: float = 10.0
+var _deferred_map_h: float = 600.0
 # Build 303: per-frame FX lookup caches & leaker projection cache for M3 60 FPS in 48v48 brawls.
 var _frame_beams_by_ship: Dictionary = {}
 var _frame_pds_by_ship: Dictionary = {}
@@ -44,8 +45,9 @@ var _leaker_cache: Dictionary = {}
 var _ship_roll_deg: Dictionary = {}
 var _last_roll_game_time: float = -1.0
 var _frame_roll_dt: float = 0.0
-# Build 384: 3-tier graduated tactical icon LOD + hybrid formation clustering state.
+# Build 384/385: 3-tier graduated tactical icon LOD + 0-100 zoom meter + hybrid formation clustering state.
 var _lod_tier: int = TacticalLodClusterType.TIER_MODELS
+var _zoom_meter_val: float = 39.0
 var _frame_clusters: Array = []
 var _hovered_cluster: Dictionary = {}
 
@@ -882,13 +884,13 @@ func draw_map() -> void:
 	var frame_lbls: Array = g._frame_ship_labels
 	var friendlies_arr: Array = g.friendlies
 	var hostiles_arr: Array = g.hostiles
-	# Build 384: Update 3-tier LOD with hysteresis and build hybrid formation clusters when zoomed out.
-	var sample_hl: float = float(g._ship_half_length(250000, float(g._ship_scale(px))))
-	_lod_tier = TacticalLodClusterType.resolve_lod_tier(px, sample_hl, _lod_tier)
+	# Build 384/385: Update 0-100 log zoom meter, 3-tier LOD with hysteresis, and hybrid formation clusters when zoomed out.
+	_zoom_meter_val = TacticalLodClusterType.zoom_to_meter(float(g.zoom), float(g.ZOOM_MIN), float(g.ZOOM_MAX))
+	_lod_tier = TacticalLodClusterType.resolve_lod_tier_from_meter(_zoom_meter_val, _lod_tier)
 	_frame_clusters = []
 	_hovered_cluster = {}
 	var clustered_ids: Dictionary = {}
-	if _lod_tier >= TacticalLodClusterType.TIER_ICONS and px < TacticalLodClusterType.TIGHT_OVERLAP_MAX_PX and str(g.state) != "place":
+	if _lod_tier >= TacticalLodClusterType.TIER_ICONS and _zoom_meter_val < TacticalLodClusterType.TIGHT_OVERLAP_MAX_METER and str(g.state) != "place":
 		var cl_entries: Array = []
 		var sel_id_c: String = str(g.selected_ship)
 		var lg_c: Array = g.launch_group
@@ -905,7 +907,7 @@ func draw_map() -> void:
 				continue
 			var gnum_c: int = ControlGroupsType.group_of(cgroups_c, sid_c)
 			var tons_c: int = int(g._ship_tons(sf_c))
-			var hf_c: float = clampf(float(g._hull_integrity(sf_c)), 0.0, 1.0)
+			var hf_c: float = clampf(float(g._health_fraction(sf_c)), 0.0, 1.0)
 			cl_entries.append({
 				"id": sid_c,
 				"name": str(sf_c.get("name", "Ship")),
@@ -935,7 +937,7 @@ func draw_map() -> void:
 			if not view.has_point(esc_c):
 				continue
 			var etons_c: int = int(g._ship_tons(eh_c))
-			var ehf_c: float = clampf(float(g._hull_integrity(eh_c)), 0.0, 1.0)
+			var ehf_c: float = clampf(float(g._health_fraction(eh_c)), 0.0, 1.0)
 			var id_st: int = int(g._id_stage(eh_c))
 			var is_coarse: bool = id_st < int(g.ID_CLASS)
 			cl_entries.append({
@@ -958,7 +960,7 @@ func draw_map() -> void:
 				"detected_coarse": is_coarse,
 				"color": Color(g._ship_color(eh_c)),
 			})
-		var cl_res: Dictionary = TacticalLodClusterType.build_clusters(cl_entries, px, _lod_tier)
+		var cl_res: Dictionary = TacticalLodClusterType.build_clusters(cl_entries, _zoom_meter_val, _lod_tier)
 		_frame_clusters = cl_res["clusters"] as Array
 		clustered_ids = cl_res["clustered_ids"] as Dictionary
 		if not _frame_clusters.is_empty():
@@ -1056,16 +1058,19 @@ func draw_map() -> void:
 	_deferred_placed.clear()
 	_deferred_font = font
 	_deferred_px = px
+	_deferred_map_h = map_h
+	var use_deferred_lbl: bool = g.vector_vfx != null and g.vector_vfx.label_overlay_canvas != null and bool(g.vector_vfx.label_overlay_canvas.visible)
 	if not frame_lbls.is_empty():
 		var safe_bounds := Rect2(8.0, 44.0, maxf(120.0, g_size.x - 16.0), maxf(120.0, map_h - 56.0))
 		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls, 4.0, 10, safe_bounds)
 		_deferred_labels = frame_lbls.duplicate()
 		_deferred_placed = placed_lbls
-		var use_deferred_lbl: bool = g.vector_vfx != null and g.vector_vfx.label_overlay_canvas != null and bool(g.vector_vfx.label_overlay_canvas.visible)
 		if not use_deferred_lbl:
 			_paint_ship_labels(g, _deferred_labels, _deferred_placed, font, px)
 			if not _hovered_cluster.is_empty():
 				_paint_cluster_hover_card(g, _hovered_cluster, font)
+	if not use_deferred_lbl and GameSettingsType.show_zoom_meter():
+		_paint_zoom_meter(g, font, map_h)
 	var use_gpu_sw: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	for fx_sh in (g.shimmer_effects as Array):
 		var fx: Dictionary = fx_sh
@@ -1318,6 +1323,8 @@ func draw_deferred_ship_labels(canvas: CanvasItem) -> void:
 		_paint_ship_labels(canvas, _deferred_labels, _deferred_placed, _deferred_font, _deferred_px)
 	if not _hovered_cluster.is_empty():
 		_paint_cluster_hover_card(canvas, _hovered_cluster, _deferred_font)
+	if GameSettingsType.show_zoom_meter():
+		_paint_zoom_meter(canvas, _deferred_font, _deferred_map_h)
 
 
 func _paint_ship_labels(canvas: CanvasItem, frame_lbls: Array, placed_lbls: Dictionary, font: Font, px: float) -> void:
@@ -1824,6 +1831,83 @@ func _paint_cluster_hover_card(canvas: CanvasItem, cl: Dictionary, font: Font) -
 	for li in range(lines.size()):
 		var lcol: Color = col if li == 0 else (Color(0.68, 0.76, 0.86, 0.88) if li == lines.size() - 1 else Color(0.90, 0.94, 0.98, 0.96))
 		canvas.draw_string(font, Vector2(bx + 9.0, by + 17.0 + float(li) * line_h), lines[li], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lcol)
+
+
+func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
+	# Build 385: Toggleable left-side 0-100 tactical zoom gauge with LOD threshold marks & live camera needle.
+	if map_h < 220.0:
+		return
+	var panel_x: float = 14.0
+	var panel_w: float = 74.0
+	var track_h: float = clampf((map_h - 140.0) * 0.54, 150.0, 260.0)
+	var panel_h: float = track_h + 48.0
+	var top_bound: float = 56.0
+	var avail_h: float = maxf(panel_h, map_h - top_bound - 16.0)
+	var panel_y: float = top_bound + (avail_h - panel_h) * 0.5
+	var panel_rect := Rect2(panel_x, panel_y, panel_w, panel_h)
+	canvas.draw_rect(panel_rect, Color(0.03, 0.05, 0.09, 0.86), true)
+	canvas.draw_rect(panel_rect, Color(0.32, 0.54, 0.78, 0.55), false, 1.0)
+	# Title
+	canvas.draw_string(font, Vector2(panel_x + 19.0, panel_y + 14.0), "ZOOM", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.88, 0.98, 0.92))
+	var rail_x: float = panel_x + 25.0
+	var rail_w: float = 5.0
+	var rail_top: float = panel_y + 24.0
+	var rail_bot: float = rail_top + track_h
+	# Rail background
+	canvas.draw_rect(Rect2(rail_x, rail_top, rail_w, track_h), Color(0.10, 0.14, 0.22, 0.95), true)
+	# Color-coded LOD zones along the 0..100 vertical rail (0 = bottom, 100 = top)
+	var y_icn: float = rail_bot - (TacticalLodClusterType.ENTER_ICONS_METER / 100.0) * track_h
+	var y_grp: float = rail_bot - (TacticalLodClusterType.ENTER_GROUPS_METER / 100.0) * track_h
+	# Models zone (ICN..100): emerald/teal
+	canvas.draw_rect(Rect2(rail_x, rail_top, rail_w, maxf(1.0, y_icn - rail_top)), Color(0.24, 0.78, 0.56, 0.72), true)
+	# Icons zone (GRP..ICN): cyan
+	canvas.draw_rect(Rect2(rail_x, y_icn, rail_w, maxf(1.0, y_grp - y_icn)), Color(0.26, 0.78, 0.98, 0.85), true)
+	# Groups zone (0..GRP): amber/gold
+	canvas.draw_rect(Rect2(rail_x, y_grp, rail_w, maxf(1.0, rail_bot - y_grp)), Color(0.95, 0.66, 0.24, 0.88), true)
+	canvas.draw_rect(Rect2(rail_x, rail_top, rail_w, track_h), Color(0.45, 0.62, 0.80, 0.50), false, 1.0)
+	# Scale ticks every 10 on the left side of the rail (100, 50, 0 labeled)
+	for step in range(0, 101, 10):
+		var ty: float = rail_bot - (float(step) / 100.0) * track_h
+		var is_major: bool = (step == 0 or step == 50 or step == 100)
+		var tick_len: float = 5.0 if is_major else 3.0
+		var tcol: Color = Color(0.70, 0.80, 0.92, 0.78) if is_major else Color(0.48, 0.58, 0.70, 0.52)
+		canvas.draw_line(Vector2(rail_x - tick_len, ty), Vector2(rail_x, ty), tcol, 1.0, true)
+		if is_major:
+			var lbl_s: String = str(step)
+			var lbl_x: float = panel_x + (3.0 if step == 100 else (7.0 if step == 50 else 12.0))
+			canvas.draw_string(font, Vector2(lbl_x, ty + 3.0), lbl_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.68, 0.78, 0.88, 0.82))
+	# Horizontal threshold tick marks & labels for Icons (ICN) and Groups (GRP)
+	var icn_col := Color(0.38, 0.90, 1.0, 0.96)
+	canvas.draw_line(Vector2(rail_x - 2.0, y_icn), Vector2(rail_x + rail_w + 6.0, y_icn), icn_col, 1.6, true)
+	canvas.draw_string(font, Vector2(rail_x + rail_w + 8.0, y_icn + 3.0), "ICN %d" % int(round(TacticalLodClusterType.ENTER_ICONS_METER)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, icn_col)
+	var grp_col := Color(1.0, 0.76, 0.32, 0.96)
+	canvas.draw_line(Vector2(rail_x - 2.0, y_grp), Vector2(rail_x + rail_w + 6.0, y_grp), grp_col, 1.6, true)
+	canvas.draw_string(font, Vector2(rail_x + rail_w + 8.0, y_grp + 3.0), "GRP %d" % int(round(TacticalLodClusterType.ENTER_GROUPS_METER)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, grp_col)
+	# Live camera zoom position horizontal tick + pointer
+	var cur_m: float = clampf(_zoom_meter_val, 0.0, 100.0)
+	var cur_y: float = rail_bot - (cur_m / 100.0) * track_h
+	var needle_col: Color = Color(0.45, 0.96, 0.72, 1.0)
+	var tier_tag: String = "3D"
+	if _lod_tier == TacticalLodClusterType.TIER_ICONS:
+		needle_col = Color(0.45, 0.92, 1.0, 1.0)
+		tier_tag = "ICN"
+	elif _lod_tier >= TacticalLodClusterType.TIER_CLUSTERS:
+		needle_col = Color(1.0, 0.80, 0.34, 1.0)
+		tier_tag = "GRP"
+	# Subtle dark halo behind needle for contrast over threshold lines
+	canvas.draw_line(Vector2(rail_x - 6.0, cur_y), Vector2(rail_x + rail_w + 8.0, cur_y), Color(0.02, 0.03, 0.06, 0.92), 4.0, true)
+	canvas.draw_line(Vector2(rail_x - 5.0, cur_y), Vector2(rail_x + rail_w + 7.0, cur_y), Color(0.98, 0.99, 1.0, 0.98), 2.0, true)
+	var ptr_tip := Vector2(rail_x + rail_w + 1.0, cur_y)
+	var ptr_pts := PackedVector2Array([
+		ptr_tip,
+		Vector2(rail_x + rail_w + 7.0, cur_y - 3.5),
+		Vector2(rail_x + rail_w + 7.0, cur_y + 3.5),
+	])
+	canvas.draw_colored_polygon(ptr_pts, needle_col)
+	# Bottom numeric + active tier readout
+	var readout: String = "%02d · %s" % [int(round(cur_m)), tier_tag]
+	var r_w: float = font.get_string_size(readout, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+	canvas.draw_string(font, Vector2(panel_x + (panel_w - r_w) * 0.5, panel_y + panel_h - 7.0), readout, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, needle_col)
 
 
 func _draw_curved_dashed_arc(a: Vector2, b: Vector2, bend: float, col: Color, width: float = 1.35, steps: int = 16) -> void:
@@ -2977,7 +3061,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var half_len: float = float(g._ship_half_length(tons, ship_scale))
 	var is_q_disg: bool = QShipOpsType.is_disguised(s)
 	var fac_str: String = str(g._side_faction(is_host))
-	var use_zoom_lod: bool = TacticalLodClusterType.should_draw_individual_icon(l_px, half_len, _lod_tier)
+	var use_zoom_lod: bool = TacticalLodClusterType.should_draw_individual_icon(_lod_tier)
 	if use_zoom_lod:
 		_draw_tactical_lod_icon(s, tons, sc, use_facing, col, cad_hull_frac)
 	elif use_sprite:

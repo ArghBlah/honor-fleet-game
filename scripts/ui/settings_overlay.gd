@@ -74,6 +74,7 @@ var chatter_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
 var chatter_subtitles_check: CheckBox
+var zoom_meter_check: CheckBox
 var _music_mgr: MusicManagerType = null
 var _music_hdr_lbl: Label
 var _np_card: MilspecPanelType
@@ -422,6 +423,20 @@ func _build_ui() -> void:
 		)
 		backdrop_row.add_child(bbtn)
 		backdrop_intensity_btns[bi_id] = bbtn
+
+	var zm_row := HBoxContainer.new()
+	zm_row.add_theme_constant_override("separation", 8)
+	_display_page.add_child(zm_row)
+	zoom_meter_check = CheckBox.new()
+	zoom_meter_check.text = "Show Tactical Zoom Meter (0–100 scale with Icons/Groups threshold marks)"
+	zoom_meter_check.tooltip_text = "Displays a compact vertical 0–100 zoom gauge on the left side of the tactical map showing camera zoom and LOD icon/group transition points."
+	zoom_meter_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_show_zoom_meter(pressed, true)
+		map_preset_changed.emit(GameSettingsType.map_preset())
+	)
+	zm_row.add_child(zoom_meter_check)
 
 	var cb_row := HBoxContainer.new()
 	cb_row.add_theme_constant_override("separation", 6)
@@ -927,6 +942,7 @@ func _build_ui() -> void:
 		var def_cb: String = GameSettingsType.set_colorblind_mode(GameSettingsType.DEFAULT_COLORBLIND_MODE, false)
 		GameSettingsType.reset_hotkeys(false)
 		GameSettingsType.reset_auto_pause(false)
+		GameSettingsType.set_show_zoom_meter(GameSettingsType.DEFAULT_SHOW_ZOOM_METER, false)
 		var def_tfm: String = GameSettingsType.set_tactical_flow_mode(GameSettingsType.DEFAULT_TACTICAL_FLOW_MODE, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		audio_volumes_changed.emit()
@@ -1494,6 +1510,8 @@ func refresh() -> void:
 		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
 	if chatter_subtitles_check != null:
 		chatter_subtitles_check.set_pressed_no_signal(GameSettingsType.radio_subtitles_enabled())
+	if zoom_meter_check != null:
+		zoom_meter_check.set_pressed_no_signal(GameSettingsType.show_zoom_meter())
 	var cur_sm: String = GameSettingsType.ship_render_mode()
 	for smid in ship_mode_btns.keys():
 		var sb: Button = ship_mode_btns[smid]

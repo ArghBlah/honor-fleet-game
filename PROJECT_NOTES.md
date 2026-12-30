@@ -5,7 +5,16 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 384 (**Build 384: 3-Tier Graduated Tactical Icon LOD & Hybrid Formation Clustering**; `BUILD_LABEL` in `scripts/playtest.gd` reads `384`).
+- Latest build: 385 (**Build 385: Tactical LOD Hotfix, Later Model→Icon Thresholds & Toggleable 0–100 Zoom Meter**; `BUILD_LABEL` in `scripts/playtest.gd` reads `385`).
+
+### Build 385 — Tactical LOD Hotfix, Later Model→Icon Thresholds & Toggleable 0–100 Zoom Meter
+- **Hotfix & Unified 0–100 Logarithmic LOD Scale (`scripts/ui/tactical_map_draw_ops.gd`, `scripts/ui/tactical_lod_cluster.gd`):**
+  - Fixed runtime crash (`Invalid call. Nonexistent function '_hull_integrity'`) by switching cluster hull-fraction reads to `g._health_fraction(...)`.
+  - Moved 3-tier LOD graduation onto a unified `0–100` logarithmic zoom scale (`ZOOM_MIN=0.03` → `0`, `ZOOM_MAX=240.0` → `100`, default battle start `zoom=1.0` → `~39`), pushing the model→icon switch later in the zoom-out (`ICN 28` / exit `30`, `GRP 16` / exit `18`, tight-overlap clustering below `24`).
+- **Toggleable Left-Side Tactical Zoom Meter (`scripts/ui/tactical_map_draw_ops.gd`, `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`):**
+  - Added a vertical `0–100` CIC Zoom Meter on the left edge of the tactical map showing color-coded LOD zones, horizontal `ICN 28` and `GRP 16` threshold markers, a live horizontal camera tick + pointer, and a live numeric/tier readout (`39 · 3D`, `24 · ICN`, `12 · GRP`).
+  - Added persistent `Show Tactical Zoom Meter` checkbox in Settings → Display (`show_zoom_meter`, default `true` for tuning).
+  - Updated `_test_build_384_tactical_lod_clustering()` to verify the 0–100 zoom meter math, hysteresis, and settings toggle (`790/790` headless tests passing).
 
 ### Build 384 — 3-Tier Graduated Tactical Icon LOD & Hybrid Formation Clustering
 - **3-Tier Zoom LOD & Hybrid Clustering (`scripts/ui/tactical_lod_cluster.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/playtest.gd`, `scripts/ui/tactical_input_ops.gd`):**
