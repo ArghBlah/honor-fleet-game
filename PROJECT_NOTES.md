@@ -5,7 +5,19 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 389 (**Build 389: Settings Stinger Audition/Toggle & +50% Larger Tactical Icons**; `BUILD_LABEL` in `scripts/playtest.gd` reads `389`).
+- Latest build: 390 (**Build 390: Real-Instrument Orchestral MP3 Battle Stingers**; `BUILD_LABEL` in `scripts/playtest.gd` reads `390`).
+
+### Build 390 — Real-Instrument Orchestral MP3 Battle Stingers
+- **Real-Instrument Orchestral Stingers (`assets/audio/stingers/*.mp3` [7 NEW], `scripts/audio/music_stingers.gd`, `scripts/audio/music_manager.gd`, `scripts/ui/settings_overlay.gd`):**
+  - Replaced the Build 387 procedural synth stingers with 7 real-instrument orchestral MP3 tracks loaded directly from `res://assets/audio/stingers/` via `FileAccess.get_file_as_bytes()` (`AudioStreamMP3`):
+	- `first_salvo.mp3` (*Authoritative Salvo*, `6.59s`)
+	- `capital_loss_friendly_1.mp3` (*The Final Decree*, `7.66s`) & `capital_loss_friendly_2.mp3` (*Flagship Lost*, trimmed to `0–10.03s` with `1.0s` fade-out) — alternating round-robin via `_variant_cursor` on every trigger or Settings audition
+	- `capital_loss_hostile.mp3` (*Victory Fanfare*, `6.46s`)
+	- `enemy_surrender.mp3` (*A Dignified Resolve*, `6.84s`)
+	- `battle_victory.mp3` (*Naval Triumph*, `6.84s`)
+	- `battle_defeat.mp3` (*Weight of the Fall*, `5.62s`)
+  - Updated `MusicManager.play_stinger()` to play `AudioStream` (`AudioStreamMP3`) and dynamically match music-bed duck duration to each stinger's actual length (`clampf(stream.get_length() - 0.8, 3.0, 9.5)`).
+  - Updated the Settings → Audio `Battle Stingers` tooltip and expanded `_test_build_387_adaptive_music_and_stingers()` to validate all 6 stingers, `AudioStreamMP3` payload sizes, and `capital_loss_friendly` 2-variant alternation (`793/793` headless tests passing).
 
 ### Build 389 — Settings Stinger Audition/Toggle & +50% Larger Tactical Icons
 - **Battle Stingers Audition & Toggle (`scripts/ui/settings_overlay.gd`, `scripts/ui/game_settings.gd`, `scripts/audio/music_manager.gd`):**

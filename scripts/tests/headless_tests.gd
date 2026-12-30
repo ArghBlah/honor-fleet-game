@@ -4317,14 +4317,17 @@ func _test_build_387_adaptive_music_and_stingers() -> void:
 	_check(b_stalk == "battle_stalk" and b_eng == "battle_engaged" and b_clim == "battle_climax" and x_peace == "4x_peace" and x_tens == "4x_tension" and x_somb == "4x_somber",
 		"Build 387 Adaptive Music: battle and 4X sub-state resolvers transition cleanly")
 
-	# 3. Verify all 6 procedural orchestral stingers synthesize valid 16-bit PCM AudioStreamWAVs & enforce cooldown
+	# 3. Verify all 6 symphonic orchestral MP3 stingers load cleanly, alternate variants & enforce cooldown
 	var st = StingersType.new()
-	var all_wav_ok: bool = true
+	var all_mp3_ok: bool = true
 	for k in StingersType.STINGER_KINDS:
-		var w: AudioStreamWAV = st.get_stream(k)
-		if w == null or w.data.size() < 44100:
-			all_wav_ok = false
+		var s_mp3: AudioStream = st.get_stream(k)
+		if not (s_mp3 is AudioStreamMP3) or (s_mp3 as AudioStreamMP3).data.size() < 32768:
+			all_mp3_ok = false
 			break
+	var fl_a: AudioStream = st.get_stream("capital_loss_friendly")
+	var fl_b: AudioStream = st.get_stream("capital_loss_friendly")
+	var fl_variants_ok: bool = (st.variant_count("capital_loss_friendly") == 2 and fl_a != null and fl_b != null and fl_a != fl_b)
 	var first_fire: bool = mm.play_stinger("first_salvo")
 	var dup_blocked: bool = not mm.play_stinger("first_salvo")
 	var audition_ok: bool = mm.play_stinger("first_salvo", 1.0, true)
@@ -4335,8 +4338,8 @@ func _test_build_387_adaptive_music_and_stingers() -> void:
 	var muted_blocked: bool = not mm.play_stinger("battle_victory")
 	var muted_audition_ok: bool = mm.play_stinger("battle_victory", 1.0, true)
 	SettingsType.set_music_stingers_enabled(prev_st, false)
-	_check(all_wav_ok and first_fire and dup_blocked and audition_ok and cap_fire and muted_blocked and muted_audition_ok,
-		"Build 387/389 Adaptive Music: all 6 stingers synthesize cleanly, respect toggle/cooldowns, and audition on demand")
+	_check(all_mp3_ok and fl_variants_ok and first_fire and dup_blocked and audition_ok and cap_fire and muted_blocked and muted_audition_ok,
+		"Build 387/389/390 Adaptive Music: all 7 orchestral MP3 stingers load cleanly, alternate variants, respect toggle/cooldowns, and audition on demand")
 
 
 

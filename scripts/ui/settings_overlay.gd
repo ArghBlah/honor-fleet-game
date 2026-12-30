@@ -577,7 +577,7 @@ func _build_ui() -> void:
 	music_stingers_check = CheckBox.new()
 	music_stingers_check.text = "Battle Stingers"
 	music_stingers_check.add_theme_font_size_override("font_size", 11)
-	music_stingers_check.tooltip_text = "Play procedural orchestral brass/timpani stingers on major battle events."
+	music_stingers_check.tooltip_text = "Play symphonic orchestral stingers on major battle events (Friendly Cap Loss alternates between 2 variants)."
 	music_stingers_check.toggled.connect(func(on: bool) -> void:
 		if updating_ui:
 			return

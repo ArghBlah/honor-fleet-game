@@ -491,7 +491,7 @@ func sync_volume_from_settings() -> void:
 	_apply_deck_db(_deck_b, _deck_b_gain)
 
 
-# Build 387/389: Trigger a procedural orchestral brass/timpani stinger with automatic music-bed ducking.
+# Build 387/389/390: Trigger a real-instrument orchestral MP3 stinger with automatic music-bed ducking.
 func play_stinger(kind: String, intensity: float = 1.0, force_audition: bool = false) -> bool:
 	if not (kind in MusicStingersType.STINGER_KINDS):
 		return false
@@ -503,21 +503,25 @@ func play_stinger(kind: String, intensity: float = 1.0, force_audition: bool = f
 		return false
 	if not force_audition:
 		_stinger_cooldowns[kind] = now_ms
-	_duck_hold_sec = maxf(_duck_hold_sec, MusicStingersType.duck_duration_for(kind))
+	if _stingers == null:
+		_stingers = MusicStingersType.new()
+	var stream: AudioStream = _stingers.get_stream(kind)
+	if stream == null:
+		return false
+	var duck_s: float = MusicStingersType.duck_duration_for(kind)
+	var slen: float = stream.get_length()
+	if slen > 0.5:
+		duck_s = clampf(slen - 0.8, 3.0, 9.5)
+	_duck_hold_sec = maxf(_duck_hold_sec, duck_s)
 	if _stinger_player == null or DisplayServer.get_name() == "headless":
 		return true
 	var music_vol: float = GameSettingsType.effective_music_volume()
 	if not force_audition and music_vol <= 0.001:
 		return false
 	var eff_vol: float = music_vol if music_vol > 0.001 else 0.65
-	if _stingers == null:
-		_stingers = MusicStingersType.new()
-	var wav: AudioStreamWAV = _stingers.get_stream(kind)
-	if wav == null:
-		return false
 	var gain: float = clampf(eff_vol * MusicStingersType.base_gain_for(kind) * clampf(intensity, 0.5, 1.25), 0.0, 1.0)
 	_stinger_player.stop()
-	_stinger_player.stream = wav
+	_stinger_player.stream = stream
 	_stinger_player.volume_db = linear_to_db(maxf(0.001, gain))
 	_stinger_player.play(0.0)
 	return true
