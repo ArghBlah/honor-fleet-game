@@ -13,8 +13,11 @@ const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 
 const MAX_STAGED_OPS := 2
+const COURIER_IN_SYSTEM_SPEED := 135.0
+const COURIER_DOCK_RADIUS := 14.0
 const QUEST_DEADLINE_DAYS := 55.0
 const RECON_LOITER_TARGET_DAYS := 5.0
 const RECON_BEACON_COST_CR := 90
@@ -1326,6 +1329,10 @@ static func sanitize_state(state, d: Dictionary) -> void:
 				cr_d["world_pos"] = Vector2(float(wpd.get("x", 0.0)), float(wpd.get("y", 0.0)))
 			elif typeof(wp_raw) != TYPE_VECTOR2:
 				cr_d["world_pos"] = Vector2.ZERO
+			var sp_raw = cr_d.get("sys_pos", null)
+			if typeof(sp_raw) == TYPE_DICTIONARY:
+				var spd_c: Dictionary = sp_raw
+				cr_d["sys_pos"] = Vector2(float(spd_c.get("x", 0.0)), float(spd_c.get("y", 0.0)))
 	for ro_v in (o["pending_radio_orders"] as Array):
 		if typeof(ro_v) == TYPE_DICTIONARY:
 			var ro_d: Dictionary = ro_v
@@ -1366,9 +1373,10 @@ static func serialize_oni(raw_oni: Dictionary) -> Dictionary:
 			for item_v in arr:
 				if typeof(item_v) == TYPE_DICTIONARY:
 					var idict: Dictionary = item_v
-					if idict.has("world_pos") and typeof(idict["world_pos"]) == TYPE_VECTOR2:
-						var wp := Vector2(idict["world_pos"])
-						idict["world_pos"] = {"x": wp.x, "y": wp.y}
+					for vk in ["world_pos", "sys_pos"]:
+						if idict.has(vk) and typeof(idict[vk]) == TYPE_VECTOR2:
+							var wp := Vector2(idict[vk])
+							idict[vk] = {"x": wp.x, "y": wp.y}
 	return out
 
 
@@ -1796,6 +1804,27 @@ static func attack_courier(state, attacker_fleet_id: String, courier_id: String,
 	return {"ok": true, "captured": false, "msg": msg_k}
 
 
+static func _courier_spawn_pos(state, item: Dictionary, arr_sys_id: String, from_sys_id: String) -> Vector2:
+	var orrery: Dictionary = SystemOrreryDataType.build_system_orrery(state, arr_sys_id)
+	if orrery.is_empty():
+		return Vector2.ZERO
+	var hl_r: float = float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	if from_sys_id != "" and from_sys_id != arr_sys_id:
+		var entry_ang: float = float(abs(hash(str(item.get("id", arr_sys_id)))) % 360) * (PI / 180.0)
+		for ex_v in (orrery.get("hyper_exits", []) as Array):
+			var ex: Dictionary = ex_v as Dictionary
+			if str(ex.get("to_id", "")) == from_sys_id:
+				entry_ang = float(ex.get("angle", entry_ang))
+				break
+		return Vector2.from_angle(entry_ang - 0.06) * (hl_r - 8.0)
+	for inst_v in (orrery.get("installations", []) as Array):
+		var inst: Dictionary = inst_v as Dictionary
+		var ik: String = str(inst.get("kind", ""))
+		if ik == "depot" or ik == "shipyard":
+			return Vector2(inst.get("pos", Vector2.ZERO))
+	return Vector2(float(orrery.get("primary_orbit_r", 120.0)), 0.0)
+
+
 static func step_courier_dispatches(state, dt_days: float) -> void:
 	if dt_days <= 0.0:
 		return
@@ -1806,25 +1835,29 @@ static func step_courier_dispatches(state, dt_days: float) -> void:
 		var c_fac: String = str(item.get("faction", state.player_faction))
 		var cur_sid: String = str(item.get("cur_sys_id", ""))
 		var nxt_sid: String = str(item.get("next_sys_id", cur_sid))
-		var leg_d: float = maxf(0.25, float(item.get("leg_days", 1.0)))
-		var prog: float = float(item.get("leg_progress", 0.0)) + dt_days / leg_d
-		if prog >= 1.0:
-			cur_sid = nxt_sid
-			item["cur_sys_id"] = cur_sid
-			var c_path: Array = item.get("courier_path", []) as Array
-			if not c_path.is_empty():
-				nxt_sid = str(c_path.pop_front())
-				item["next_sys_id"] = nxt_sid
-				prog = maxf(0.0, prog - 1.0)
-			else:
-				nxt_sid = cur_sid
-				item["next_sys_id"] = nxt_sid
-				prog = 1.0
-		item["leg_progress"] = clampf(prog, 0.0, 1.0)
-		if state.systems.has(cur_sid) and state.systems.has(nxt_sid):
-			var p0: Vector2 = Vector2((state.systems[cur_sid] as Dictionary)["pos"])
-			var p1: Vector2 = Vector2((state.systems[nxt_sid] as Dictionary)["pos"])
-			item["world_pos"] = p0.lerp(p1, clampf(prog, 0.0, 1.0))
+		var fleet_id: String = str(item.get("fleet_id", ""))
+		if not bool(item.get("in_system_approach", false)):
+			var leg_d: float = maxf(0.25, float(item.get("leg_days", 1.0)))
+			var prog: float = float(item.get("leg_progress", 0.0)) + dt_days / leg_d
+			if prog >= 1.0:
+				if cur_sid != nxt_sid:
+					item["prev_sys_id"] = cur_sid
+				cur_sid = nxt_sid
+				item["cur_sys_id"] = cur_sid
+				var c_path: Array = item.get("courier_path", []) as Array
+				if not c_path.is_empty():
+					nxt_sid = str(c_path.pop_front())
+					item["next_sys_id"] = nxt_sid
+					prog = maxf(0.0, prog - 1.0)
+				else:
+					nxt_sid = cur_sid
+					item["next_sys_id"] = nxt_sid
+					prog = 1.0
+			item["leg_progress"] = clampf(prog, 0.0, 1.0)
+			if state.systems.has(cur_sid) and state.systems.has(nxt_sid):
+				var p0: Vector2 = Vector2((state.systems[cur_sid] as Dictionary)["pos"])
+				var p1: Vector2 = Vector2((state.systems[nxt_sid] as Dictionary)["pos"])
+				item["world_pos"] = p0.lerp(p1, clampf(prog, 0.0, 1.0))
 		# AI hostile fleet interception check in cur_sid (if no friendly escort present)
 		if cur_sid != "" and state.systems.has(cur_sid):
 			var has_escort: bool = false
@@ -1839,12 +1872,61 @@ static func step_courier_dispatches(state, dt_days: float) -> void:
 			if hunter_id != "" and not has_escort and state.rng.randf() < 0.25 * dt_days:
 				attack_courier(state, hunter_id, str(item.get("id", "")), state.rng.randf() < 0.45)
 				continue
-		var rem: float = float(item.get("days_left", 0.0)) - dt_days
-		item["days_left"] = rem
-		if rem > 0.0:
-			continue
+		if not bool(item.get("in_system_approach", false)):
+			var rem: float = float(item.get("days_left", 0.0)) - dt_days
+			item["days_left"] = rem
+			var legs_done: bool = (cur_sid == nxt_sid) and (item.get("courier_path", []) as Array).is_empty()
+			if rem > 0.0 or not legs_done:
+				continue
+			if not state.fleets.has(fleet_id):
+				arr.remove_at(i)
+				continue
+			# Build 391: Transition to physical in-system approach to rendezvous with target fleet
+			var flt_chk: Dictionary = state.fleets[fleet_id]
+			var flt_now_sid: String = str(flt_chk["transit_to"]) if str(flt_chk.get("transit_to", "")) != "" else str(flt_chk.get("system_id", ""))
+			if flt_now_sid != "" and flt_now_sid != cur_sid and state.systems.has(flt_now_sid):
+				var chase_p: Array = state.shortest_path(cur_sid, flt_now_sid, c_fac)
+				if not chase_p.is_empty():
+					item["next_sys_id"] = str(chase_p.pop_front())
+					item["courier_path"] = chase_p
+					item["target_sys_id"] = flt_now_sid
+					item["leg_progress"] = 0.0
+					item["days_left"] = maxf(0.5, float(chase_p.size() + 1) * float(item.get("leg_days", 0.8)))
+					continue
+			item["in_system_approach"] = true
+			var sp_init: Vector2 = _courier_spawn_pos(state, item, cur_sid, str(item.get("prev_sys_id", "")))
+			item["sys_pos"] = sp_init
+			var flt_p0: Vector2 = flt_chk["sys_pos"] as Vector2 if typeof(flt_chk.get("sys_pos", null)) == TYPE_VECTOR2 else Vector2.ZERO
+			var d0: float = sp_init.distance_to(flt_p0)
+			item["days_left"] = maxf(0.0, d0 / COURIER_IN_SYSTEM_SPEED)
+			if d0 > COURIER_DOCK_RADIUS:
+				continue
+		else:
+			if not state.fleets.has(fleet_id):
+				arr.remove_at(i)
+				continue
+			var flt_app: Dictionary = state.fleets[fleet_id]
+			var flt_app_sid: String = str(flt_app["transit_to"]) if str(flt_app.get("transit_to", "")) != "" else str(flt_app.get("system_id", ""))
+			if flt_app_sid != "" and flt_app_sid != cur_sid and state.systems.has(flt_app_sid):
+				var chase_p2: Array = state.shortest_path(cur_sid, flt_app_sid, c_fac)
+				if not chase_p2.is_empty():
+					item["in_system_approach"] = false
+					item.erase("sys_pos")
+					item["next_sys_id"] = str(chase_p2.pop_front())
+					item["courier_path"] = chase_p2
+					item["target_sys_id"] = flt_app_sid
+					item["leg_progress"] = 0.0
+					item["days_left"] = maxf(0.5, float(chase_p2.size() + 1) * float(item.get("leg_days", 0.8)))
+					continue
+			var flt_pos: Vector2 = flt_app["sys_pos"] as Vector2 if typeof(flt_app.get("sys_pos", null)) == TYPE_VECTOR2 else Vector2.ZERO
+			var cur_sp: Vector2 = item["sys_pos"] as Vector2 if typeof(item.get("sys_pos", null)) == TYPE_VECTOR2 else flt_pos
+			var next_sp: Vector2 = cur_sp.move_toward(flt_pos, COURIER_IN_SYSTEM_SPEED * dt_days)
+			item["sys_pos"] = next_sp
+			var rem_dist: float = next_sp.distance_to(flt_pos)
+			item["days_left"] = maxf(0.0, rem_dist / COURIER_IN_SYSTEM_SPEED)
+			if rem_dist > COURIER_DOCK_RADIUS:
+				continue
 		arr.remove_at(i)
-		var fleet_id: String = str(item.get("fleet_id", ""))
 		if not state.fleets.has(fleet_id):
 			continue
 		var flt: Dictionary = state.fleets[fleet_id]

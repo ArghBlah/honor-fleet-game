@@ -5,7 +5,16 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 390 (**Build 390: Real-Instrument Orchestral MP3 Battle Stingers**; `BUILD_LABEL` in `scripts/playtest.gd` reads `390`).
+- Latest build: 391 (**Build 391: Randomized Music Shuffle-Bag & Physical In-System Courier/Delivery Docking**; `BUILD_LABEL` in `scripts/playtest.gd` reads `391`).
+
+### Build 391 — Randomized Music Shuffle-Bag & Physical In-System Courier/Delivery Docking
+- **Music Shuffle-Bag Randomization (`scripts/audio/music_manager.gd`, `scripts/ui/game_settings.gd`):**
+  - Replaced deterministic index-0 starting track selection with a Fisher-Yates shuffle bag (`_pick_shuffled_track`) keyed by context/sub-state (`intro`, `4x:<substate>`, `battle:<substate>`) across Intro, 4X, and Battle views.
+  - Persisted last-played track IDs per pool in `GameSettings` (`music_last_tracks`) so fresh launches and screen transitions never repeat the previous opening track back-to-back, and every track in a pool plays once before the bag refills.
+- **Physical In-System Courier & Delivery Docking (`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/oni_system.gd`, `scripts/strategic/system_orrery_data.gd`, `scripts/strategic/strategic_state.gd`):**
+  - Arriving supply convoys, PAX shuttles, polity deliveries, and ONI messenger boats no longer resolve instantaneously upon entering their destination star system.
+  - On completing the final hyper-lane or wormhole leg, convoys enter `"approaching"` (`_begin_in_system_approach`) and ONI messenger boats enter `in_system_approach = true`, spawning at the Wormhole node or Hyper-Limit entry bearing and physically flying across the system (`IN_SYSTEM_BASE_SPEED := 96.0`, `COURIER_IN_SYSTEM_SPEED := 135.0`) to dock within `14.0` units of their destination station, planet, or live target fleet (re-routing to pursue if a target fleet jumps away, remaining interceptable in system, rendering at live `sys_pos` in the Orrery, and persisting cleanly across save/load).
+- **Verification (`scripts/tests/headless_tests.gd`):** Added `_test_build_391_music_shuffle_and_courier_docking()` and updated legacy instant-delivery convoy/PAX test steps to allow the physical in-system docking leg (`800/800` headless tests passing).
 
 ### Build 390 — Real-Instrument Orchestral MP3 Battle Stingers
 - **Real-Instrument Orchestral Stingers (`assets/audio/stingers/*.mp3` [7 NEW], `scripts/audio/music_stingers.gd`, `scripts/audio/music_manager.gd`, `scripts/ui/settings_overlay.gd`):**

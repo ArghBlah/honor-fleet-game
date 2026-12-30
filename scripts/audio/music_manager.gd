@@ -77,6 +77,7 @@ var _fade_in_only: bool = false
 var _deck_a_gain: float = 0.0
 var _deck_b_gain: float = 0.0
 var _history: Array[String] = []
+var _shuffle_bags: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -552,6 +553,57 @@ func _eligible_pool(ctx: String, substate: String = "") -> Array[Dictionary]:
 	return pool
 
 
+func _bag_key(ctx: String, substate: String = "") -> String:
+	if GameSettingsType.music_context_mode() != "auto" or ctx == "":
+		return "all"
+	if substate != "":
+		return "%s::%s" % [ctx, substate]
+	return ctx
+
+
+# Build 391: Shuffle-bag selector with guaranteed anti-repeat across launches, context switches, and loops.
+func _pick_shuffled_track(pool: Array[Dictionary], bag_key: String, avoid_id: String = "") -> Dictionary:
+	if pool.is_empty():
+		return {}
+	if pool.size() == 1:
+		return pool[0]
+	var pool_by_id: Dictionary = {}
+	var pool_ids: Array[String] = []
+	for tr_d in pool:
+		var tid: String = str(tr_d["id"])
+		pool_by_id[tid] = tr_d
+		pool_ids.append(tid)
+	var eff_avoid: String = avoid_id if avoid_id != "" else GameSettingsType.music_last_track(bag_key)
+	if eff_avoid == "" and bag_key.find("::") > 0:
+		eff_avoid = GameSettingsType.music_last_track(bag_key.get_slice("::", 0))
+	var bag: Array = _shuffle_bags.get(bag_key, []) as Array
+	var clean_bag: Array = []
+	for raw_id in bag:
+		var sid: String = str(raw_id)
+		if pool_by_id.has(sid):
+			clean_bag.append(sid)
+	if clean_bag.is_empty():
+		clean_bag = pool_ids.duplicate()
+		for i in range(clean_bag.size() - 1, 0, -1):
+			var j: int = _rng.randi_range(0, i)
+			var tmp: Variant = clean_bag[i]
+			clean_bag[i] = clean_bag[j]
+			clean_bag[j] = tmp
+		if clean_bag.size() >= 2 and eff_avoid != "" and str(clean_bag[0]) == eff_avoid:
+			var swap_i: int = _rng.randi_range(1, clean_bag.size() - 1)
+			var tmp2: Variant = clean_bag[0]
+			clean_bag[0] = clean_bag[swap_i]
+			clean_bag[swap_i] = tmp2
+	elif clean_bag.size() >= 2 and eff_avoid != "" and str(clean_bag[0]) == eff_avoid:
+		var swap_j: int = _rng.randi_range(1, clean_bag.size() - 1)
+		var tmp3: Variant = clean_bag[0]
+		clean_bag[0] = clean_bag[swap_j]
+		clean_bag[swap_j] = tmp3
+	var picked_id: String = str(clean_bag.pop_front())
+	_shuffle_bags[bag_key] = clean_bag
+	return pool_by_id.get(picked_id, pool[0]) as Dictionary
+
+
 func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = true) -> bool:
 	if tr_d.is_empty() or _deck_a == null or _deck_b == null:
 		return false
@@ -616,6 +668,14 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 		_apply_deck_db(_deck_b, _deck_b_gain)
 		new_p.play(0.0)
 
+	var persist_last: bool = (DisplayServer.get_name() != "headless")
+	var tr_ctx: String = str(tr_d.get("context", ""))
+	var tr_sub: String = str(tr_d.get("substate", ""))
+	if tr_ctx != "":
+		GameSettingsType.set_music_last_track(tr_ctx, tid, false)
+		if tr_sub != "":
+			GameSettingsType.set_music_last_track("%s::%s" % [tr_ctx, tr_sub], tid, false)
+	GameSettingsType.set_music_last_track("all", tid, persist_last)
 	track_changed.emit(current_track_info())
 	playback_state_changed.emit(is_playing())
 	return true
@@ -655,8 +715,8 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 			if was_empty or not already_matching:
 				var pool_c: Array[Dictionary] = _eligible_pool(active_context, active_substate)
 				if not pool_c.is_empty():
-					var pick_i: int = _rng.randi_range(0, pool_c.size() - 1)
-					_start_track(pool_c[pick_i], 0.8 if was_empty else CONTEXT_XFADE_SEC, not was_empty)
+					var pick_c: Dictionary = _pick_shuffled_track(pool_c, _bag_key(active_context, active_substate), _current_track_id)
+					_start_track(pick_c, 0.8 if was_empty else CONTEXT_XFADE_SEC, not was_empty)
 	elif active_substate != "" and active_substate != _current_substate and GameSettingsType.music_context_mode() == "auto" and not _manual_context_override and not _paused:
 		# Build 387: Anti-thrash sub-state crossfading (escalate faster, de-escalate patiently).
 		if active_substate == _pending_substate:
@@ -677,8 +737,8 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 			if str(cur_d2.get("substate", "")) != active_substate:
 				var pool_s: Array[Dictionary] = _eligible_pool(_current_context, active_substate)
 				if not pool_s.is_empty():
-					var pick_s: int = _rng.randi_range(0, pool_s.size() - 1)
-					_start_track(pool_s[pick_s], SUBSTATE_XFADE_SEC, true)
+					var pick_s: Dictionary = _pick_shuffled_track(pool_s, _bag_key(_current_context, active_substate), _current_track_id)
+					_start_track(pick_s, SUBSTATE_XFADE_SEC, true)
 			else:
 				track_changed.emit(current_track_info())
 	else:
@@ -722,7 +782,9 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 
 
 func _advance_auto(xfade_sec: float) -> void:
-	var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "", _current_substate if not _manual_context_override else "")
+	var eff_ctx: String = _current_context if not _manual_context_override else ""
+	var eff_sub: String = _current_substate if not _manual_context_override else ""
+	var pool: Array[Dictionary] = _eligible_pool(eff_ctx, eff_sub)
 	if pool.is_empty():
 		return
 	if GameSettingsType.music_repeat_one() or pool.size() == 1:
@@ -732,13 +794,8 @@ func _advance_auto(xfade_sec: float) -> void:
 			return
 		_start_track(pool[0], xfade_sec, false)
 		return
-	var idx: int = -1
-	for i in range(pool.size()):
-		if str(pool[i]["id"]) == _current_track_id:
-			idx = i
-			break
-	var next_i: int = (idx + 1) % pool.size() if idx >= 0 else 0
-	_start_track(pool[next_i], xfade_sec, true)
+	var pick_next: Dictionary = _pick_shuffled_track(pool, _bag_key(eff_ctx, eff_sub), _current_track_id)
+	_start_track(pick_next, xfade_sec, true)
 
 
 func toggle_play_pause() -> void:

@@ -178,6 +178,7 @@ func _initialize() -> void:
 	_test_build_383_3d_hull_breakup()
 	_test_build_384_tactical_lod_clustering()
 	_test_build_387_adaptive_music_and_stingers()
+	_test_build_391_music_shuffle_and_courier_docking()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1335,15 +1336,17 @@ func _test_build_110_settings_and_fleet_sync() -> void:
 	# Multi-fleet battle outcome syncs back to both fleets and wipes out enemy fleet
 	var f1_uid := str(((f1["ships"] as Array)[0] as Dictionary)["uid"])
 	var f3_uid := str(((f3["ships"] as Array)[0] as Dictionary)["uid"])
+	var h_id_110 := str(enc.get("hostile_fleet_id", "flt_14"))
+	var h_flt_110: Dictionary = st.fleets.get(h_id_110, pir_hancock)
 	var h_stat := {}
-	for psh in (pir_hancock["ships"] as Array):
+	for psh in (h_flt_110.get("ships", []) as Array):
 		h_stat[str((psh as Dictionary)["uid"])] = {"alive": false, "withdrawn": false, "hull_pct": 0.0, "mag_pct": 0.0, "cm_pct": 0.0}
 	var f_stat := {
 		f1_uid: {"alive": true, "withdrawn": false, "hull_pct": 75.0, "mag_pct": 55.0, "cm_pct": 60.0},
 		f3_uid: {"alive": true, "withdrawn": false, "hull_pct": 88.0, "mag_pct": 70.0, "cm_pct": 80.0},
 	}
 	st.apply_tactical_result(enc, {"outcome": "won", "friendly_status": f_stat, "hostile_status": h_stat})
-	_check(not st.fleets.has("flt_16"), "Build 110 FleetSync: enemy fleet destroyed in combined battle disappears from Star Map")
+	_check(not st.fleets.has(h_id_110), "Build 110 FleetSync: enemy fleet destroyed in combined battle disappears from Star Map")
 	_check(is_equal_approx(float(((f1["ships"] as Array)[0] as Dictionary)["hull_pct"]), 75.0) and is_equal_approx(float(((f3["ships"] as Array)[0] as Dictionary)["hull_pct"]), 88.0),
 		"Build 110 FleetSync: post-battle hull damage persists cleanly onto ships in both participating fleets")
 
@@ -1520,8 +1523,9 @@ func _test_build_112_living_galaxy_slice4() -> void:
 	st.step_days(6.05)
 	_check(str((st.convoys[c_id] as Dictionary)["status"]) == "transit" and str(esc_flt["transit_to"]) == str((st.convoys[c_id] as Dictionary)["transit_to"]),
 		"Build 112/116 Convoy: attached Escort Fleet departs in lockstep once cargo loading finishes")
-	# Advance 1.0 day (Manticore <-> Basilisk wormhole is 0.25d!) so convoy arrives & resupplies Basilisk Picket
-	st.step_days(1.0)
+	# Advance past wormhole transit (0.25d) + Build 391 physical in-system docking approach
+	for _s112 in range(20):
+		st.step_days(0.25)
 	_check(not st.convoys.has(c_id) and float(dmg_ship["hull_pct"]) > 80.0 and float(dmg_ship["mag_pct"]) > 95.0 and float(dmg_ship["crew_pct"]) > 95.0,
 		"Build 112 Convoy: delivered Mixed Convoy repairs hull and restores ammo & crew of forward fleet")
 
@@ -1863,7 +1867,8 @@ func _test_build_115_engage_prizes_and_specialty_ordnance() -> void:
 	_check(bool(c_disp["ok"]) and int((m_emp["missile_stocks"] as Dictionary)["ew"]) == emp_ew_b4 - 40,
 		"Build 115 Convoy: Custom Specialty Ordnance convoy deducts exact per-type quantities from empire stockpiles")
 	st.step_days(6.0) # Finish cargo loading (~5.0d)
-	st.step_days(1.0) # Wormhole Manticore -> Basilisk is 0.25d
+	for _s115 in range(20):
+		st.step_days(0.25) # Wormhole transit + Build 391 physical in-system docking approach
 	_check(int((bas_sh0["ordnance"] as Dictionary).get("ew", 0)) > ew_before,
 		"Build 115 Convoy: Custom Specialty Ordnance convoy delivers specialty EW/Stealth rounds into forward fleet")
 
@@ -2427,7 +2432,8 @@ func _test_build_119_hud_pax_and_minor_polities() -> void:
 	var r_pax2 := BuPersType.assign_officer_to_ship(st, "manticore", tac_id, bas_uid)
 	var pax_cid2 := str(r_pax2.get("convoy_id", ""))
 	st.step_days(2.0) # 1.5d embarkation
-	st.step_days(1.0) # 0.25d wormhole transit -> delivered!
+	for _s119a in range(20):
+		st.step_days(0.25) # 0.25d wormhole transit + Build 391 physical in-system docking
 	var installed_tac: Dictionary = (sh_bas["officers"] as Dictionary).get("TAC", {})
 	_check(not st.convoys.has(pax_cid2) and str(installed_tac.get("id", "")) == tac_id,
 		"Build 119 PAX: Pegasus PAX shuttle delivers and installs the officer aboard the forward ship on arrival")
@@ -2437,7 +2443,8 @@ func _test_build_119_hud_pax_and_minor_polities() -> void:
 	_check(bool(r_cpax["ok"]) and bool(r_cpax.get("in_transit", false)),
 		"Build 119 PAX: replenishing crew on a forward non-yard ship dispatches a physical crew PAX shuttle")
 	st.step_days(2.0) # 1.5d embarkation
-	st.step_days(1.0) # 0.25d wormhole transit -> delivered!
+	for _s119b in range(20):
+		st.step_days(0.25) # 0.25d wormhole transit + Build 391 physical in-system docking
 	_check(float(sh_bas["crew_pct"]) > 95.0,
 		"Build 119 PAX: crew PAX transport restores forward ship company on arrival")
 
@@ -2768,7 +2775,8 @@ func _test_build_122_pd_audio_fleet_ops_and_admirals() -> void:
 	_check(bool(pax_adm["ok"]) and bool(pax_adm.get("in_transit", false)) and not BuPersType.pending_admiral_transfer_for_fleet(st, "flt_2").is_empty(),
 		"Build 122 Admirals: cross-system RADM assignment dispatches a physical Pegasus PAX courier shuttle")
 	st.step_days(2.0)
-	st.step_days(1.0)
+	for _s122 in range(20):
+		st.step_days(0.25) # Wormhole transit + Build 391 physical in-system docking
 	var flt2: Dictionary = st.fleets["flt_2"]
 	_check(str((flt2.get("admiral", {}) as Dictionary).get("id", "")) == cap0_id,
 		"Build 122 Admirals: PAX courier delivers and installs Fleet Admiral aboard forward fleet")
@@ -4340,6 +4348,118 @@ func _test_build_387_adaptive_music_and_stingers() -> void:
 	SettingsType.set_music_stingers_enabled(prev_st, false)
 	_check(all_mp3_ok and fl_variants_ok and first_fire and dup_blocked and audition_ok and cap_fire and muted_blocked and muted_audition_ok,
 		"Build 387/389/390 Adaptive Music: all 7 orchestral MP3 stingers load cleanly, alternate variants, respect toggle/cooldowns, and audition on demand")
+
+
+func _test_build_391_music_shuffle_and_courier_docking() -> void:
+	# 1. Music Shuffle-Bag Randomization (no back-to-back repeats across loops or fresh launches)
+	var MusicMgrType = preload("res://scripts/audio/music_manager.gd")
+	var SettingsType = preload("res://scripts/ui/game_settings.gd")
+	var mm: RefCounted = MusicMgrType.new()
+	mm.scan_tracks()
+	var intro_pool: Array[Dictionary] = mm._eligible_pool("intro")
+	var fourx_pool: Array[Dictionary] = mm._eligible_pool("4x")
+	var battle_pool: Array[Dictionary] = mm._eligible_pool("battle")
+	_check(intro_pool.size() >= 3 and fourx_pool.size() >= 5 and battle_pool.size() >= 6,
+		"Build 391 Music Shuffle: Intro, 4X, and Battle pools all contain multiple tracks for randomization")
+	# Verify shuffle bag exhausts the full Intro pool before repeating, and respects persisted last track
+	var prev_last_intro: String = SettingsType.music_last_track("intro")
+	var first_id: String = str((intro_pool[0] as Dictionary).get("id", ""))
+	SettingsType.set_music_last_track("intro", first_id, false)
+	var seen_intro: Dictionary = {}
+	var prev_pick: String = first_id
+	var no_immediate_repeat: bool = true
+	for _i in range(intro_pool.size()):
+		var pick: Dictionary = mm._pick_shuffled_track(intro_pool, "intro", prev_pick)
+		var pid: String = str(pick.get("id", ""))
+		if pid == prev_pick or pid == "":
+			no_immediate_repeat = false
+		seen_intro[pid] = true
+		prev_pick = pid
+	SettingsType.set_music_last_track("intro", prev_last_intro, false)
+	_check(no_immediate_repeat and seen_intro.size() == intro_pool.size(),
+		"Build 391 Music Shuffle: shuffle bag avoids repeating the last-played track and cycles all pool tracks before repeating")
+	# Verify Battle sub-state shuffle never repeats back-to-back across 12 picks
+	var b_prev: String = ""
+	var b_ok: bool = true
+	for _j in range(12):
+		var bp: Dictionary = mm._pick_shuffled_track(battle_pool, "battle:battle_engaged", b_prev)
+		var bpid: String = str(bp.get("id", ""))
+		if bpid == "" or bpid == b_prev:
+			b_ok = false
+		b_prev = bpid
+	_check(b_ok, "Build 391 Music Shuffle: battle shuffle bag produces valid non-repeating sequences across refills")
+
+	# 2. Physical In-System Docking for Convoys & Deliveries
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var flt2: Dictionary = st.fleets["flt_2"] # Basilisk Picket @ basilisk
+	var sh2: Dictionary = (flt2["ships"] as Array)[0]
+	sh2["mag_pct"] = 40.0
+	# Place target fleet away from the Basilisk wormhole node so in-system docking leg is non-trivial
+	flt2["sys_pos"] = Vector2(180.0, -140.0)
+	var disp := LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "missiles", "flt_2", "", "", false)
+	var cid := str(disp.get("convoy_id", ""))
+	_check(bool(disp.get("ok", false)) and st.convoys.has(cid),
+		"Build 391 Convoy Docking: munitions convoy dispatches cleanly toward Basilisk Picket")
+	st.step_days(5.1) # finish 5.0d loading -> now in wormhole transit (0.50d)
+	st.step_days(0.60) # finish wormhole leg -> must enter physical in-system approaching, NOT instant delivery!
+	var cnv_app: Dictionary = st.convoys.get(cid, {})
+	var entered_approach: bool = (not cnv_app.is_empty()) and str(cnv_app.get("status", "")) == "approaching" and float(sh2["mag_pct"]) < 50.0
+	var app_pos_before: Vector2 = Vector2(cnv_app.get("sys_pos", Vector2.ZERO))
+	var tgt_pos: Vector2 = Vector2(cnv_app.get("approach_target_pos", Vector2.ZERO))
+	var dist_before: float = app_pos_before.distance_to(tgt_pos)
+	# Save/load round-trip preserves approaching convoy state and in-system coordinates
+	var sv_391 := st.to_dict()
+	var st_re := StrategicStateType.new()
+	st_re.from_dict(sv_391)
+	var cnv_re: Dictionary = st_re.convoys.get(cid, {})
+	var roundtrip_ok: bool = str(cnv_re.get("status", "")) == "approaching" and Vector2(cnv_re.get("sys_pos", Vector2.ZERO)).distance_to(app_pos_before) < 0.01
+	# Step 0.5d: convoy physically closes distance inside the system without teleporting
+	st.step_days(0.5)
+	var cnv_mid: Dictionary = st.convoys.get(cid, {})
+	var closed_in: bool = (not cnv_mid.is_empty()) and Vector2(cnv_mid.get("sys_pos", Vector2.ZERO)).distance_to(tgt_pos) < dist_before - 10.0
+	# Continue stepping until physical docking completes
+	for _k in range(24):
+		st.step_days(0.25)
+		if not st.convoys.has(cid):
+			break
+	_check(entered_approach and roundtrip_ok and closed_in and (not st.convoys.has(cid)) and float(sh2["mag_pct"]) > 90.0,
+		"Build 391 Convoy Docking: arriving convoy enters in-system approach, survives save/load, flies to destination, and delivers only on docking")
+
+	# 3. Physical In-System Docking for ONI Messenger Boats
+	var st_c := StrategicStateType.new()
+	st_c.new_campaign("manticore", 1905)
+	OniSystemType.set_comms_mode(st_c, "messenger")
+	var cf2: Dictionary = st_c.fleets["flt_2"]
+	cf2["sys_pos"] = Vector2(-175.0, 145.0)
+	var c_res := OniSystemType.dispatch_roe_order(st_c, cf2, "shadow")
+	var pc_list: Array = st_c.oni.get("pending_couriers", [])
+	_check(bool(c_res.get("ok", false)) and bool(c_res.get("delayed", false)) and pc_list.size() >= 1,
+		"Build 391 Courier Docking: courier ROE dispatch queues a physical messenger boat")
+	# Force remaining hyper-lane leg near completion, then step into physical in-system approach
+	var c_item: Dictionary = pc_list[0]
+	c_item["cur_sys_id"] = "manticore"
+	c_item["next_sys_id"] = "basilisk"
+	c_item["courier_path"] = []
+	c_item["leg_progress"] = 0.95
+	c_item["leg_days"] = 0.5
+	c_item["days_left"] = 0.05
+	st_c.step_days(0.10)
+	var c_in_app: bool = bool(c_item.get("in_system_approach", false)) and str(cf2.get("roe", "weapons_free")) != "shadow"
+	var c_pos0: Vector2 = Vector2(c_item.get("sys_pos", Vector2.ZERO))
+	# Verify messenger boat sys_pos survives save/load
+	var sv_c := st_c.to_dict()
+	var st_cre := StrategicStateType.new()
+	st_cre.from_dict(sv_c)
+	var pc_re: Array = st_cre.oni.get("pending_couriers", [])
+	var c_rt_ok: bool = pc_re.size() >= 1 and bool((pc_re[0] as Dictionary).get("in_system_approach", false)) and Vector2((pc_re[0] as Dictionary).get("sys_pos", Vector2.ZERO)).distance_to(c_pos0) < 0.01
+	# Step until messenger boat docks with the target fleet and applies sealed ROE orders
+	for _m in range(24):
+		st_c.step_days(0.25)
+		if str(cf2.get("roe", "")) == "shadow":
+			break
+	_check(c_in_app and c_rt_ok and str(cf2.get("roe", "")) == "shadow",
+		"Build 391 Courier Docking: messenger boat enters in-system approach, survives save/load, and delivers sealed orders only upon docking")
 
 
 

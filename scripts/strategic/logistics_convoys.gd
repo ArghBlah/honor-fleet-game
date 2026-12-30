@@ -10,10 +10,13 @@ const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 
 const CONVOY_SPEED_MULT := 0.85
 const PAX_SPEED_MULT := 1.15
 const COURIER_SPEED_MULT := 1.35
+const IN_SYSTEM_BASE_SPEED := 96.0
+const ARRIVAL_DOCK_RADIUS := 14.0
 const CUSTOM_ORDNANCE_CAP := 400
 const CARGO_ORDER := ["missiles", "custom_ordnance", "spares", "personnel", "mixed"]
 
@@ -201,6 +204,14 @@ static func remaining_convoy_eta_days(state, cnv: Dictionary) -> float:
 	var base_spd := float(cnv.get("speed_mult", PAX_SPEED_MULT if is_pax else CONVOY_SPEED_MULT))
 	var rem := 0.0
 	var st_s := str(cnv.get("status", "transit"))
+	if st_s == "approaching":
+		var raw_sp = cnv.get("sys_pos", null)
+		var raw_tp = cnv.get("approach_target_pos", null)
+		if typeof(raw_sp) == TYPE_VECTOR2 and typeof(raw_tp) == TYPE_VECTOR2:
+			var dist_a: float = (raw_sp as Vector2).distance_to(raw_tp as Vector2)
+			var spd_a: float = maxf(24.0, IN_SYSTEM_BASE_SPEED * maxf(0.5, base_spd))
+			return snappedf(maxf(0.1, dist_a / spd_a), 0.1)
+		return 1.5
 	if st_s == "consolidating":
 		var max_f := 0.0
 		for fcid_raw in (cnv.get("pending_feeder_ids", []) as Array):
@@ -222,6 +233,9 @@ static func remaining_convoy_eta_days(state, cnv: Dictionary) -> float:
 		if float(leg["days"]) != INF:
 			rem += float(leg["days"])
 		cur = nxt
+	# Account for physical in-system docking approach from Hyper-Limit to destination
+	if t_to != "" or not route.is_empty():
+		rem += 2.2 / maxf(0.5, base_spd)
 	return snappedf(rem, 0.1)
 
 
@@ -1129,6 +1143,91 @@ static func _refresh_convoy_target_route(state, cnv: Dictionary, cur_sys: String
 			cnv["route"] = [] if t_sys == cur_sys else state.shortest_path(cur_sys, t_sys, str(cnv["faction"]))
 
 
+static func _resolve_in_system_target_pos(state, cnv: Dictionary, sys_id: String, orrery: Dictionary) -> Vector2:
+	var tfid: String = str(cnv.get("target_fleet_id", ""))
+	if tfid != "" and state.fleets.has(tfid):
+		var tflt: Dictionary = state.fleets[tfid] as Dictionary
+		if str(tflt.get("transit_to", "")) == "" and str(tflt.get("system_id", "")) == sys_id:
+			var fsp = tflt.get("sys_pos", null)
+			if typeof(fsp) == TYPE_VECTOR2:
+				return fsp as Vector2
+	var best_pos := Vector2.ZERO
+	var best_rank := 99
+	for inst_v in (orrery.get("installations", []) as Array):
+		if typeof(inst_v) != TYPE_DICTIONARY:
+			continue
+		var inst: Dictionary = inst_v as Dictionary
+		var ik: String = str(inst.get("kind", ""))
+		var rank := 99
+		if ik == "depot":
+			rank = 0
+		elif ik == "shipyard":
+			rank = 1
+		elif ik == "fort":
+			rank = 2
+		elif ik == "claim_station":
+			rank = 3
+		if rank < best_rank:
+			best_rank = rank
+			best_pos = Vector2(inst.get("pos", Vector2.ZERO))
+	if best_rank < 99:
+		return best_pos
+	var planets: Array = orrery.get("planets", []) as Array
+	if not planets.is_empty():
+		var chosen_p: Dictionary = planets[0] as Dictionary
+		for p_v in planets:
+			if bool((p_v as Dictionary).get("primary", false)):
+				chosen_p = p_v as Dictionary
+				break
+		return SystemOrreryDataType.planet_pos_at(chosen_p, float(state.day_float))
+	return Vector2(float(orrery.get("primary_orbit_r", 120.0)), 0.0)
+
+
+static func _begin_in_system_approach(state, cnv: Dictionary, arr_sys_id: String, from_sys_id: String, was_wormhole: bool) -> bool:
+	var orrery: Dictionary = SystemOrreryDataType.build_system_orrery(state, arr_sys_id)
+	if orrery.is_empty():
+		return true
+	var target_pos: Vector2 = _resolve_in_system_target_pos(state, cnv, arr_sys_id, orrery)
+	var hl_r: float = float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var spawn_pos := Vector2.ZERO
+	var existing_sp = cnv.get("sys_pos", null)
+	if typeof(existing_sp) == TYPE_VECTOR2 and from_sys_id == "":
+		spawn_pos = existing_sp as Vector2
+	elif from_sys_id != "" and from_sys_id != arr_sys_id:
+		var wh_node: Dictionary = orrery.get("wormhole_node", {}) as Dictionary
+		if was_wormhole and not wh_node.is_empty():
+			spawn_pos = Vector2(wh_node.get("pos", Vector2.ZERO))
+		else:
+			var entry_ang: float = float(abs(hash(str(cnv.get("id", arr_sys_id)))) % 360) * (PI / 180.0)
+			for ex_v in (orrery.get("hyper_exits", []) as Array):
+				var ex: Dictionary = ex_v as Dictionary
+				if str(ex.get("to_id", "")) == from_sys_id:
+					entry_ang = float(ex.get("angle", entry_ang))
+					break
+			spawn_pos = Vector2.from_angle(entry_ang + 0.08) * (hl_r - 8.0)
+	else:
+		# Same-system dispatch: depart from local depot/shipyard/primary planet toward target fleet
+		var orig_found := false
+		for inst_v in (orrery.get("installations", []) as Array):
+			var inst: Dictionary = inst_v as Dictionary
+			var ik: String = str(inst.get("kind", ""))
+			if ik == "depot" or ik == "shipyard":
+				spawn_pos = Vector2(inst.get("pos", Vector2.ZERO))
+				orig_found = true
+				break
+		if not orig_found:
+			var planets: Array = orrery.get("planets", []) as Array
+			if not planets.is_empty():
+				spawn_pos = SystemOrreryDataType.planet_pos_at(planets[0] as Dictionary, float(state.day_float))
+			else:
+				spawn_pos = Vector2(float(orrery.get("primary_orbit_r", 120.0)), 0.0)
+	cnv["status"] = "approaching"
+	cnv["sys_pos"] = spawn_pos
+	cnv["approach_target_pos"] = target_pos
+	cnv["approach_from_sys"] = from_sys_id
+	return spawn_pos.distance_to(target_pos) <= ARRIVAL_DOCK_RADIUS
+
+
 static func step_days(state, dt_days: float) -> Dictionary:
 	if dt_days <= 0.0:
 		return {}
@@ -1139,9 +1238,37 @@ static func step_days(state, dt_days: float) -> Dictionary:
 		if not state.convoys.has(cid):
 			continue
 		var cnv: Dictionary = state.convoys[cid]
-		if str(cnv.get("status", "transit")) == "consolidating":
+		var cur_status := str(cnv.get("status", "transit"))
+		if cur_status == "consolidating":
 			continue
-		if str(cnv.get("status", "transit")) == "loading":
+		if cur_status == "approaching":
+			var app_sid := str(cnv.get("system_id", ""))
+			_refresh_convoy_target_route(state, cnv, app_sid)
+			if not (cnv.get("route", []) as Array).is_empty():
+				cnv["status"] = "transit"
+				cnv.erase("sys_pos")
+				cnv.erase("approach_target_pos")
+				_begin_convoy_leg(state, cnv)
+				continue
+			var app_amb := check_convoy_interception_for(state, cid, app_sid)
+			if not app_amb.is_empty():
+				_launch_repeats(state, repeat_specs)
+				return app_amb
+			if not state.convoys.has(cid):
+				continue
+			var orr_a: Dictionary = SystemOrreryDataType.build_system_orrery(state, app_sid)
+			var tgt_p: Vector2 = _resolve_in_system_target_pos(state, cnv, app_sid, orr_a)
+			var cur_p: Vector2 = cnv["sys_pos"] as Vector2 if typeof(cnv.get("sys_pos", null)) == TYPE_VECTOR2 else tgt_p
+			var is_pax_a := bool(cnv.get("is_pax", false))
+			var spd_mult_a := clampf(float(cnv.get("speed_mult", PAX_SPEED_MULT if is_pax_a else CONVOY_SPEED_MULT)), 0.5, 2.5)
+			var step_dist: float = IN_SYSTEM_BASE_SPEED * spd_mult_a * dt_days
+			var next_p: Vector2 = cur_p.move_toward(tgt_p, step_dist)
+			cnv["sys_pos"] = next_p
+			cnv["approach_target_pos"] = tgt_p
+			if next_p.distance_to(tgt_p) <= ARRIVAL_DOCK_RADIUS:
+				_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
+			continue
+		if cur_status == "loading":
 			cnv["load_days_left"] = float(cnv.get("load_days_left", 0.0)) - dt_days
 			if float(cnv["load_days_left"]) <= 0.0:
 				cnv["load_days_left"] = 0.0
@@ -1161,7 +1288,8 @@ static func step_days(state, dt_days: float) -> Dictionary:
 						var dst_n := str((state.systems.get(str(cnv["target_sys_id"]), {}) as Dictionary).get("name", "?"))
 						state.add_log("BuLog CONVOY DEPARTED: %s finished loading and broke orbit for %s." % [str(cnv["name"]), dst_n], "move")
 				else:
-					_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
+					if _begin_in_system_approach(state, cnv, cur_s, "", false):
+						_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
 			continue
 		if str(cnv.get("transit_to", "")) != "":
 			cnv["transit_progress"] = float(cnv.get("transit_progress", 0.0)) + dt_days
@@ -1171,6 +1299,8 @@ static func step_days(state, dt_days: float) -> Dictionary:
 			cnv["world_pos"] = p0.lerp(p1, frac)
 			if frac >= 1.0:
 				var arr_id := str(cnv["transit_to"])
+				var prev_from := str(cnv["transit_from"])
+				var was_wh := bool(cnv.get("transit_wormhole", false))
 				cnv["system_id"] = arr_id
 				cnv["transit_from"] = ""
 				cnv["transit_to"] = ""
@@ -1186,7 +1316,8 @@ static func step_days(state, dt_days: float) -> Dictionary:
 					if not (cnv.get("route", []) as Array).is_empty():
 						_begin_convoy_leg(state, cnv)
 					else:
-						_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
+						if _begin_in_system_approach(state, cnv, arr_id, prev_from, was_wh):
+							_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
 		else:
 			# Survivor of a previous ambush (status == "transit" with transit_to == "") — re-check threats & resume!
 			var cur_sid := str(cnv.get("system_id", ""))
@@ -1199,7 +1330,8 @@ static func step_days(state, dt_days: float) -> Dictionary:
 				if not (cnv.get("route", []) as Array).is_empty():
 					_begin_convoy_leg(state, cnv)
 				else:
-					_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
+					if _begin_in_system_approach(state, cnv, cur_sid, str(cnv.get("approach_from_sys", "")), false):
+						_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
 	_launch_repeats(state, repeat_specs)
 	# Also check mid-route / in-port interceptions (e.g. a raider arriving on a loading convoy)
 	for cid2 in state.convoys.keys():
@@ -1690,8 +1822,12 @@ static func sanitize_dict(state, raw_dict: Dictionary) -> Dictionary:
 					clean_route.append(hs)
 		d["route"] = clean_route
 		d["status"] = str(d.get("status", "transit"))
-		if d["status"] != "loading" and d["status"] != "transit" and d["status"] != "consolidating":
+		if d["status"] != "loading" and d["status"] != "transit" and d["status"] != "consolidating" and d["status"] != "approaching":
 			d["status"] = "transit"
+		for vk in ["sys_pos", "approach_target_pos"]:
+			if d.has(vk) and typeof(d[vk]) == TYPE_DICTIONARY:
+				var vd: Dictionary = d[vk] as Dictionary
+				d[vk] = Vector2(float(vd.get("x", 0.0)), float(vd.get("y", 0.0)))
 		d["load_days_total"] = clampf(float(d.get("load_days_total", 4.0)), 0.0, 30.0)
 		d["load_days_left"] = clampf(float(d.get("load_days_left", 0.0)), 0.0, 30.0)
 		var ckind_s := str(d.get("cargo_kind", ""))

@@ -889,8 +889,11 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		var c_pos := Vector2.ZERO
 		var c_status := str(cnv.get("status", "transit"))
 		if c_to == "":
-			var ca := 1.85 + float(c_idx) * 0.42 + sim_time * 0.0055
-			c_pos = Vector2.from_angle(ca) * clampf(prim_r + 22.0, 88.0, hl_r - 55.0)
+			if c_status == "approaching" and typeof(cnv.get("sys_pos", null)) == TYPE_VECTOR2:
+				c_pos = cnv["sys_pos"] as Vector2
+			else:
+				var ca := 1.85 + float(c_idx) * 0.42 + sim_time * 0.0055
+				c_pos = Vector2.from_angle(ca) * clampf(prim_r + 22.0, 88.0, hl_r - 55.0)
 		else:
 			var c_dep := (c_from == sys_id)
 			var c_frac := clampf(float(cnv.get("transit_progress", 0.0)) / maxf(0.05, float(cnv.get("transit_days", 1.0))), 0.0, 1.0)
@@ -931,7 +934,9 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var mc_fac: String = str(mc.get("faction", ""))
 			var mc_prog: float = clampf(float(mc.get("leg_progress", 0.0)), 0.0, 1.0)
 			var mc_pos: Vector2 = Vector2.ZERO
-			if mc_cur == sys_id and mc_nxt == sys_id:
+			if mc_cur == sys_id and bool(mc.get("in_system_approach", false)) and typeof(mc.get("sys_pos", null)) == TYPE_VECTOR2:
+				mc_pos = mc["sys_pos"] as Vector2
+			elif mc_cur == sys_id and mc_nxt == sys_id:
 				var ang_c: float = float(abs(hash(str(mc.get("id", "")))) % 360) * (PI / 180.0) + sim_time * 0.04
 				mc_pos = Vector2.from_angle(ang_c) * lerpf(hl_r * 0.85, prim_r + 22.0, mc_prog)
 			elif mc_cur == sys_id:

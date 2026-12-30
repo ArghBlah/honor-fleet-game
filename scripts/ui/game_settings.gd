@@ -85,6 +85,7 @@ static var _radio_subtitles := DEFAULT_RADIO_SUBTITLES
 static var _music_context_mode := DEFAULT_MUSIC_CONTEXT_MODE
 static var _music_repeat_one := DEFAULT_MUSIC_REPEAT_ONE
 static var _music_disabled_tracks: Array = []
+static var _music_last_tracks: Dictionary = {}
 static var _map_preset := DEFAULT_MAP_PRESET
 static var _ui_palette := DEFAULT_UI_PALETTE
 static var _colorblind_mode := DEFAULT_COLORBLIND_MODE
@@ -116,6 +117,7 @@ static func load_settings() -> void:
 	_music_context_mode = DEFAULT_MUSIC_CONTEXT_MODE
 	_music_repeat_one = DEFAULT_MUSIC_REPEAT_ONE
 	_music_disabled_tracks = []
+	_music_last_tracks = {}
 	_map_preset = DEFAULT_MAP_PRESET
 	_ui_palette = DEFAULT_UI_PALETTE
 	_colorblind_mode = DEFAULT_COLORBLIND_MODE
@@ -169,6 +171,7 @@ static func load_settings() -> void:
 	var raw_mr1 = d.get("music_repeat_one", DEFAULT_MUSIC_REPEAT_ONE)
 	_music_repeat_one = bool(raw_mr1) if typeof(raw_mr1) == TYPE_BOOL else DEFAULT_MUSIC_REPEAT_ONE
 	_music_disabled_tracks = _sanitize_track_id_list(d.get("music_disabled_tracks", []))
+	_music_last_tracks = _sanitize_last_tracks(d.get("music_last_tracks", {}))
 	var raw_mp := str(d.get("map_preset", DEFAULT_MAP_PRESET)).strip_edges().to_lower()
 	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
 	var saved_ver: int = int(d.get("version", 0))
@@ -230,6 +233,7 @@ static func save_settings() -> bool:
 		"music_context_mode": _music_context_mode,
 		"music_repeat_one": _music_repeat_one,
 		"music_disabled_tracks": _music_disabled_tracks,
+		"music_last_tracks": _music_last_tracks,
 		"map_preset": _map_preset,
 		"ui_palette": _ui_palette,
 		"colorblind_mode": _colorblind_mode,
@@ -515,11 +519,47 @@ static func set_music_track_enabled(track_id: String, enabled: bool, persist: bo
 	return _music_disabled_tracks.duplicate()
 
 
+static func _sanitize_last_tracks(raw) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(raw) != TYPE_DICTIONARY:
+		return out
+	var rd: Dictionary = raw as Dictionary
+	for k in rd.keys():
+		var pk: String = str(k).strip_edges().to_lower().substr(0, 64)
+		var tid: String = str(rd[k]).strip_edges().to_lower().substr(0, 80)
+		if pk != "" and tid != "":
+			out[pk] = tid
+		if out.size() >= 32:
+			break
+	return out
+
+
+static func music_last_track(pool_key: String) -> String:
+	if not _loaded:
+		load_settings()
+	return str(_music_last_tracks.get(pool_key.strip_edges().to_lower(), ""))
+
+
+static func set_music_last_track(pool_key: String, track_id: String, persist: bool = true) -> void:
+	if not _loaded:
+		load_settings()
+	var pk: String = pool_key.strip_edges().to_lower().substr(0, 64)
+	var tid: String = track_id.strip_edges().to_lower().substr(0, 80)
+	if pk == "" or tid == "":
+		return
+	if str(_music_last_tracks.get(pk, "")) == tid:
+		return
+	_music_last_tracks[pk] = tid
+	if persist:
+		save_settings()
+
+
 static func reset_music_settings(persist: bool = true) -> void:
 	_loaded = true
 	_music_context_mode = DEFAULT_MUSIC_CONTEXT_MODE
 	_music_repeat_one = DEFAULT_MUSIC_REPEAT_ONE
 	_music_disabled_tracks = []
+	_music_last_tracks = {}
 	if persist:
 		save_settings()
 

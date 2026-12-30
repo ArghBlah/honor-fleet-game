@@ -3382,6 +3382,10 @@ func to_dict() -> Dictionary:
 		var cnv: Dictionary = (convoys[cid] as Dictionary).duplicate(true)
 		var nwp: Vector2 = Vector2(cnv.get("world_pos", Vector2.ZERO))
 		cnv["world_pos"] = {"x": nwp.x, "y": nwp.y}
+		for vk in ["sys_pos", "approach_target_pos"]:
+			if cnv.has(vk) and typeof(cnv[vk]) == TYPE_VECTOR2:
+				var vv := Vector2(cnv[vk])
+				cnv[vk] = {"x": vv.x, "y": vv.y}
 		cnv_out[cid] = cnv
 	return {
 		"version": 7,
