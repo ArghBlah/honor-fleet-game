@@ -12,6 +12,7 @@ const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chroni
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const CharacterNamesType = preload("res://scripts/combat/character_names.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 const CAPITAL_MAP := {
 	"manticore": "manticore",
@@ -130,6 +131,7 @@ static func ensure_empire_bupers(state, faction_id: String) -> Dictionary:
 		for o_raw in (bp.get(pool_k, []) as Array):
 			if typeof(o_raw) == TYPE_DICTIONARY:
 				_ensure_officer_gender_and_portrait(o_raw as Dictionary, faction_id)
+				OfficerMoraleType.ensure_officer_fields(state, o_raw as Dictionary, faction_id, false)
 	if not bp.has("officer_pool") or typeof(bp["officer_pool"]) != TYPE_ARRAY:
 		bp["officer_pool"] = []
 	if not bp.has("candidate_pool") or typeof(bp["candidate_pool"]) != TYPE_ARRAY:
@@ -177,6 +179,7 @@ static func init_all_empires(state) -> void:
 		var raw_adm: Variant = flt.get("admiral", {})
 		if typeof(raw_adm) == TYPE_DICTIONARY and not (raw_adm as Dictionary).is_empty():
 			_ensure_officer_gender_and_portrait(raw_adm as Dictionary, ff)
+			OfficerMoraleType.ensure_officer_fields(state, raw_adm as Dictionary, ff, false)
 		for sh in (flt.get("ships", []) as Array):
 			ensure_ship_staffing(state, sh, ff)
 
@@ -209,6 +212,7 @@ static func ensure_ship_staffing(state, ship: Dictionary, faction_id: String) ->
 		ship["captain"] = _make_officer(state, faction_id, "CO", co_grade, "")
 	else:
 		_ensure_officer_gender_and_portrait(ship["captain"] as Dictionary, faction_id)
+		OfficerMoraleType.ensure_officer_fields(state, ship["captain"] as Dictionary, faction_id, false)
 	if not ship.has("officers") or typeof(ship["officers"]) != TYPE_DICTIONARY:
 		ship["officers"] = {}
 	var offs: Dictionary = ship["officers"]
@@ -218,6 +222,7 @@ static func ensure_ship_staffing(state, ship: Dictionary, faction_id: String) ->
 			offs[role] = _make_officer(state, faction_id, role, og, "")
 		else:
 			_ensure_officer_gender_and_portrait(offs[role] as Dictionary, faction_id)
+			OfficerMoraleType.ensure_officer_fields(state, offs[role] as Dictionary, faction_id, false)
 
 
 static func _next_officer_uid(state, faction_id: String) -> String:
@@ -401,7 +406,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		var cost_cr := 260 if str(cdef.get("rarity", "Rare")) == "Legendary" else 175
 		var r_align := "conservative" if (absi(char_id.hash()) % 2) == 0 else "modernizer"
 		var r_gender := CharacterNamesType.normalize_gender(str(cdef.get("gender", "m")))
-		return {
+		var r_off := {
 			"id": oid,
 			"name": str(cdef["name"]),
 			"gender": r_gender,
@@ -426,6 +431,8 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			"salary": 28 if str(cdef.get("rarity", "")) == "Legendary" else 20,
 			"location_sys_id": def_loc,
 		}
+		OfficerMoraleType.ensure_officer_fields(state, r_off, faction_id, false)
+		return r_off
 	var pers := OfficerPersonalityType.pick(state.rng.randi_range(1, OfficerPersonalityType.total_weight())) if role == "CO" else ""
 	var tr_arr: Array = [] if role == "CO" else OfficerTraitsType.roll_starting_traits(role, grade, state.rng)
 	if role == "CO" and faction_id == "manticore" and state != null and state.rng.randf() < 0.06:
@@ -449,7 +456,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 	var o_name := str(rolled.get("name", "Alys Abernethy"))
 	var o_gender := str(rolled.get("gender", "f"))
 	var used_pids: Dictionary = _existing_portraits_map(state, faction_id)
-	return {
+	var s_off := {
 		"id": oid,
 		"name": o_name,
 		"gender": o_gender,
@@ -472,6 +479,8 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		"salary": int(OFFICER_ANNUAL_SALARY.get(grade, 8)),
 		"location_sys_id": def_loc,
 	}
+	OfficerMoraleType.ensure_officer_fields(state, s_off, faction_id, true)
+	return s_off
 
 
 static func _unclaimed_rare_ids(state, faction_id: String = "") -> Array:
@@ -580,6 +589,7 @@ static func _install_officer_on_ship(state, faction_id: String, ship: Dictionary
 			prev_al = str(ship.get("last_relieved_co_align", ""))
 		if not prev_co.is_empty() and str(prev_co.get("casualty", "")) != "kia" and not bool(prev_co.get("acting", false)) and not bool(prev_co.get("entourage", false)):
 			prev_co["location_sys_id"] = loc_sys
+			OfficerMoraleType.on_officer_relieved(state, faction_id, prev_co, str(ship.get("name", "Warship")))
 			pool.append(prev_co)
 		ship["captain"] = off
 		ship["last_relieved_co_align"] = ""
@@ -596,6 +606,7 @@ static func _install_officer_on_ship(state, faction_id: String, ship: Dictionary
 					var prev_st: Dictionary = offs_map.get(er, {})
 					if not prev_st.is_empty() and str(prev_st.get("casualty", "")) != "kia" and not bool(prev_st.get("acting", false)) and not bool(prev_st.get("entourage", false)):
 						prev_st["location_sys_id"] = loc_sys
+						OfficerMoraleType.on_officer_relieved(state, faction_id, prev_st, str(ship.get("name", "Warship")))
 						pool.append(prev_st)
 					var ent_off := _make_officer(state, faction_id, er, str(ent[e_role]), "")
 					ent_off["entourage"] = true
@@ -609,6 +620,7 @@ static func _install_officer_on_ship(state, faction_id: String, ship: Dictionary
 		var prev_o: Dictionary = offs_map.get(role, {})
 		if not prev_o.is_empty() and str(prev_o.get("casualty", "")) != "kia" and not bool(prev_o.get("acting", false)) and not bool(prev_o.get("entourage", false)):
 			prev_o["location_sys_id"] = loc_sys
+			OfficerMoraleType.on_officer_relieved(state, faction_id, prev_o, str(ship.get("name", "Warship")))
 			pool.append(prev_o)
 		offs_map[role] = off
 
@@ -703,6 +715,7 @@ static func unassign_officer(state, faction_id: String, ship_uid: String, role: 
 		ship["last_relieved_co_align"] = officer_alignment(cur_co)
 		if str(cur_co.get("casualty", "")) != "kia" and not bool(cur_co.get("entourage", false)):
 			cur_co["location_sys_id"] = cur_sys
+			OfficerMoraleType.on_officer_relieved(state, faction_id, cur_co, str(ship.get("name", "Warship")))
 			pool.append(cur_co)
 		ship["captain"] = acting
 		return {"ok": true, "msg": "Relieved %s to BuPers reserve." % str(cur_co["name"])}
@@ -712,6 +725,7 @@ static func unassign_officer(state, faction_id: String, ship_uid: String, role: 
 		return {"ok": false, "msg": "No commissioned %s assigned." % role}
 	if str(cur_o.get("casualty", "")) != "kia" and not bool(cur_o.get("entourage", false)):
 		cur_o["location_sys_id"] = cur_sys
+		OfficerMoraleType.on_officer_relieved(state, faction_id, cur_o, str(ship.get("name", "Warship")))
 		pool.append(cur_o)
 	offs_map[role] = acting
 	return {"ok": true, "msg": "Relieved %s (%s) to BuPers reserve." % [str(cur_o["name"]), role]}
@@ -1019,6 +1033,7 @@ static func monthly_tick(state) -> void:
 		if headroom > 0:
 			var volunteers := mini(headroom, maxi(2, roundi(14.0 * float(mp["enlistment_mult"]))))
 			bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + volunteers)
+	OfficerMoraleType.monthly_tick(state)
 
 
 # Annual Naval Academy Graduation: graduates new enlisted ratings into Crew Pool
@@ -1393,6 +1408,7 @@ static func recall_custom_veteran(state, faction_id: String, role: String, grade
 		"salary": int(quote["salary_cr"]),
 		"location_sys_id": def_loc,
 	}
+	OfficerMoraleType.ensure_officer_fields(state, vet_off, faction_id, false)
 	(bp["officer_pool"] as Array).append(vet_off)
 	var loc_name: String = str((state.systems.get(def_loc, {}) as Dictionary).get("name", def_loc))
 	if faction_id == state.player_faction:
@@ -1647,6 +1663,7 @@ static func assign_admiral_to_fleet(state, faction_id: String, admiral_id: Strin
 			prev_al = str(flt.get("last_relieved_adm_align", ""))
 		if not prev_adm.is_empty() and str(prev_adm.get("casualty", "")) != "kia":
 			prev_adm["location_sys_id"] = flt_sys
+			OfficerMoraleType.on_officer_relieved(state, faction_id, prev_adm, str(flt.get("name", "Fleet")))
 			pool.append(prev_adm)
 		off["location_sys_id"] = flt_sys
 		flt["admiral"] = off
@@ -1695,6 +1712,7 @@ static func unassign_admiral(state, faction_id: String, fleet_id: String) -> Dic
 	flt["admiral"] = {}
 	if str(adm.get("casualty", "")) != "kia":
 		adm["location_sys_id"] = cur_sys
+		OfficerMoraleType.on_officer_relieved(state, faction_id, adm, str(flt.get("name", "Fleet")))
 		pool.append(adm)
 	return {"ok": true, "msg": "Relieved RADM %s from %s to BuPers reserve." % [str(adm.get("name", "Admiral")), str(flt["name"])]}
 
@@ -1722,6 +1740,7 @@ static func complete_admiral_delivery(state, faction_id: String, fleet_id: Strin
 		prev_al = str(flt.get("last_relieved_adm_align", ""))
 	if not prev_adm.is_empty() and str(prev_adm.get("casualty", "")) != "kia":
 		prev_adm["location_sys_id"] = loc_sys
+		OfficerMoraleType.on_officer_relieved(state, faction_id, prev_adm, str(flt.get("name", "Fleet")))
 		pool.append(prev_adm)
 	flt["admiral"] = clean_adm
 	flt["last_relieved_adm_align"] = ""
@@ -2026,6 +2045,7 @@ static func record_fleet_admiral_battle(state, flt: Dictionary, won: bool, sys_n
 				flt_label = str(sh.get("name", flt_label))
 				break
 	append_battle_record(adm, state, sys_name, flt_label, won, opponent_label)
+	OfficerMoraleType.on_admiral_battle_outcome(adm, won)
 
 
 static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool, is_player_ship: bool, sys_name: String = "", opponent_label: String = "", faction_id: String = "") -> Array:
@@ -2110,6 +2130,7 @@ static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool,
 		events.append(cmsg)
 		if is_player_ship and state != null:
 			state.add_log(cmsg, "info")
+	OfficerMoraleType.on_battle_outcome(state, ship, won, eff_fac)
 	return events
 
 

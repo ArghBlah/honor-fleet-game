@@ -9,6 +9,7 @@ const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 const FLEET_SENSOR_RADIUS := 135.0
 const ORBITAL_WATCH_RADIUS := 78.0
@@ -320,6 +321,8 @@ static func is_fleet_visible_galaxy(state, viewer_faction: String, flt: Dictiona
 	if ff_fac != "" and (ff_fac == viewer_faction or not state.is_hostile(viewer_faction, ff_fac)):
 		return false
 	if has_active_intercept(state, viewer_faction, "", f_fac):
+		return true
+	if OfficerMoraleType.fleet_leaked_to_viewer(state, viewer_faction, flt):
 		return true
 	var t_to := str(flt.get("transit_to", ""))
 	if t_to != "":

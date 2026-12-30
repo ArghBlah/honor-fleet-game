@@ -12,6 +12,7 @@ const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 signal changed(msg: String)
 
@@ -689,7 +690,7 @@ func _update_stage_preview() -> void:
 	var odef: Dictionary = OniType.OP_DEFS[ok]
 	var base_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": false})
 	var q_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": true})
-	var is_self_op: bool = (ok == "syndicate_sweep" or ok == "mesa_counter_sweep" or ok == "tech_counter_leak")
+	var is_self_op: bool = (ok == "syndicate_sweep" or ok == "mesa_counter_sweep" or ok == "tech_counter_leak" or ok == "fleet_vetting")
 	var dim_col := Color(0.55, 0.58, 0.64, 0.72)
 	tgt_emp_opt.disabled = is_self_op
 	tgt_emp_opt.modulate = dim_col if is_self_op else Color.WHITE
@@ -894,6 +895,17 @@ func refresh(st: StrategicStateType) -> void:
 			telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Mesa %d Cell%s" % [m_det_n, "s" if m_det_n > 1 else ""], Color(1.0, 0.42, 0.68), "Active Mesan Alignment covert cell(s) detected in your territory — purge in Intel Dossiers or Covert Ops!", true))
 		elif bool(ms_sum.get("alignment_exposed", false)):
 			telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Mesa Exposed", Color(0.48, 0.96, 0.78), "Mesan Alignment covert network exposed (100%%) — infiltration frequency permanently halved."))
+		var mole_alerts: Array = OfficerMoraleType.active_mole_alerts(state)
+		if not mole_alerts.is_empty():
+			var al_names := PackedStringArray()
+			for ma_v in mole_alerts:
+				var ma: Dictionary = ma_v as Dictionary
+				var f_lbl := str(ma.get("fleet_name", "Fleet"))
+				if bool(ma.get("is_admiral_leak", false)):
+					f_lbl += " (FLAG LEAK)"
+				al_names.append(f_lbl)
+			var al_tip := "ONI COMMS SECURITY WARNING: Suspected intel leaks detected in: %s.\nStage 'ONI Fleet Security Vetting (Mole Sweep)' in Covert Ops to unmask undercover spies or traitors, then arrest them in BuPers!" % ", ".join(al_names)
+			telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("spy_mask", "Leak Alert (%d)" % mole_alerts.size(), Color(1.0, 0.36, 0.36), al_tip, true))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "%d Cr" % treas_i, Color(1.0, 0.86, 0.42), "Available Imperial Treasury for ONI budgets & Directorate upgrades."))
 
 	var r_cnt: int = PirateOpsType.pending_ransom_count(state, pf)
@@ -932,8 +944,8 @@ func _directorate_tooltip(cid: String, lv: int) -> String:
 	elif cid == "deep_cover":
 		var cur_slots := OniType.MAX_STAGED_OPS + (2 if lv >= 3 else (1 if lv >= 1 else 0))
 		lines.append("Current Effect: +%d%% Op Success · %d Concurrent Op Slots" % [lv * 5, cur_slots])
-		lines.append("Lv 1 (%d Cr): +5%% Success · 3 Op Slots · Unlocks False-Flag Diplomatic Lure" % int(costs[0]))
-		lines.append("Lv 2 (%d Cr): +10%% Success · 3 Op Slots" % int(costs[1]))
+		lines.append("Lv 1 (%d Cr): +5%% Success · 3 Op Slots · Unlocks False-Flag Lure & Turn Rival Officer" % int(costs[0]))
+		lines.append("Lv 2 (%d Cr): +10%% Success · 3 Op Slots · Turn Rival Officer can recruit enemy Admirals" % int(costs[1]))
 		lines.append("Lv 3 (%d Cr): +15%% Success · 4 Op Slots" % int(costs[2]))
 	elif cid == "counter_intel":
 		lines.append("Current Effect: -%d%% Cover-Blown Risk · -%d%% Retaliation Damage & Blowback" % [lv * 6, lv * 25])
@@ -971,10 +983,11 @@ func _directorate_card_meta(cid: String, lv: int, is_max: bool, cost: int) -> Di
 			active_pills.append(["oni", "+%d%% Op Odds" % [lv * 5]])
 			active_pills.append(["spy_mask", "%d Op Slots" % cur_slots])
 		unlock_pills.append(["diplomacy", "False-Flag Lure", lv >= 1])
+		unlock_pills.append(["spy_mask", "Turn Officer", lv >= 1])
 		if not is_max:
 			var nlv2 := lv + 1
 			var nslots := OniType.MAX_STAGED_OPS + (2 if nlv2 >= 3 else (1 if nlv2 >= 1 else 0))
-			next_summary = "+%d%% Op Success · %d Op Slots%s" % [nlv2 * 5, nslots, " · Unlocks False-Flag Lure" if nlv2 == 1 else ""]
+			next_summary = "+%d%% Op Success · %d Op Slots%s" % [nlv2 * 5, nslots, " · Unlocks False-Flag & Turn Officer" if nlv2 == 1 else (" · Turn Enemy Admirals" if nlv2 == 2 else "")]
 	elif cid == "counter_intel":
 		icon_kind = "shield_check"
 		accent = Color(0.45, 0.96, 0.72)
@@ -1015,8 +1028,8 @@ func _directorate_tier_rows(cid: String, cdef: Dictionary) -> Array:
 		]
 	if cid == "deep_cover":
 		return [
-			{"lv": 1, "cost": int(costs[0]), "text": "+5% Op Success · 3 Op Slots · Unlocks False-Flag Lure"},
-			{"lv": 2, "cost": int(costs[1]), "text": "+10% Op Success · 3 Concurrent Op Slots"},
+			{"lv": 1, "cost": int(costs[0]), "text": "+5% Op Success · 3 Op Slots · Unlocks False-Flag Lure & Turn Rival Officer"},
+			{"lv": 2, "cost": int(costs[1]), "text": "+10% Op Success · 3 Op Slots · Turn Rival Officer can recruit Admirals"},
 			{"lv": 3, "cost": int(costs[2]), "text": "+15% Op Success · 4 Concurrent Op Slots"},
 		]
 	if cid == "counter_intel":

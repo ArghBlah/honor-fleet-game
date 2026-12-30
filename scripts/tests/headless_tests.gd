@@ -83,6 +83,7 @@ const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const StrikeOpsType = preload("res://scripts/combat/strike_ops.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -179,6 +180,7 @@ func _initialize() -> void:
 	_test_build_384_tactical_lod_clustering()
 	_test_build_387_adaptive_music_and_stingers()
 	_test_build_391_music_shuffle_and_courier_docking()
+	_test_build_392_officer_morale_and_counterintel()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4460,6 +4462,71 @@ func _test_build_391_music_shuffle_and_courier_docking() -> void:
 			break
 	_check(c_in_app and c_rt_ok and str(cf2.get("roe", "")) == "shadow",
 		"Build 391 Courier Docking: messenger boat enters in-system approach, survives save/load, and delivers sealed orders only upon docking")
+
+
+func _test_build_392_officer_morale_and_counterintel() -> void:
+	var st := StrategicState.new()
+	st.new_campaign("manticore", 39201)
+	# 1. Morale & domestic bloc initialization + Treecat-bond covert immunity
+	var pf_flt: Dictionary = {}
+	for flt_v in st.fleets.values():
+		var fd: Dictionary = flt_v as Dictionary
+		if str(fd.get("faction", "")) == "manticore" and not (fd.get("ships", []) as Array).is_empty():
+			pf_flt = fd
+			break
+	var sh0: Dictionary = (pf_flt.get("ships", []) as Array)[0] as Dictionary
+	var cap0: Dictionary = sh0.get("captain", {}) as Dictionary
+	OfficerMoraleType.ensure_officer_fields(st, cap0, "manticore", false)
+	var init_ok: bool = cap0.has("morale") and str(cap0.get("bloc", "")) != "" and str(cap0.get("loyalty_status", "")) == OfficerMoraleType.LOYALTY_LOYAL
+	var tc_off: Dictionary = {"id": "tc_test", "name": "Honor Test", "role": "CO", "traits": ["treecat_bond"], "acting": false, "entourage": false}
+	OfficerMoraleType.ensure_officer_fields(st, tc_off, "manticore", true)
+	var tc_blocked: bool = not OfficerMoraleType.plant_covert_status(tc_off, OfficerMoraleType.LOYALTY_MESA_SLEEPER, "mesa", false)
+	_check(init_ok and tc_blocked and not OfficerMoraleType.is_compromised(tc_off),
+		"Build 392 Officer Morale: officers initialize morale + domestic bloc and treecat-bonded officers are immune to covert compromise")
+
+	# 2. Relief-of-duty morale penalty on ship CO and Fleet Admiral (scaled by personality)
+	cap0["morale"] = 80.0
+	cap0["personality"] = "glory"
+	var co_after: float = OfficerMoraleType.on_officer_relieved(st, "manticore", cap0, "HMS Test")
+	var steady_off: Dictionary = {"id": "st_test", "name": "Steady Test", "role": "TAC", "personality": "steady", "morale": 80.0, "acting": false, "entourage": false}
+	var st_after: float = OfficerMoraleType.on_officer_relieved(st, "manticore", steady_off, "HMS Test")
+	var adm_rel: Dictionary = {"id": "adm_rel_392", "name": "Admiral Relieved", "role": "ADM", "personality": "hardline", "morale": 75.0, "acting": false, "entourage": false}
+	pf_flt["admiral"] = adm_rel
+	var un_res: Dictionary = BuPersSystem.unassign_admiral(st, "manticore", str(pf_flt.get("id", "")))
+	_check(absf(co_after - 60.0) < 0.01 and absf(st_after - 68.0) < 0.01 and bool(un_res.get("ok", false)) and absf(float(adm_rel.get("morale", 75.0)) - 55.0) < 0.01,
+		"Build 392 Relief Penalty: relieving a CO or Admiral applies personality-scaled morale penalty (-20 proud/hardline, -12 steady)")
+
+	# 3. Admiral-level traitor leaks ENTIRE fleet whereabouts to handler + surfaces ONI mole alert
+	var mole_adm: Dictionary = {"id": "adm_mole_392", "name": "Benedict Test", "role": "ADM", "personality": "cautious", "morale": 70.0, "acting": false, "entourage": false}
+	OfficerMoraleType.ensure_officer_fields(st, mole_adm, "manticore", false)
+	var planted: bool = OfficerMoraleType.plant_covert_status(mole_adm, OfficerMoraleType.LOYALTY_TRAITOR, "haven", false)
+	pf_flt["admiral"] = mole_adm
+	OfficerMoraleType.step_intel_leaks_monthly(st)
+	var leaked_vis: bool = FogOfWarType.is_fleet_visible_galaxy(st, "haven", pf_flt)
+	var alerts: Array = OfficerMoraleType.active_mole_alerts(st)
+	var has_adm_alert: bool = false
+	for a_v in alerts:
+		if str((a_v as Dictionary).get("fleet_id", "")) == str(pf_flt.get("id", "")) and bool((a_v as Dictionary).get("admiral_suspect", false)):
+			has_adm_alert = true
+	_check(planted and bool(pf_flt.get("admiral_leaking", false)) and leaked_vis and has_adm_alert,
+		"Build 392 Admiral Leak: traitor Admiral continuously leaks entire fleet to handler in FogOfWar and raises ONI alert")
+
+	# 4. ONI Fleet Vetting unmasks operative + BuPers Arrest strips command and stops leak
+	var vet_res: Dictionary = OfficerMoraleType.run_fleet_vetting(st, "manticore", true)
+	var exposed_ok: bool = bool(vet_res.get("ok", false)) and int(vet_res.get("exposed_count", 0)) >= 1 and OfficerMoraleType.is_exposed_operative(mole_adm)
+	var arr_res: Dictionary = OfficerMoraleType.arrest_exposed_officer(st, "manticore", "adm_mole_392")
+	var leak_cleared: bool = bool(arr_res.get("ok", false)) and (pf_flt.get("admiral", {}) as Dictionary).is_empty() and not bool(pf_flt.get("admiral_leaking", true)) and not OfficerMoraleType.fleet_leaked_to_viewer(st, "haven", pf_flt)
+	_check(exposed_ok and leak_cleared,
+		"Build 392 ONI Vetting & Arrest: Fleet Vetting exposes mole Admiral and Arrest removes them and stops fleet leak")
+
+	# 5. ONI Turn Rival Officer recruits enemy officer/admiral and exposes their fleet
+	(st.oni["capabilities"] as Dictionary)["deep_cover"] = 2
+	var turn_res: Dictionary = OfficerMoraleType.run_turn_rival_officer(st, "manticore", "haven")
+	var turned_fid: String = str(turn_res.get("fleet_id", ""))
+	var turned_flt: Dictionary = st.fleets.get(turned_fid, {}) as Dictionary
+	var turned_vis: bool = (not turned_flt.is_empty()) and FogOfWarType.is_fleet_visible_galaxy(st, "manticore", turned_flt)
+	_check(bool(turn_res.get("ok", false)) and turned_vis and OfficerMoraleType.is_compromised(turn_res.get("officer", {}) as Dictionary),
+		"Build 392 Turn Rival Officer: ONI recruits rival officer/admiral and leaks enemy fleet position to player")
 
 
 

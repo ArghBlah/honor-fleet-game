@@ -14,6 +14,7 @@ const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 signal changed(msg: String)
 
@@ -670,13 +671,18 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	cp.add_child(cv)
 	var cg := str(ship.get("crew_grade", "AVG"))
 	var cpct := roundi(float(ship.get("crew_pct", 100.0)))
+	var flt_ref: Dictionary = state.fleets.get(fleet_id, {}) as Dictionary if (fleet_id != "" and state.fleets.has(fleet_id)) else {}
+	var m_sum: Dictionary = OfficerMoraleType.ship_morale_summary(state, ship, flt_ref)
+	var m_val_i: int = roundi(float(m_sum.get("ship_morale", 70.0)))
+	var m_risk_s: String = str(m_sum.get("mutiny_risk_label", "LOW"))
+	var m_tag: String = "  ·  Morale %d%% [%s]" % [m_val_i, m_risk_s]
 	var clbl := Label.new()
 	var sev_suffix: String = ""
 	if str(scs_w.get("severity", "ok")) == "crit":
 		sev_suffix = " — CRITICALLY UNDERCREWED"
 	elif is_under_w:
 		sev_suffix = " — UNDERCREWED"
-	clbl.text = "SHIP'S COMPANY: %s  (%d%% strength)%s" % [cg, cpct, sev_suffix]
+	clbl.text = "SHIP'S COMPANY: %s (%d%%)%s%s" % [cg, cpct, m_tag, sev_suffix]
 	clbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	clbl.custom_minimum_size = Vector2(10.0, 0.0)
 	clbl.add_theme_color_override("font_color", (scs_w.get("color", _grade_color(cg)) as Color) if is_under_w else _grade_color(cg))
@@ -721,8 +727,9 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var is_sp := not b_sp.is_empty()
 	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var card_border := Color(0.95, 0.78, 0.30, 0.88) if (is_rare or is_sp) else Color(0.24, 0.44, 0.64, 0.78)
-	pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_border, 0.22 if (is_rare or is_sp) else 0.0, 3, 7.0, 4.0))
+	var is_exp_op: bool = OfficerMoraleType.is_exposed_operative(off)
+	var card_border := Color(1.0, 0.28, 0.32, 0.96) if is_exp_op else (Color(0.95, 0.78, 0.30, 0.88) if (is_rare or is_sp) else Color(0.24, 0.44, 0.64, 0.78))
+	pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_border, 0.28 if is_exp_op else (0.22 if (is_rare or is_sp) else 0.0), 3, 7.0, 4.0))
 	pc.clip_contents = true
 	var host_box: Container = target_box if target_box != null else wardroom_box
 	host_box.add_child(pc)
@@ -758,8 +765,12 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var sp_rec := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
 	var sp_tag := " ★SPOTLIGHT" if not sp_rec.is_empty() else ""
 	var al_tag := BuPersType.alignment_badge(off)
+	var exp_tag := OfficerMoraleType.exposed_badge(off)
+	var bloc_tag := OfficerMoraleType.bloc_badge(off)
+	var m_pct_b := roundi(float(off.get("morale", 72.0)))
+	var m_txt_b := " [M:%d%%]" % m_pct_b if (not off.is_empty() and not bool(off.get("acting", false))) else ""
 	var l_top := Label.new()
-	l_top.text = "%s: %s (%s)%s%s%s%s" % [role, str(off.get("name", "Vacant")), grade, al_tag, rtag, sp_tag, cas_txt]
+	l_top.text = "%s: %s (%s)%s%s%s%s%s%s%s" % [role, str(off.get("name", "Vacant")), grade, m_txt_b, bloc_tag, al_tag, rtag, sp_tag, cas_txt, exp_tag]
 	l_top.tooltip_text = l_top.text
 	l_top.clip_text = true
 	l_top.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -767,7 +778,7 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	l_top.custom_minimum_size = Vector2(10.0, 0.0)
 	l_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_top.add_theme_font_size_override("font_size", 12)
-	l_top.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42) if cas != "" else (_grade_color(grade) if not is_rare else Color(1.0, 0.88, 0.38)))
+	l_top.add_theme_color_override("font_color", Color(1.0, 0.32, 0.36) if is_exp_op else (Color(1.0, 0.42, 0.42) if cas != "" else (_grade_color(grade) if not is_rare else Color(1.0, 0.88, 0.38))))
 	CicThemeType.apply_bold(l_top)
 	vb.add_child(l_top)
 	var detail_parts := PackedStringArray()
@@ -841,9 +852,21 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 				changed.emit(str(res.get("msg", "")))
 			)
 			act_hb.add_child(prom_btn)
+		if is_exp_op and str(off.get("id", "")) != "":
+			var arr_btn := Button.new()
+			arr_btn.text = "Arrest"
+			arr_btn.modulate = Color(1.0, 0.38, 0.38)
+			arr_btn.tooltip_text = "Arrest exposed %s and remove from naval service." % OfficerMoraleType.exposed_label(off)
+			var cap_arr_id := str(off.get("id", ""))
+			arr_btn.pressed.connect(func() -> void:
+				var res := OfficerMoraleType.arrest_exposed_officer(state, state.player_faction, cap_arr_id)
+				changed.emit(str(res.get("msg", "")))
+			)
+			act_hb.add_child(arr_btn)
 		if can_rel:
 			var rel_btn := Button.new()
 			rel_btn.text = "Relieve"
+			rel_btn.tooltip_text = "Relieve officer to BuPers Reserve (applies a morale penalty to the relieved officer)."
 			var cap_r := role
 			rel_btn.pressed.connect(func() -> void:
 				var res := BuPersType.unassign_officer(state, state.player_faction, ship_uid, cap_r)
@@ -882,11 +905,25 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 		adm_pf.set_ribbon("RADM", Color(1.0, 0.88, 0.38))
 		adm_pf.set_dossier(_build_officer_dossier(adm, "ADM", str(flt.get("name", "Fleet"))))
 		top_hb.add_child(adm_pf)
-		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): RADM %s%s · %s" % [str(adm.get("name", "Admiral")), BuPersType.alignment_badge(adm), str(adm.get("doctrine_label", "Flag"))]
-		hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38))
+		var adm_exp: bool = OfficerMoraleType.is_exposed_operative(adm)
+		var adm_m_i: int = roundi(float(adm.get("morale", 72.0)))
+		hdr_lbl.text = "FLAG OFFICER: RADM %s [M:%d%%]%s%s · %s%s" % [str(adm.get("name", "Admiral")), adm_m_i, OfficerMoraleType.bloc_badge(adm), BuPersType.alignment_badge(adm), str(adm.get("doctrine_label", "Flag")), OfficerMoraleType.exposed_badge(adm)]
+		hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.32, 0.36) if adm_exp else Color(1.0, 0.88, 0.38))
 		top_hb.add_child(hdr_lbl)
+		if adm_exp and str(adm.get("id", "")) != "":
+			var arr_a := Button.new()
+			arr_a.text = "Arrest"
+			arr_a.modulate = Color(1.0, 0.38, 0.38)
+			arr_a.tooltip_text = "Arrest exposed %s and halt fleet-wide intel leaks!" % OfficerMoraleType.exposed_label(adm)
+			var cap_aarr := str(adm.get("id", ""))
+			arr_a.pressed.connect(func() -> void:
+				var res := OfficerMoraleType.arrest_exposed_officer(state, state.player_faction, cap_aarr)
+				changed.emit(str(res.get("msg", "")))
+			)
+			top_hb.add_child(arr_a)
 		var rel_a := Button.new()
 		rel_a.text = "Relieve"
+		rel_a.tooltip_text = "Relieve Flag Officer to BuPers Reserve (applies a morale penalty)."
 		var cap_fid := fleet_id
 		rel_a.pressed.connect(func() -> void:
 			var res := BuPersType.unassign_admiral(state, state.player_faction, cap_fid)
@@ -1042,7 +1079,11 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		if off_sid == "" or not state.systems.has(off_sid):
 			off_sid = cap_home
 		var off_sname := str((state.systems.get(off_sid, {}) as Dictionary).get("name", off_sid))
-		var border_col := Color(1.0, 0.86, 0.36, 0.85) if (is_adm or is_rare) else Color(0.20, 0.36, 0.52, 0.68)
+		var is_exp_r: bool = OfficerMoraleType.is_exposed_operative(o)
+		var r_m_i: int = roundi(float(o.get("morale", 72.0)))
+		var r_bloc_t: String = OfficerMoraleType.bloc_badge(o)
+		var r_exp_t: String = OfficerMoraleType.exposed_badge(o)
+		var border_col := Color(1.0, 0.28, 0.32, 0.96) if is_exp_r else (Color(1.0, 0.86, 0.36, 0.85) if (is_adm or is_rare) else Color(0.20, 0.36, 0.52, 0.68))
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1084,9 +1125,9 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		row2.add_theme_constant_override("v_separation", 3)
 		if is_adm:
 			var adm_extra := " (WIA %dmo)" % int(o.get("wia_months", 1)) if cas == "wia" else ""
-			lbl.text = "[RADM] %s%s (%s) @ %s%s" % [str(o["name"]), BuPersType.alignment_badge(o), str(o.get("doctrine_label", "Flag")), off_sname, adm_extra]
+			lbl.text = "[RADM] %s [M:%d%%]%s%s (%s) @ %s%s%s" % [str(o["name"]), r_m_i, r_bloc_t, BuPersType.alignment_badge(o), str(o.get("doctrine_label", "Flag")), off_sname, adm_extra, r_exp_t]
 			lbl.tooltip_text = lbl.text + "\n" + str(o.get("doctrine_summary", ""))
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else Color(1.0, 0.88, 0.38))
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.32, 0.36) if is_exp_r else (Color(1.0, 0.48, 0.44) if cas != "" else Color(1.0, 0.88, 0.38)))
 			cv.add_child(lbl)
 			var doc_sum := str(o.get("doctrine_summary", ""))
 			if doc_sum != "":
@@ -1122,14 +1163,23 @@ func _refresh_reserve(bp: Dictionary) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			row2.add_child(abtn)
+			if is_exp_r:
+				var arr_ra := Button.new()
+				arr_ra.text = "Arrest"
+				arr_ra.modulate = Color(1.0, 0.38, 0.38)
+				arr_ra.pressed.connect(func() -> void:
+					var res := OfficerMoraleType.arrest_exposed_officer(state, state.player_faction, cap_aid)
+					changed.emit(str(res.get("msg", "")))
+				)
+				row2.add_child(arr_ra)
 			continue
 		var extra := ""
 		if is_rare:
 			extra = " [%s: %s]" % [str(o.get("rarity", "Rare")), str(o.get("perk", ""))]
 		if cas == "wia":
 			extra += " (WIA %dmo)" % int(o.get("wia_months", 1))
-		lbl.text = "[%s] %s%s (%s) @ %s%s" % [role_s, str(o["name"]), BuPersType.alignment_badge(o), str(o["grade"]), off_sname, extra]
-		lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else (Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"]))))
+		lbl.text = "[%s] %s [M:%d%%]%s%s (%s) @ %s%s%s" % [role_s, str(o["name"]), r_m_i, r_bloc_t, BuPersType.alignment_badge(o), str(o["grade"]), off_sname, extra, r_exp_t]
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.32, 0.36) if is_exp_r else (Color(1.0, 0.48, 0.44) if cas != "" else (Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"])))))
 		cv.add_child(lbl)
 		cv.add_child(row2)
 		var r_traits: Array = o.get("traits", []) if typeof(o.get("traits", [])) == TYPE_ARRAY else []
@@ -1166,6 +1216,15 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		row2.add_child(btn)
+		if is_exp_r:
+			var arr_ro := Button.new()
+			arr_ro.text = "Arrest"
+			arr_ro.modulate = Color(1.0, 0.38, 0.38)
+			arr_ro.pressed.connect(func() -> void:
+				var res := OfficerMoraleType.arrest_exposed_officer(state, state.player_faction, cap_oid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			row2.add_child(arr_ro)
 	if reserve_pager != null:
 		reserve_pager.sync_pages()
 
@@ -1633,6 +1692,7 @@ func _build_officer_dossier(off: Dictionary, role: String, assignment_label: Str
 		sub_parts.append(assignment_label)
 
 	var meta_parts := PackedStringArray()
+	meta_parts.append("Morale: %d%%" % roundi(float(off.get("morale", 72.0))))
 	meta_parts.append("Salary: %d Cr/yr" % int(off.get("salary", 8)))
 	meta_parts.append("XP: %d" % int(off.get("xp", 0)))
 	meta_parts.append("Battles: %d" % int(off.get("battles", 0)))
@@ -1642,6 +1702,11 @@ func _build_officer_dossier(off: Dictionary, role: String, assignment_label: Str
 		meta_parts.append("Battle-Scarred")
 
 	var stats_list: Array = []
+	var b_id_d := OfficerMoraleType.officer_bloc(off)
+	if b_id_d != "" and state != null:
+		stats_list.append({"text": "Domestic Bloc Tie: %s" % OfficerMoraleType.bloc_display_name(state, state.player_faction, b_id_d), "color": Color(0.76, 0.86, 1.0)})
+	if OfficerMoraleType.is_exposed_operative(off):
+		stats_list.append({"text": "ONI COUNTER-INTEL: %s — Arrest from BuPers immediately!" % OfficerMoraleType.exposed_label(off), "color": Color(1.0, 0.34, 0.38)})
 	var canon_bio := str(off.get("bio", ""))
 	if canon_bio != "":
 		stats_list.append({"text": canon_bio, "color": Color(0.95, 0.91, 0.76)})

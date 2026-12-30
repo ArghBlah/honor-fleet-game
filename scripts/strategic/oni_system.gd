@@ -14,6 +14,7 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 const MAX_STAGED_OPS := 2
 const COURIER_IN_SYSTEM_SPEED := 135.0
@@ -60,7 +61,7 @@ const CAP_DEFS := {
 	"deep_cover": {
 		"label": "Deep-Cover Station Chiefs",
 		"costs": [240, 460, 740],
-		"desc": "Adds +5% op success/lv, unlocks False-Flag Diplomatic Lure at Lv 1, and expands concurrent op slots (+1 at Lv 1, +2 at Lv 3).",
+		"desc": "Adds +5% op success/lv, unlocks False-Flag Lure & Turn Rival Officer at Lv 1 (enemy Admiral at Lv 2), and expands concurrent op slots (+1 at Lv 1, +2 at Lv 3).",
 	},
 	"counter_intel": {
 		"label": "Counter-Intelligence Directorate",
@@ -96,7 +97,7 @@ const MESA_CELL_DEFS := {
 	},
 }
 
-const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "slipway_sabotage", "steal_research", "false_flag_lure", "parliamentary_pressure", "syndicate_sweep", "mesa_counter_sweep", "tech_counter_leak"]
+const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "slipway_sabotage", "steal_research", "false_flag_lure", "parliamentary_pressure", "syndicate_sweep", "mesa_counter_sweep", "tech_counter_leak", "fleet_vetting", "turn_officer"]
 const OP_DEFS := {
 	"intel_intercept": {
 		"label": "Naval Traffic & Comms Intercept",
@@ -227,6 +228,30 @@ const OP_DEFS := {
 		"req_level": 1,
 		"desc": "Feed poisoned fire-control telemetry to rival spies: purges any Drydock Telemetry Mole, gains +15% Alignment Exposure, and advances BuRes Naval Sensors progress (20d op).",
 	},
+	"fleet_vetting": {
+		"label": "ONI Fleet Security Vetting (Mole Sweep)",
+		"base_success": 68,
+		"base_risk": 8,
+		"exec_days": 14.0,
+		"quest_kind": "courier_drop",
+		"quest_bonus": 20,
+		"quest_risk_reduce": 6,
+		"needs_system": false,
+		"desc": "Audit officer comms, financial records, and encrypted logs across your fleet to unmask undercover foreign spies, Mesan sleepers, and traitors for arrest in BuPers (14d op).",
+	},
+	"turn_officer": {
+		"label": "Turn Rival Naval Officer [Deep-Cover Lv 1]",
+		"base_success": 50,
+		"base_risk": 30,
+		"exec_days": 24.0,
+		"quest_kind": "recon_loiter",
+		"quest_bonus": 24,
+		"quest_risk_reduce": 16,
+		"needs_system": false,
+		"req_cap": "deep_cover",
+		"req_level": 1,
+		"desc": "Recruit a disaffected rival CO or Flag Officer (Admirals at Deep-Cover Lv 2) to leak enemy fleet movements directly to your Star Map (24d op).",
+	},
 }
 
 
@@ -273,6 +298,8 @@ static func ensure_oni(state) -> Dictionary:
 		o["recon_beacons"] = {}
 	if not o.has("fleet_sightings") or typeof(o["fleet_sightings"]) != TYPE_DICTIONARY:
 		o["fleet_sightings"] = {}
+	if not o.has("mole_alerts") or typeof(o["mole_alerts"]) != TYPE_DICTIONARY:
+		o["mole_alerts"] = {}
 	ensure_mesa_shadow(state, o)
 	return o
 
@@ -900,7 +927,7 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 		return {"ok": false, "msg": "Requires %s Level %d in the ONI Directorates & Upgrades tab." % [req_lbl, req_lv]}
 	var clean_target_fac := target_faction
 	var clean_target_sys := target_sys_id
-	if op_kind == "syndicate_sweep" or op_kind == "mesa_counter_sweep" or op_kind == "tech_counter_leak":
+	if op_kind == "syndicate_sweep" or op_kind == "mesa_counter_sweep" or op_kind == "tech_counter_leak" or op_kind == "fleet_vetting":
 		clean_target_fac = ""
 		clean_target_sys = ""
 	else:
@@ -1217,6 +1244,12 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 				p_emp_t["treasury"] = float(p_emp_t.get("treasury", 0.0)) + 90.0
 				sensor_note = "+90 Cr counter-telemetry licensing"
 			outcome_txt = "SUCCESS: ONI fed poisoned fire-control telemetry to rival spies (+15%% Alignment Exposure, %s).%s%s" % [sensor_note, mole_purged, exp_t]
+		elif kind == "fleet_vetting":
+			var vet_res: Dictionary = OfficerMoraleType.run_fleet_vetting(state, pf, false)
+			outcome_txt = "SUCCESS: %s" % str(vet_res.get("msg", "Fleet Security Vetting completed."))
+		elif kind == "turn_officer":
+			var turn_res: Dictionary = OfficerMoraleType.run_turn_rival_officer(state, pf, tf)
+			outcome_txt = "SUCCESS: %s" % str(turn_res.get("msg", "Covert asset recruited inside rival navy."))
 	else:
 		outcome_txt = "FAILED: ONI operatives could not complete %s (%d%% odds)." % [str(op["label"]), succ_pct]
 
@@ -1315,7 +1348,7 @@ static func sanitize_state(state, d: Dictionary) -> void:
 		if not state.systems.has(qsid):
 			op["quest_sys_id"] = fallback_sys
 		var ok_san: String = str(op.get("op_kind", ""))
-		if ok_san == "syndicate_sweep" or ok_san == "mesa_counter_sweep" or ok_san == "tech_counter_leak":
+		if ok_san == "syndicate_sweep" or ok_san == "mesa_counter_sweep" or ok_san == "tech_counter_leak" or ok_san == "fleet_vetting":
 			op["target_faction"] = ""
 			op["target_sys_id"] = ""
 		clean_ops.append(op)

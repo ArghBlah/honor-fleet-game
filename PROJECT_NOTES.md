@@ -5,7 +5,21 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 391 (**Build 391: Randomized Music Shuffle-Bag & Physical In-System Courier/Delivery Docking**; `BUILD_LABEL` in `scripts/playtest.gd` reads `391`).
+- Latest build: 392 (**Build 392: Officer-Level Morale, Domestic Bloc Ties, Spies/Traitors & ONI Counter-Intel [Phase 1]**; `BUILD_LABEL` in `scripts/playtest.gd` reads `392`).
+
+### Build 392 — Officer-Level Morale, Domestic Bloc Ties, Spies/Traitors & ONI Counter-Intel (Phase 1)
+- **Officer Morale, Domestic Blocs & Covert Loyalty (`scripts/strategic/officer_morale.gd` [NEW], `scripts/strategic/bupers_system.gd`):**
+  - Added pure deterministic `OfficerMorale` simulation using local `_seeded_rng(state, salt)` so baseline galaxy/battle RNG streams stay untouched.
+  - Every officer now tracks `morale` (`0–100`, default `75`), `domestic_bloc` affiliation, and covert `loyalty_status` (`loyal`, `rival_mole`, `mesa_sleeper`, `traitor`; Treecat-bonded officers are 100% immune to covert compromise).
+  - Relieving an officer of duty (unassigning or replacing a Ship CO, entourage officer, station officer, or Fleet Admiral) applies an immediate morale penalty (`-15` base, `-20` for `glory`/`hardline`, `-12` for `steady`/`cautious`) and logs the relief.
+  - Monthly ticks adjust morale from domestic bloc loyalty, war weariness, fleet fatigue, battle outcomes, and CO/Admiral command aura, computing ship & fleet mutiny risk (`<35%` Elevated / `<20%` Critical) for Phase 2 tactical mutiny.
+- **Admiral & Ship Intel Leaks (`scripts/strategic/officer_morale.gd`, `scripts/strategic/fog_of_war.gd`):**
+  - Compromised officers leak fleet/ship telemetry to their handler faction (`spotted_until_day`, `sigint_exposed_until`, `mole_leaked_to`).
+  - A traitor or spy in the **Admiral (`ADM`)** position continuously leaks the **entire fleet's whereabouts** (`admiral_leaking = true`), making the fleet visible on the Galaxy Map to the handler faction via `FogOfWar.is_fleet_visible_galaxy()` and surfacing subtle ONI `Leak Alert (N)` clues.
+- **ONI Counter-Intel & BuPers UI (`scripts/strategic/oni_system.gd`, `scripts/strategic/ui/oni_panel.gd`, `scripts/strategic/ui/bupers_panel.gd`):**
+  - Added ONI self-operation **Fleet Vetting & Counter-Intel Sweep** (`fleet_vetting`) to unmask moles/traitors and **Turn Rival Officer** (`turn_officer`, Deep-Cover Lv 2+) to recruit enemy officers/admirals and expose their fleets.
+  - Surfaced red `Leak Alert (N)` telemetry pills in `OniPanel` and Ship Morale % / Mutiny Risk tags, officer `[M:XX%]`, domestic bloc badges, and red exposed-operative borders + one-click **Arrest** buttons in `BuPersPanel` (zero new top-level Bureaus, zero scrollbars).
+- **Verification (`scripts/tests/headless_tests.gd`):** Added `_test_build_392_officer_morale_and_counterintel()` covering morale/bloc init, Treecat immunity, relief-of-duty morale penalties, admiral-level fleet leaks in `FogOfWar`, ONI `fleet_vetting` + `arrest_exposed_officer`, and `turn_officer`.
 
 ### Build 391 — Randomized Music Shuffle-Bag & Physical In-System Courier/Delivery Docking
 - **Music Shuffle-Bag Randomization (`scripts/audio/music_manager.gd`, `scripts/ui/game_settings.gd`):**
