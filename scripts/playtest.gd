@@ -35,7 +35,8 @@ const ShowcaseDirectorType = preload("res://scripts/scenarios/showcase_director.
 const ShowcaseOverlayType = preload("res://scripts/ui/showcase_overlay.gd") # Build 341
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
-const MusicManagerType = preload("res://scripts/audio/music_manager.gd")   # Build 337
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
+const MusicManagerType = preload("res://scripts/audio/music_manager.gd")   # Build 337/387
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
 const PodOpsType = preload("res://scripts/combat/pod_ops.gd")              # Build 120
 const LacOpsType = preload("res://scripts/combat/lac_ops.gd")              # Build 145
@@ -250,7 +251,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "386"
+const BUILD_LABEL := "387"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -502,6 +503,11 @@ var sync_launch_enabled := true
 var status_refresh_accum := 0.0
 var _audio_threat_accum: float = 0.0
 var _cached_live_msl_n: int = 0
+# Build 387: Adaptive music sub-state & stinger tracking.
+var _music_battle_shots_fired: bool = false
+var _music_battle_capital_lost: bool = false
+var _music_last_game_time: float = -1.0
+var _music_recent_4x_defeat: bool = false
 var _cached_threat_close: bool = false
 var _boot_initializing: bool = false
 var battle_end_pending := false
@@ -4575,13 +4581,33 @@ func _process(delta: float) -> void:
 		tactical_audio.step_mix(delta, tac_paused_mix, in_battle_mix)
 	if music_manager != null:
 		var music_ctx: String = "intro"
+		var music_sub: String = "intro_main"
 		if main_menu_ui != null and main_menu_ui.visible:
 			music_ctx = "intro"
+			music_sub = "intro_main"
 		elif strategic_ui != null and strategic_ui.visible:
 			music_ctx = "4x"
+			var at_war_m: bool = false
+			var crisis_m: bool = false
+			if strategic_state != null:
+				var pf_m: String = str(strategic_state.player_faction)
+				at_war_m = DiplomacySystemType.is_at_war_with_any_major(strategic_state, pf_m)
+				crisis_m = DiplomacySystemType.get_war_exhaustion(strategic_state, pf_m) >= 45.0
+			music_sub = MusicManagerType.resolve_4x_substate(at_war_m, crisis_m, _music_recent_4x_defeat)
 		else:
 			music_ctx = "battle"
-		music_manager.step(delta, music_ctx)
+			if game_time < _music_last_game_time or state == "place":
+				_music_battle_shots_fired = false
+				_music_battle_capital_lost = false
+			_music_last_game_time = game_time
+			if not _music_battle_shots_fired and (not missiles.is_empty() or not beam_effects.is_empty()):
+				_music_battle_shots_fired = true
+				music_manager.play_stinger("first_salvo")
+			var has_contact_m: bool = (not hostiles.is_empty() and _any_alive(hostiles))
+			var close_energy_m: bool = (not beam_effects.is_empty()) or _cached_threat_close
+			var heat_m: float = clampf((0.25 if state == "exec" else 0.12) + (0.35 if _cached_live_msl_n > 0 else 0.0) + (0.35 if _cached_threat_close else 0.0), 0.0, 1.0)
+			music_sub = MusicManagerType.resolve_battle_substate(has_contact_m, _music_battle_shots_fired, heat_m, _music_battle_capital_lost, close_energy_m)
+		music_manager.step(delta, music_ctx, music_sub)
 	if tactical_header != null:
 		tactical_header.visible = not overlay_blocks_tac
 	if overlay_blocks_tac and estimate_strip != null:
@@ -7365,6 +7391,10 @@ func _end_game() -> void:
 	commit_btn.disabled = true
 	launch_btn.disabled = true
 	boarding_ops._secure_boardings()
+	var _won_music: bool = (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won") or (not (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost") and not _any_alive(hostiles))
+	_music_recent_4x_defeat = not _won_music
+	if music_manager != null:
+		music_manager.play_stinger("battle_victory" if _won_music else "battle_defeat")
 	if scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won":
 		_log("[color=green]Scenario Victory! %s[/color]" % scenario_rt.scenario_end_reason)
 	elif scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost":
@@ -8736,6 +8766,10 @@ func _ship_explodes(s: Dictionary) -> void:
 		vector_vfx.trigger_ship_explosion(s, heft, bool(s.get("reactor_breach", false)), ShipExplosionType.BLAST_RADIUS)
 	if tactical_audio != null:
 		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
+	if tons >= 450000:
+		_music_battle_capital_lost = true
+		if music_manager != null:
+			music_manager.play_stinger("capital_loss_hostile" if _is_hostile(s) else "capital_loss_friendly")
 
 
 # Build 366: Beat 2 of catastrophic 3-beat ship death — detonation, UV hull shatter & blast wave.

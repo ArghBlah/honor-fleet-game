@@ -177,6 +177,7 @@ func _initialize() -> void:
 	_test_build_380_monopoles_and_gunboat()
 	_test_build_383_3d_hull_breakup()
 	_test_build_384_tactical_lod_clustering()
+	_test_build_387_adaptive_music_and_stingers()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4289,6 +4290,46 @@ func _test_build_384_tactical_lod_clustering() -> void:
 	SettingsType.set_show_zoom_meter(prev_zm, false)
 	_check(zm_off and zm_on,
 		"Build 385 Zoom Meter: GameSettings show_zoom_meter toggles cleanly")
+
+
+func _test_build_387_adaptive_music_and_stingers() -> void:
+	var MusicType = preload("res://scripts/audio/music_manager.gd")
+	var StingersType = preload("res://scripts/audio/music_stingers.gd")
+
+	# 1. Verify all 20 soundtrack tracks classify into valid adaptive sub-states
+	var mm = MusicType.new(null)
+	var scanned: Array = mm.scan_tracks()
+	var sub_counts: Dictionary = {}
+	for tr_v in scanned:
+		var tr_d: Dictionary = tr_v as Dictionary
+		var sub_s: String = str(tr_d.get("substate", ""))
+		sub_counts[sub_s] = int(sub_counts.get(sub_s, 0)) + 1
+	_check(scanned.size() >= 20 and int(sub_counts.get("battle_stalk", 0)) >= 2 and int(sub_counts.get("battle_engaged", 0)) >= 2 and int(sub_counts.get("battle_climax", 0)) >= 2 and int(sub_counts.get("4x_peace", 0)) >= 2 and int(sub_counts.get("4x_tension", 0)) >= 1 and int(sub_counts.get("4x_somber", 0)) >= 1,
+		"Build 387 Adaptive Music: all 20 mastered tracks classify across battle_stalk/engaged/climax and 4x_peace/tension/somber")
+
+	# 2. Verify pure battle & 4X sub-state resolvers
+	var b_stalk: String = MusicType.resolve_battle_substate(true, false, 0.20, false, false)
+	var b_eng: String = MusicType.resolve_battle_substate(true, true, 0.50, false, false)
+	var b_clim: String = MusicType.resolve_battle_substate(true, true, 0.50, true, false)
+	var x_peace: String = MusicType.resolve_4x_substate(false, false, false)
+	var x_tens: String = MusicType.resolve_4x_substate(true, false, false)
+	var x_somb: String = MusicType.resolve_4x_substate(true, false, true)
+	_check(b_stalk == "battle_stalk" and b_eng == "battle_engaged" and b_clim == "battle_climax" and x_peace == "4x_peace" and x_tens == "4x_tension" and x_somb == "4x_somber",
+		"Build 387 Adaptive Music: battle and 4X sub-state resolvers transition cleanly")
+
+	# 3. Verify all 6 procedural orchestral stingers synthesize valid 16-bit PCM AudioStreamWAVs & enforce cooldown
+	var st = StingersType.new()
+	var all_wav_ok: bool = true
+	for k in StingersType.STINGER_KINDS:
+		var w: AudioStreamWAV = st.get_stream(k)
+		if w == null or w.data.size() < 44100:
+			all_wav_ok = false
+			break
+	var first_fire: bool = mm.play_stinger("first_salvo")
+	var dup_blocked: bool = not mm.play_stinger("first_salvo")
+	var cap_fire: bool = mm.play_stinger("capital_loss_hostile")
+	_check(all_wav_ok and first_fire and dup_blocked and cap_fire,
+		"Build 387 Adaptive Music: all 6 orchestral brass/timpani stingers synthesize cleanly with anti-spam cooldowns")
 
 
 

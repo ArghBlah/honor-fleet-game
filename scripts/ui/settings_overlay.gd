@@ -1157,9 +1157,10 @@ func _refresh_music_ui() -> void:
 		_np_ctx_lbl.add_theme_color_override("font_color", muted)
 	else:
 		var c_ctx: String = str(cur.get("context", "4x"))
+		var c_sub: String = str(cur.get("active_substate", cur.get("substate", "")))
 		_np_title_lbl.text = str(cur.get("title", "Unknown"))
 		_np_title_lbl.add_theme_color_override("font_color", prim if is_playing else txt_main)
-		_np_ctx_lbl.text = MusicManagerType.context_label(c_ctx)
+		_np_ctx_lbl.text = MusicManagerType.context_and_substate_label(c_ctx, c_sub)
 		_np_ctx_lbl.add_theme_color_override("font_color", _ctx_color(c_ctx))
 	if _np_play_btn != null:
 		_np_play_btn.text = "⏸ Pause" if is_playing else "▶ Play"

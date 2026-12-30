@@ -5,7 +5,17 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 386 (**Build 386: Tuned 55/50/40 Zoom LOD Thresholds & Clean-Model Overlay Cutoff**; `BUILD_LABEL` in `scripts/playtest.gd` reads `386`).
+- Latest build: 387 (**Build 387: Adaptive Music Sub-States & Procedural Orchestral Stingers**; `BUILD_LABEL` in `scripts/playtest.gd` reads `387`).
+
+### Build 387 — Adaptive Music Sub-States & Procedural Orchestral Stingers
+- **Adaptive Sub-State Soundtrack Engine (`scripts/audio/music_manager.gd`, `scripts/ui/settings_overlay.gd`):**
+  - Classified all 20 mastered tracks into adaptive musical sub-states: **4X** (`4x_peace`, `4x_tension`, `4x_somber`) and **Battle** (`battle_stalk`, `battle_engaged`, `battle_climax`), plus `intro_main`.
+  - Added anti-thrash dwell hysteresis (`10s` track / `1.5s` hold for escalation; `28s` track / `4.0s` hold for de-escalation) with `2.8s` equal-power dual-deck crossfading while respecting manual track selection and user-unchecked tracks.
+  - Updated SettingsOverlay Now Playing context badge to show live sub-state (`BATTLE · STALK`, `BATTLE · ENGAGED`, `BATTLE · CLIMAX`, `4X · PEACE`, `4X · TENSION`, `4X · SOMBER`).
+- **Procedural Orchestral Brass & Timpani Stingers (`scripts/audio/music_stingers.gd`, `scripts/playtest.gd`, `scripts/combat/strike_ops.gd`):**
+  - Created `MusicStingers` synthesizing 6 deterministic 44.1 kHz 16-bit PCM orchestral stingers (`first_salvo`, `capital_loss_friendly`, `capital_loss_hostile`, `enemy_surrender`, `battle_victory`, `battle_defeat`) with per-kind cooldowns and automatic smooth `-4.7 dB` music-bed ducking.
+  - Wired battle start/reset, first salvo/beam shot, capital ship (`>= 450,000t`) detonation, enemy surrender, battle victory/defeat, and 4X war/crisis/post-defeat sub-states into `playtest.gd` and `strike_ops.gd`.
+  - Added `_test_build_387_adaptive_music_and_stingers()` (`793/793` headless tests passing).
 
 ### Build 386 — Tuned 55/50/40 Zoom LOD Thresholds & Clean-Model Overlay Cutoff
 - **4-Stage Graduated Tactical Zoom (`scripts/ui/tactical_lod_cluster.gd`, `scripts/ui/tactical_map_draw_ops.gd`):**

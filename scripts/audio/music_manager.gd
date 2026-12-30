@@ -6,6 +6,7 @@ class_name MusicManager
 extends RefCounted
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const MusicStingersType = preload("res://scripts/audio/music_stingers.gd")
 
 signal track_changed(info: Dictionary)
 signal playback_state_changed(is_playing: bool)
@@ -17,21 +18,55 @@ const CONTEXT_LABELS := {
 	"4x": "4X GALAXY",
 	"battle": "BATTLE",
 }
+# Build 387: Adaptive music sub-states within 4X and Battle contexts.
+const SUBSTATE_LABELS := {
+	"intro_main": "TITLE",
+	"4x_peace": "PEACE",
+	"4x_tension": "TENSION",
+	"4x_somber": "SOMBER",
+	"battle_stalk": "STALK",
+	"battle_engaged": "ENGAGED",
+	"battle_climax": "CLIMAX",
+}
+const SUBSTATE_INTENSITY := {
+	"intro_main": 0,
+	"4x_peace": 0,
+	"4x_tension": 1,
+	"4x_somber": 1,
+	"battle_stalk": 0,
+	"battle_engaged": 1,
+	"battle_climax": 2,
+}
 const CONTEXT_XFADE_SEC := 1.8
+const SUBSTATE_XFADE_SEC := 2.8
+const SUBSTATE_ESCALATE_MIN_SEC := 10.0
+const SUBSTATE_DEESCALATE_MIN_SEC := 28.0
+const SUBSTATE_ESCALATE_HOLD_SEC := 1.5
+const SUBSTATE_DEESCALATE_HOLD_SEC := 4.0
 const LOOP_XFADE_SEC := 2.4
 const MANUAL_XFADE_SEC := 0.45
 const MUSIC_MAX_LINEAR := 0.72
+const STINGER_DUCK_GAIN := 0.56
 const STREAM_CACHE_MAX := 3
 
 var g: Control
 var _deck_a: AudioStreamPlayer
 var _deck_b: AudioStreamPlayer
+var _stinger_player: AudioStreamPlayer
+var _stingers: MusicStingersType = null
+var _stinger_cooldowns: Dictionary = {}
+var _duck_hold_sec: float = 0.0
+var _duck_gain: float = 1.0
 var _active_deck: int = 0
 var _tracks: Array[Dictionary] = []
 var _stream_cache: Dictionary = {}
 var _stream_lru: Array[String] = []
 var _current_track_id: String = ""
 var _current_context: String = ""
+var _current_substate: String = ""
+var _pending_substate: String = ""
+var _pending_substate_sec: float = 0.0
+var _track_elapsed_sec: float = 0.0
 var _manual_context_override: bool = false
 var _paused: bool = false
 var _base_linear: float = 0.45
@@ -72,6 +107,18 @@ func setup() -> void:
 		g.add_child(_deck_b)
 	else:
 		_deck_b.bus = music_bus
+	if _stinger_player == null:
+		_stinger_player = AudioStreamPlayer.new()
+		_stinger_player.name = "MusicStingerPlayer"
+		_stinger_player.bus = music_bus
+		_stinger_player.volume_db = -80.0
+		g.add_child(_stinger_player)
+	else:
+		_stinger_player.bus = music_bus
+	if _stingers == null:
+		_stingers = MusicStingersType.new()
+	if DisplayServer.get_name() != "headless":
+		_stingers.prewarm_all()
 
 
 static func format_time(sec: float) -> String:
@@ -83,6 +130,57 @@ static func format_time(sec: float) -> String:
 
 static func context_label(ctx: String) -> String:
 	return str(CONTEXT_LABELS.get(ctx, ctx.to_upper()))
+
+
+static func substate_label(sub: String) -> String:
+	return str(SUBSTATE_LABELS.get(sub, ""))
+
+
+static func context_and_substate_label(ctx: String, sub: String) -> String:
+	var base_lbl: String = context_label(ctx)
+	var sub_lbl: String = substate_label(sub)
+	if sub_lbl == "" or ctx == "intro":
+		return base_lbl
+	return "%s · %s" % [base_lbl, sub_lbl]
+
+
+# Build 387: Classify any auto-discovered soundtrack stem into its musical sub-state.
+static func classify_track_substate(ctx: String, stem: String) -> String:
+	var low: String = stem.to_lower()
+	if ctx == "intro":
+		return "intro_main"
+	if ctx == "4x":
+		if low.find("grief") >= 0 or low.find("elegy") >= 0 or low.find("requiem") >= 0:
+			return "4x_somber"
+		if low.find("stalk") >= 0 or low.find("clock") >= 0 or low.find("crisis") >= 0 or low.find("tension") >= 0 or low.find("war") >= 0:
+			return "4x_tension"
+		return "4x_peace"
+	if ctx == "battle":
+		if low.find("stalk") >= 0 or low.find("tension") >= 0 or low.find("measured") >= 0 or low.find("approach") >= 0:
+			return "battle_stalk"
+		if low.find("apex") >= 0 or low.find("assault") >= 0 or low.find("iron tide") >= 0 or low.find("climax") >= 0:
+			return "battle_climax"
+		return "battle_engaged"
+	return "4x_peace"
+
+
+# Build 387: Pure adaptive sub-state resolvers for tactical battles and 4X strategic map.
+static func resolve_battle_substate(has_contact: bool, shots_fired: bool, combat_heat: float, capital_lost: bool, close_energy: bool) -> String:
+	if capital_lost or close_energy or combat_heat >= 0.78:
+		return "battle_climax"
+	if shots_fired or combat_heat >= 0.42:
+		return "battle_engaged"
+	if has_contact:
+		return "battle_stalk"
+	return "battle_stalk"
+
+
+static func resolve_4x_substate(at_war: bool, has_crisis: bool, recent_heavy_loss: bool) -> String:
+	if recent_heavy_loss:
+		return "4x_somber"
+	if at_war or has_crisis:
+		return "4x_tension"
+	return "4x_peace"
 
 
 static func _make_track_id(stem: String) -> String:
@@ -257,11 +355,13 @@ func scan_tracks() -> Array[Dictionary]:
 					var parsed: Dictionary = _parse_context_and_title(stem)
 					var res_path: String = "%s/%s" % [MUSIC_DIR, fname]
 					var dur: float = _probe_ogg_duration(res_path) if ext == "ogg" else _probe_mp3_duration(res_path)
+					var ctx_s: String = str(parsed["context"])
 					by_stem[stem_key] = {
 						"id": _make_track_id(stem),
 						"stem": stem,
 						"title": str(parsed["title"]),
-						"context": str(parsed["context"]),
+						"context": ctx_s,
+						"substate": classify_track_substate(ctx_s, stem),
 						"path": res_path,
 						"ext": ext,
 						"duration": dur,
@@ -303,6 +403,10 @@ func _find_track(track_id: String) -> Dictionary:
 	return {}
 
 
+func current_substate() -> String:
+	return _current_substate
+
+
 func current_track_info() -> Dictionary:
 	var tr_d: Dictionary = _find_track(_current_track_id)
 	if tr_d.is_empty():
@@ -310,6 +414,7 @@ func current_track_info() -> Dictionary:
 	var copy: Dictionary = tr_d.duplicate()
 	copy["enabled"] = GameSettingsType.is_music_track_enabled(_current_track_id)
 	copy["is_current"] = true
+	copy["active_substate"] = _current_substate
 	return copy
 
 
@@ -373,7 +478,7 @@ func _inactive_player() -> AudioStreamPlayer:
 func _apply_deck_db(player: AudioStreamPlayer, gain01: float) -> void:
 	if player == null:
 		return
-	var eff: float = clampf(gain01 * _base_linear, 0.0, 1.0)
+	var eff: float = clampf(gain01 * _base_linear * _duck_gain, 0.0, 1.0)
 	if eff <= 0.001:
 		player.volume_db = -80.0
 	else:
@@ -386,13 +491,51 @@ func sync_volume_from_settings() -> void:
 	_apply_deck_db(_deck_b, _deck_b_gain)
 
 
-func _eligible_pool(ctx: String) -> Array[Dictionary]:
+# Build 387: Trigger a procedural orchestral brass/timpani stinger with automatic music-bed ducking.
+func play_stinger(kind: String, intensity: float = 1.0) -> bool:
+	if not (kind in MusicStingersType.STINGER_KINDS):
+		return false
+	var now_ms: int = Time.get_ticks_msec()
+	var cd_ms: int = MusicStingersType.cooldown_ms_for(kind)
+	if _stinger_cooldowns.has(kind) and (now_ms - int(_stinger_cooldowns[kind])) < cd_ms:
+		return false
+	_stinger_cooldowns[kind] = now_ms
+	_duck_hold_sec = maxf(_duck_hold_sec, MusicStingersType.duck_duration_for(kind))
+	if _stinger_player == null or DisplayServer.get_name() == "headless":
+		return true
+	var music_vol: float = GameSettingsType.effective_music_volume()
+	if music_vol <= 0.001:
+		return false
+	if _stingers == null:
+		_stingers = MusicStingersType.new()
+	var wav: AudioStreamWAV = _stingers.get_stream(kind)
+	if wav == null:
+		return false
+	var gain: float = clampf(music_vol * MusicStingersType.base_gain_for(kind) * clampf(intensity, 0.5, 1.25), 0.0, 1.0)
+	_stinger_player.stop()
+	_stinger_player.stream = wav
+	_stinger_player.volume_db = linear_to_db(maxf(0.001, gain))
+	_stinger_player.play(0.0)
+	return true
+
+
+func _eligible_pool(ctx: String, substate: String = "") -> Array[Dictionary]:
 	var mode: String = GameSettingsType.music_context_mode()
 	var pool: Array[Dictionary] = []
 	if mode == "auto" and ctx != "":
-		for tr_d in _tracks:
-			if str(tr_d["context"]) == ctx and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
-				pool.append(tr_d)
+		if substate != "":
+			for tr_d in _tracks:
+				if str(tr_d["context"]) == ctx and str(tr_d.get("substate", "")) == substate and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+					pool.append(tr_d)
+		# Graceful fallback if all tracks in the sub-state are unchecked (or 4x_somber falls back to 4x_tension)
+		if pool.is_empty() and substate == "4x_somber":
+			for tr_d in _tracks:
+				if str(tr_d["context"]) == ctx and str(tr_d.get("substate", "")) == "4x_tension" and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+					pool.append(tr_d)
+		if pool.is_empty():
+			for tr_d in _tracks:
+				if str(tr_d["context"]) == ctx and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+					pool.append(tr_d)
 	# If all tracks in current context are unchecked (or mode == "all"), fall back to all enabled tracks
 	if pool.is_empty():
 		for tr_d in _tracks:
@@ -424,6 +567,7 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 	new_p.pitch_scale = 1.0
 	_active_deck = new_deck_idx
 	_current_track_id = tid
+	_track_elapsed_sec = 0.0
 
 	if old_playing and xfade_sec > 0.05:
 		_xfade_active = true
@@ -469,22 +613,69 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 	return true
 
 
-func step(delta: float, active_context: String) -> void:
+func step(delta: float, active_context: String, active_substate: String = "") -> void:
 	if _tracks.is_empty() or _deck_a == null or _deck_b == null:
 		return
+	# Build 387: Smooth music-bed ducking while orchestral stingers speak.
+	var target_duck: float = 1.0
+	if _duck_hold_sec > 0.0:
+		_duck_hold_sec = maxf(0.0, _duck_hold_sec - delta)
+		target_duck = STINGER_DUCK_GAIN
+	var duck_rate: float = 8.0 if target_duck < _duck_gain else 1.4
+	var next_duck: float = lerpf(_duck_gain, target_duck, clampf(delta * duck_rate, 0.0, 1.0))
+	if absf(next_duck - _duck_gain) > 0.002:
+		_duck_gain = next_duck
+		_apply_deck_db(_deck_a, _deck_a_gain)
+		_apply_deck_db(_deck_b, _deck_b_gain)
+
+	if not _paused:
+		_track_elapsed_sec += delta
+
 	var ctx_changed: bool = (active_context != "" and active_context != _current_context)
 	if ctx_changed:
 		var was_empty: bool = (_current_context == "")
 		_current_context = active_context
+		_current_substate = active_substate
+		_pending_substate = ""
+		_pending_substate_sec = 0.0
 		if was_empty or (GameSettingsType.music_context_mode() == "auto" and not _paused):
 			_manual_context_override = false
 			var cur_d: Dictionary = _find_track(_current_track_id)
 			var already_matching: bool = (not cur_d.is_empty() and str(cur_d["context"]) == active_context and GameSettingsType.is_music_track_enabled(_current_track_id))
+			if already_matching and active_substate != "" and str(cur_d.get("substate", "")) != active_substate:
+				already_matching = false
 			if was_empty or not already_matching:
-				var pool_c: Array[Dictionary] = _eligible_pool(active_context)
+				var pool_c: Array[Dictionary] = _eligible_pool(active_context, active_substate)
 				if not pool_c.is_empty():
 					var pick_i: int = _rng.randi_range(0, pool_c.size() - 1)
 					_start_track(pool_c[pick_i], 0.8 if was_empty else CONTEXT_XFADE_SEC, not was_empty)
+	elif active_substate != "" and active_substate != _current_substate and GameSettingsType.music_context_mode() == "auto" and not _manual_context_override and not _paused:
+		# Build 387: Anti-thrash sub-state crossfading (escalate faster, de-escalate patiently).
+		if active_substate == _pending_substate:
+			_pending_substate_sec += delta
+		else:
+			_pending_substate = active_substate
+			_pending_substate_sec = delta
+		var cur_int: int = int(SUBSTATE_INTENSITY.get(_current_substate, 0))
+		var nxt_int: int = int(SUBSTATE_INTENSITY.get(active_substate, 0))
+		var escalating: bool = (nxt_int > cur_int)
+		var min_track_s: float = SUBSTATE_ESCALATE_MIN_SEC if escalating else SUBSTATE_DEESCALATE_MIN_SEC
+		var min_hold_s: float = SUBSTATE_ESCALATE_HOLD_SEC if escalating else SUBSTATE_DEESCALATE_HOLD_SEC
+		if _pending_substate_sec >= min_hold_s and _track_elapsed_sec >= min_track_s and not _xfade_active:
+			_current_substate = active_substate
+			_pending_substate = ""
+			_pending_substate_sec = 0.0
+			var cur_d2: Dictionary = _find_track(_current_track_id)
+			if str(cur_d2.get("substate", "")) != active_substate:
+				var pool_s: Array[Dictionary] = _eligible_pool(_current_context, active_substate)
+				if not pool_s.is_empty():
+					var pick_s: int = _rng.randi_range(0, pool_s.size() - 1)
+					_start_track(pool_s[pick_s], SUBSTATE_XFADE_SEC, true)
+			else:
+				track_changed.emit(current_track_info())
+	else:
+		_pending_substate = ""
+		_pending_substate_sec = 0.0
 
 	# Advance active crossfade
 	if _xfade_active and not _paused:
@@ -523,7 +714,7 @@ func step(delta: float, active_context: String) -> void:
 
 
 func _advance_auto(xfade_sec: float) -> void:
-	var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "")
+	var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "", _current_substate if not _manual_context_override else "")
 	if pool.is_empty():
 		return
 	if GameSettingsType.music_repeat_one() or pool.size() == 1:
