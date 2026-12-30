@@ -5,7 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 387 (**Build 387: Adaptive Music Sub-States & Procedural Orchestral Stingers**; `BUILD_LABEL` in `scripts/playtest.gd` reads `387`).
+- Latest build: 388 (**Build 388: Hotfix — Hostile Cluster `ID_CLASSED` Constant Name**; `BUILD_LABEL` in `scripts/playtest.gd` reads `388`).
+
+### Build 388 — Hotfix: Hostile Cluster `ID_CLASSED` Constant Name
+- **Tactical Cluster Hotfix (`scripts/ui/tactical_map_draw_ops.gd`):**
+  - Fixed runtime error (`Invalid access to property or key 'ID_CLASS' on a base object of type 'Control (playtest.gd)'`) when zooming out with detected hostile ships by referencing `g.ID_CLASSED` (and audited all remaining `g.` property/method accesses in the cluster entry builder; `793/793` headless tests passing).
 
 ### Build 387 — Adaptive Music Sub-States & Procedural Orchestral Stingers
 - **Adaptive Sub-State Soundtrack Engine (`scripts/audio/music_manager.gd`, `scripts/ui/settings_overlay.gd`):**

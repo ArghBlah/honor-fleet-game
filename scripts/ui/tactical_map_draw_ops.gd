@@ -941,7 +941,7 @@ func draw_map() -> void:
 			var etons_c: int = int(g._ship_tons(eh_c))
 			var ehf_c: float = clampf(float(g._health_fraction(eh_c)), 0.0, 1.0)
 			var id_st: int = int(g._id_stage(eh_c))
-			var is_coarse: bool = id_st < int(g.ID_CLASS)
+			var is_coarse: bool = id_st < int(g.ID_CLASSED)
 			cl_entries.append({
 				"id": eid_c,
 				"name": str(g._shown_name(eh_c)),
