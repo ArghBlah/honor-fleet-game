@@ -97,6 +97,7 @@ const FRIENDLY_CM_COL := Color(0.65, 1.0, 0.5)           # Build 95: mint-emeral
 const HOSTILE_CM_COL := Color(0.95, 0.5, 1.0)            # Build 95: violet-magenta diamond interceptors
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 const BoardingOpsType = preload("res://scripts/combat/boarding_ops.gd")
+const MutinyOpsType = preload("res://scripts/combat/mutiny_ops.gd")
 const StrikeOpsType = preload("res://scripts/combat/strike_ops.gd")
 const ShipMenuOpsType = preload("res://scripts/combat/ship_menu_ops.gd")
 const WithdrawOpsType = preload("res://scripts/combat/withdraw_ops.gd")
@@ -128,6 +129,7 @@ const BattleAarType = preload("res://scripts/combat/battle_aar.gd")   # Build 28
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
 var boarding_ops: BoardingOpsType
+var mutiny_ops: MutinyOpsType
 var spatial_grid_friendly: SpatialGridType = SpatialGridType.new(24.0)
 var spatial_grid_hostile: SpatialGridType = SpatialGridType.new(24.0)
 var titanic_vfx_layer: TitanicMultiMeshLayerType = null
@@ -251,7 +253,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "392"
+const BUILD_LABEL := "393"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -872,6 +874,7 @@ func _export_replay_debug(replay_record) -> void:
 func _ready() -> void:
 	engineering_ops = EngineeringOpsType.new(self)
 	boarding_ops = BoardingOpsType.new(self)
+	mutiny_ops = MutinyOpsType.new(self)
 	strike_ops = StrikeOpsType.new(self)
 	withdraw_ops = WithdrawOpsType.new(self)
 	ship_menu_ops = ShipMenuOpsType.new(self)
@@ -1765,11 +1768,15 @@ func _allies_of(s: Dictionary) -> Array:
 
 func _enemies_of(s: Dictionary) -> Array:
 	# Build 84: a ship with your own boarders aboard is off every target list.
+	# Build 393: enemy forces temporarily stop targeting a friendly ship broadcasting the spy takeover redirect signal.
 	var side := "hostile" if _is_hostile(s) else "friendly"
 	var all: Array = friendlies if _is_hostile(s) else hostiles
 	var out: Array = []
 	for e in all:
-		if not _boarders_aboard(e as Dictionary, side):
+		var ed: Dictionary = e as Dictionary
+		if side == "hostile" and bool(ed.get("spy_missile_redirect", false)):
+			continue
+		if not _boarders_aboard(ed, side):
 			out.append(e)
 	return out
 
@@ -1996,6 +2003,9 @@ const HOSTILE_COLORS := [Color(1.0, 0.5, 0.3), Color(1.0, 0.35, 0.45), Color(1.0
 
 
 func _ship_color(s: Dictionary) -> Color:
+	var mut_col: Color = MutinyOpsType.color_override_for(s)
+	if mut_col.a > 0.0:
+		return mut_col
 	var hostile_flag: bool = _is_hostile(s)
 	var cb_pal: Array = CicThemeType.tactical_ship_palette(hostile_flag)
 	var palette: Array = cb_pal if not cb_pal.is_empty() else (HOSTILE_COLORS if hostile_flag else FRIENDLY_COLORS)
@@ -2025,7 +2035,7 @@ func toggle_glossary(initial_cat: String = "") -> void:
 
 func _active_friendly() -> Dictionary:
 	var s := _ship(selected_ship)
-	if not s.is_empty() and not _is_hostile(s) and bool(s["alive"]):
+	if not s.is_empty() and not _is_hostile(s) and bool(s["alive"]) and not MutinyOpsType.is_player_locked(s):
 		return s
 	return _flagship()
 
@@ -3310,6 +3320,8 @@ func _run_cycle_end_periodic(elapsed: float) -> void:
 		if pod_ops != null:
 			pod_ops.on_cycle_end(CYCLE_SECONDS)
 		QShipOpsType.tick_cycle_end(fleet)
+		if mutiny_ops != null:
+			mutiny_ops.tick_cycle_end()
 		for s in hostiles:
 			strike_ops._ai_consider_surrender(s)
 		strike_ops._ai_consider_fleet_surrender()

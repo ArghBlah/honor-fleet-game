@@ -31,6 +31,8 @@ var _spotlight_toggle_btn: Button
 var _spotlight_panel: PanelContainer
 var _spotlight_rt: RichTextLabel
 var _spotlight_open := false
+var tribunal_bar: PanelContainer
+var tribunal_box: VBoxContainer
 var academy_row: HBoxContainer
 var ship_list_pager: CicPagedListType
 var ship_list_box: VBoxContainer
@@ -206,6 +208,15 @@ func _build_ui() -> void:
 			_refresh_spotlight_drawer()
 	)
 	fsl_hb.add_child(_spotlight_toggle_btn)
+
+	# Build 393: Zero-scroll Post-Battle Naval Tribunal Bar for pending mutiny/traitor/spy cases
+	tribunal_bar = PanelContainer.new()
+	tribunal_bar.visible = false
+	tribunal_bar.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(1.0, 0.42, 0.34, 0.92), 0.24, 3, 10.0, 6.0))
+	add_child(tribunal_bar)
+	tribunal_box = VBoxContainer.new()
+	tribunal_box.add_theme_constant_override("separation", 4)
+	tribunal_bar.add_child(tribunal_box)
 
 	var body_host := Control.new()
 	body_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -459,6 +470,7 @@ func refresh(st: StrategicStateType) -> void:
 		recall_vet_btn.text = "Recall Veteran (%d/%d)" % [r_left, r_cap]
 		recall_vet_btn.disabled = (r_left <= 0)
 		recall_vet_btn.tooltip_text = "Recall a former active-duty veteran from the civilian sector matching your exact Role, Grade, Personality/Trait, and Name.\nQuarterly quota: %d/%d remaining (resets in %dd)." % [r_left, r_cap, int(q_rem.get("days_to_reset", 90))]
+	_refresh_tribunal_bar(pf)
 	if _spotlight_toggle_btn != null:
 		SpotlightChronicleType.sync_cast_from_state(state)
 		var ch_bp: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
@@ -673,8 +685,8 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	var cpct := roundi(float(ship.get("crew_pct", 100.0)))
 	var flt_ref: Dictionary = state.fleets.get(fleet_id, {}) as Dictionary if (fleet_id != "" and state.fleets.has(fleet_id)) else {}
 	var m_sum: Dictionary = OfficerMoraleType.ship_morale_summary(state, ship, flt_ref)
-	var m_val_i: int = roundi(float(m_sum.get("ship_morale", 70.0)))
-	var m_risk_s: String = str(m_sum.get("mutiny_risk_label", "LOW"))
+	var m_val_i: int = roundi(float(m_sum.get("morale", 75.0)))
+	var m_risk_s: String = str(m_sum.get("status", "steady")).to_upper()
 	var m_tag: String = "  ·  Morale %d%% [%s]" % [m_val_i, m_risk_s]
 	var clbl := Label.new()
 	var sev_suffix: String = ""
@@ -1811,3 +1823,79 @@ func _refresh_spotlight_drawer() -> void:
 				str(nem.get("title", "")), str(nem.get("name", "?")), str(nem.get("faction", "")).to_upper(),
 				int(nem.get("encounters", 0)), int(nem.get("wins_against_player", 0)), int(nem.get("losses_to_player", 0)), seen_s])
 	_spotlight_rt.text = "\n".join(lines)
+
+
+func _refresh_tribunal_bar(pf: String) -> void:
+	if tribunal_bar == null or tribunal_box == null or state == null:
+		return
+	CicWidgetsType.clear_children(tribunal_box)
+	var all_cases: Array = OfficerMoraleType.pending_mutiny_cases(state)
+	var mine: Array = []
+	for cv in all_cases:
+		if typeof(cv) == TYPE_DICTIONARY and str((cv as Dictionary).get("faction", pf)) == pf:
+			mine.append(cv as Dictionary)
+	if mine.is_empty():
+		tribunal_bar.visible = false
+		return
+	tribunal_bar.visible = true
+	var hdr := Label.new()
+	hdr.text = "NAVAL TRIBUNAL DOCKET (%d PENDING) — POST-BATTLE MUTINY & TREASON RULINGS" % mine.size()
+	hdr.add_theme_font_size_override("font_size", 12)
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.72, 0.44))
+	CicThemeType.apply_bold(hdr)
+	tribunal_box.add_child(hdr)
+	var max_show: int = mini(mine.size(), 2)
+	for idx in range(max_show):
+		var cd: Dictionary = mine[idx] as Dictionary
+		var cid: String = str(cd.get("id", ""))
+		var kind: String = str(cd.get("kind", "simple_mutiny"))
+		var sname: String = str(cd.get("ship_name", "Warship"))
+		var cnames: String = str(cd.get("culprit_names", "Bridge Ringleaders"))
+		var kind_tag: String = "ENEMY SPY RING" if kind == "spy" else ("HIGH TREASON" if kind == "traitor" else "MUTINY")
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		tribunal_box.add_child(row)
+		var lbl := Label.new()
+		lbl.text = "[%s] %s — %s" % [kind_tag, sname, cnames]
+		lbl.clip_text = true
+		lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		lbl.custom_minimum_size = Vector2(10.0, 0.0)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.74))
+		row.add_child(lbl)
+		var opts: Array = []
+		if kind == "spy":
+			opts = [
+				{"id": "imprison_interrogate", "txt": "Imprison & Interrogate (+25 Intel)", "col": Color(0.50, 0.94, 1.0), "tip": "Strip spies, +25 ONI Intel, reveal handler fleets / +12% Mesan Exposure, +3% Admiralty."},
+				{"id": "exchange", "txt": "Diplomatic Exchange (+120 Cr)", "col": Color(1.0, 0.88, 0.44), "tip": "Trade spies for POWs & reparations: +120 Cr, +5% Public, -4% Admiralty."},
+			]
+		elif kind == "traitor":
+			opts = [
+				{"id": "execute", "txt": "Execute for Treason", "col": Color(1.0, 0.42, 0.38), "tip": "Strip traitors, +8% Admiralty, +6% fleet morale, -6% Public (-5% home bloc)."},
+				{"id": "imprison", "txt": "Imprison for Life (+15 Intel)", "col": Color(0.58, 0.88, 1.0), "tip": "Strip traitors, +4% Public, +2% Admiralty, +15 ONI Intel."},
+			]
+		else:
+			opts = [
+				{"id": "court_martial", "txt": "Court-Martial & Dismiss", "col": Color(1.0, 0.62, 0.38), "tip": "Cashier ringleaders, +6% fleet morale, +3% Admiralty, -4% Public."},
+				{"id": "clemency", "txt": "Clemency & Reassign", "col": Color(0.52, 0.96, 0.72), "tip": "Spare dismissal, +8% fleet morale, +6% Public (+5% home bloc), -4% Admiralty."},
+			]
+		for opt_v in opts:
+			var opt: Dictionary = opt_v as Dictionary
+			var btn := Button.new()
+			btn.text = str(opt["txt"])
+			btn.modulate = opt["col"] as Color
+			btn.tooltip_text = str(opt["tip"])
+			var cap_cid := cid
+			var cap_rul := str(opt["id"])
+			btn.pressed.connect(func() -> void:
+				var res := OfficerMoraleType.resolve_mutiny_case(state, state.player_faction, cap_cid, cap_rul)
+				changed.emit(str(res.get("msg", "")))
+			)
+			row.add_child(btn)
+	if mine.size() > max_show:
+		var more_l := Label.new()
+		more_l.text = "+%d additional tribunal case(s) queued — resolve above to advance docket." % (mine.size() - max_show)
+		more_l.add_theme_font_size_override("font_size", 11)
+		more_l.add_theme_color_override("font_color", Color(0.86, 0.76, 0.66))
+		tribunal_box.add_child(more_l)

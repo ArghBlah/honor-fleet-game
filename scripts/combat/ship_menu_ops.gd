@@ -349,7 +349,8 @@ func _open_enemy_target_menu(enemy: Dictionary, screen_pos: Vector2, global_at: 
 				any_silent_or_dark = true
 			if c_left > 0 and not dark_or_silent:
 				can_board_any = true
-		var b_lbl := "Board with Marines — Capture Prize! (%d craft)" % total_craft if is_struck else "Board with Marines (%d craft)" % total_craft
+		var is_mutiny_tgt := str(enemy.get("mutiny_state", "")) in ["bridge_fight", "defected"]
+		var b_lbl := "Board with Marines — Retake Mutinous Ship! (%d craft)" % total_craft if is_mutiny_tgt else ("Board with Marines — Capture Prize! (%d craft)" % total_craft if is_struck else "Board with Marines (%d craft)" % total_craft)
 		if total_craft <= 0:
 			b_lbl = "Board with Marines (no craft aboard)"
 		elif not can_board_any and any_silent_or_dark:

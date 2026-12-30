@@ -8,6 +8,7 @@ const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 const BattleAarType = preload("res://scripts/combat/battle_aar.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
 
 var g: Control
@@ -904,6 +905,16 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		else:
 			toffs["CREW"] = {"name": "Ship's Company", "grade": c_grade, "xp": 0, "traits": [], "casualty": ""}
 		ts["officers"] = toffs
+		# Build 393: Carry officer morale & covert conspirator metadata into tactical battle for mutiny simulation.
+		ts["orig_side"] = str(ts.get("side", "friendly"))
+		ts["mutiny_state"] = ""
+		if g.strategic_state != null:
+			var sm_d: Dictionary = OfficerMoraleType.ship_morale_summary(g.strategic_state, ss, {})
+			ts["ship_morale"] = float(sm_d.get("morale", 75.0))
+			ts["mutiny_risk_pct"] = int(sm_d.get("mutiny_risk_pct", 0))
+			ts["conspirator_count"] = int(sm_d.get("conspirator_count", 0))
+			ts["unhappy_bloc_count"] = int(sm_d.get("unhappy_bloc_count", 0))
+			ts["bridge_fight_eligible"] = bool(sm_d.get("bridge_fight_eligible", false))
 
 
 func _is_diplomatic_extraction_win() -> bool:
@@ -1152,6 +1163,10 @@ func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
 		"struck": bool(s.get("struck", false)),
 		"captured": bool(s.get("captured", false)),
 		"captured_by": str(s.get("captured_by", "")),
+		"mutiny_state": str(s.get("mutiny_state", "")),
+		"mutiny_escaped": bool(s.get("mutiny_escaped", false)),
+		"mutiny_retaken": bool(s.get("mutiny_retaken", false)),
+		"orig_side": str(s.get("orig_side", str(s.get("side", "friendly")))),
 		"hull_pct": hp_pct,
 		"mag_pct": 100.0 * float(s["magazine"]) / maxf(1.0, float(s["magazine_max"])),
 		"cm_pct": 100.0 * float(s["cm_magazine"]) / maxf(1.0, float(s["cm_magazine_max"])),
@@ -1184,7 +1199,10 @@ func _finish_strategic_battle() -> void:
 	for e in g.hostiles:
 		var uid := str(e.get("strategic_uid", ""))
 		if uid != "":
-			h_stat[uid] = _pack_tactical_ship_status(e)
+			if str(e.get("orig_side", "")) == "friendly":
+				f_stat[uid] = _pack_tactical_ship_status(e)
+			else:
+				h_stat[uid] = _pack_tactical_ship_status(e)
 	var won: bool = _is_battle_victory()
 	var rem_mfs_out: Array = []
 	var pf_id_mf: String = str(g.strategic_state.player_faction)

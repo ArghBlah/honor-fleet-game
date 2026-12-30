@@ -181,6 +181,7 @@ func _initialize() -> void:
 	_test_build_387_adaptive_music_and_stingers()
 	_test_build_391_music_shuffle_and_courier_docking()
 	_test_build_392_officer_morale_and_counterintel()
+	_test_build_393_tactical_mutiny_and_tribunal()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4527,6 +4528,68 @@ func _test_build_392_officer_morale_and_counterintel() -> void:
 	var turned_vis: bool = (not turned_flt.is_empty()) and FogOfWarType.is_fleet_visible_galaxy(st, "manticore", turned_flt)
 	_check(bool(turn_res.get("ok", false)) and turned_vis and OfficerMoraleType.is_compromised(turn_res.get("officer", {}) as Dictionary),
 		"Build 392 Turn Rival Officer: ONI recruits rival officer/admiral and leaks enemy fleet position to player")
+
+
+func _test_build_393_tactical_mutiny_and_tribunal() -> void:
+	var OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
+	var MutinyOpsType = preload("res://scripts/combat/mutiny_ops.gd")
+	var st := StrategicState.new()
+	st.new_campaign("manticore", 39301)
+
+	# 1. Tactical MutinyOps static helpers & color overrides
+	var s_simple: Dictionary = {"id": "f1", "name": "HMS Restless", "alive": true, "mutiny_state": "simple_mutiny"}
+	var s_bf: Dictionary = {"id": "f2", "name": "HMS Vipers", "alive": true, "mutiny_state": "bridge_fight"}
+	var s_def: Dictionary = {"id": "f3", "name": "HMS Judas", "alive": true, "mutiny_state": "defected"}
+	var s_ret: Dictionary = {"id": "f4", "name": "HMS Retaken", "alive": false, "mutiny_state": "retaken"}
+	_check(MutinyOpsType.is_mutinous(s_simple) and MutinyOpsType.is_player_locked(s_simple) and not MutinyOpsType.is_boardable_mutineer(s_simple) and MutinyOpsType.color_override_for(s_simple) == MutinyOpsType.MUTINY_HIGHLIGHT_COLOR,
+		"Build 393 Simple Mutiny: locks player control, highlights yellow/white, and is non-boardable")
+	_check(MutinyOpsType.is_boardable_mutineer(s_bf) and MutinyOpsType.is_boardable_mutineer(s_def) and not MutinyOpsType.is_boardable_mutineer(s_ret) and MutinyOpsType.color_override_for(s_bf) == MutinyOpsType.BRIDGE_FIGHT_COLOR,
+		"Build 393 Bridge Fight & Defector: both bridge_fight and defected ships are boardable by Marines while retaken is struck")
+
+	# 2. Escaped mutinous warship -> Renegade Pirate raider conversion
+	var pf_flt: Dictionary = {}
+	for flt_v in st.fleets.values():
+		var fd: Dictionary = flt_v as Dictionary
+		if str(fd.get("faction", "")) == "manticore" and not (fd.get("ships", []) as Array).is_empty():
+			pf_flt = fd
+			break
+	var sh0: Dictionary = (pf_flt["ships"] as Array)[0] as Dictionary
+	var esc_res: Dictionary = OfficerMoraleType.handle_escaped_mutineer(st, sh0, str(pf_flt.get("system_id", "")), 1)
+	var pfid: String = str(esc_res.get("fleet_id", ""))
+	_check(bool(esc_res.get("became_pirate", false)) and st.fleets.has(pfid) and bool((st.fleets[pfid] as Dictionary).get("is_pirate", false)) and bool((st.fleets[pfid] as Dictionary).get("mutineer_origin", false)),
+		"Build 393 Pirate Escape: escaped mutinous warship spawns a Renegade Pirate fleet")
+
+	# 3. Post-battle Naval Tribunal: simple mutiny, traitor execution, and spy interrogation/exchange
+	var sh_mut: Dictionary = (pf_flt["ships"] as Array)[0] as Dictionary
+	var cap_m: Dictionary = sh_mut.get("captain", {}) as Dictionary
+	OfficerMoraleType.ensure_officer_fields(st, cap_m, "manticore", false)
+	cap_m["morale"] = 15.0
+	var c_simple: Dictionary = OfficerMoraleType.record_mutiny_case(st, "manticore", str(pf_flt.get("id", "")), sh_mut, "simple_mutiny")
+	var cm_res: Dictionary = OfficerMoraleType.resolve_mutiny_case(st, "manticore", str(c_simple.get("id", "")), "court_martial")
+	_check(str(c_simple.get("kind", "")) == "simple_mutiny" and bool(cm_res.get("ok", false)) and bool((sh_mut.get("captain", {}) as Dictionary).get("acting", false)),
+		"Build 393 Tribunal Simple Mutiny: court-martial cashiers ringleader and clears pending case")
+
+	# Traitor case -> execute
+	var sh_tr: Dictionary = {"uid": "tr_ship_393", "name": "HMS Traitor", "captain": {"id": "tr_co_393", "name": "Benedict CO", "role": "CO", "morale": 30.0, "acting": false}, "officers": {}}
+	(pf_flt["ships"] as Array).append(sh_tr)
+	OfficerMoraleType.ensure_officer_fields(st, sh_tr["captain"] as Dictionary, "manticore", false)
+	OfficerMoraleType.plant_covert_status(sh_tr["captain"] as Dictionary, OfficerMoraleType.LOYALTY_TRAITOR, "haven", false)
+	var c_tr: Dictionary = OfficerMoraleType.record_mutiny_case(st, "manticore", str(pf_flt.get("id", "")), sh_tr, "defected")
+	var ex_res: Dictionary = OfficerMoraleType.resolve_mutiny_case(st, "manticore", str(c_tr.get("id", "")), "execute")
+	_check(str(c_tr.get("kind", "")) == "traitor" and bool(ex_res.get("ok", false)) and bool((sh_tr.get("captain", {}) as Dictionary).get("acting", false)),
+		"Build 393 Tribunal Traitor: execution removes traitor CO and resolves treason case")
+
+	# Spy case -> diplomatic exchange credits treasury
+	var sh_spy: Dictionary = {"uid": "spy_ship_393", "name": "HMS Sleeper", "captain": {"id": "spy_co_393", "name": "Mesan CO", "role": "CO", "morale": 50.0, "acting": false}, "officers": {}}
+	(pf_flt["ships"] as Array).append(sh_spy)
+	OfficerMoraleType.ensure_officer_fields(st, sh_spy["captain"] as Dictionary, "manticore", false)
+	OfficerMoraleType.plant_covert_status(sh_spy["captain"] as Dictionary, OfficerMoraleType.LOYALTY_MESA_SLEEPER, "mesa", false)
+	var treas_before: float = float((st.empires["manticore"] as Dictionary).get("treasury", 0.0))
+	var c_spy: Dictionary = OfficerMoraleType.record_mutiny_case(st, "manticore", str(pf_flt.get("id", "")), sh_spy, "retaken")
+	var xchg_res: Dictionary = OfficerMoraleType.resolve_mutiny_case(st, "manticore", str(c_spy.get("id", "")), "exchange")
+	var treas_after: float = float((st.empires["manticore"] as Dictionary).get("treasury", 0.0))
+	_check(str(c_spy.get("kind", "")) == "spy" and bool(xchg_res.get("ok", false)) and absf(treas_after - (treas_before + 120.0)) < 0.01 and OfficerMoraleType.pending_mutiny_cases(st).is_empty(),
+		"Build 393 Tribunal Spy Exchange: strips spy CO, credits +120 Cr treasury, and clears tribunal queue")
 
 
 

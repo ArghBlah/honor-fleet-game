@@ -319,6 +319,22 @@ func _step_missiles(dt: float) -> void:
 						continue
 					keep.append(m)
 				continue
+		# Build 393: Spy takeover IFF redirect signal — incoming enemy missiles divert away from the ship under mutiny.
+		if m.has("spy_redirect_t") and g.game_time >= float(m["spy_redirect_t"]) and not bool(m.get("lost", false)) \
+				and bool(target.get("spy_missile_redirect", false)):
+			m.erase("spy_redirect_t")
+			g._record_event("salvo_spy_redirected", {"salvo_id": int(m["id"]), "ship_id": str(target.get("id", ""))})
+			target = _retarget_salvo(m)
+			if bool(m.get("lost", false)):
+				if _drift_lost_salvo(m, dt):
+					var stray_r: Dictionary = g._ballistic_hit_ship(m, prev_pos, Vector2(m["pos"]))
+					if not stray_r.is_empty():
+						m["target"] = stray_r
+						g._log("[color=yellow]Redirected ballistic salvo #%d crosses %s's path and impacts![/color]" % [int(m["id"]), g._shown_name(stray_r)])
+						_resolve_salvo(m)
+						continue
+					keep.append(m)
+				continue
 		# Build 131 / Build 367: Universal Surrender Beacon — ONLY a struck ship whose light-speed
 		# surrender beacon (recall_t) hasn't reached the salvo yet keeps missiles homing on it.
 		# Destroyed hulks (hulked/going_critical/destroyed) immediately drop lock and trigger retargeting.

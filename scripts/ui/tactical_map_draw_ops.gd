@@ -1107,6 +1107,8 @@ func draw_map() -> void:
 	if g.vector_vfx == null or g.vector_vfx.neon_canvas == null:
 		g.light_show_ops._draw_light_show(mid_world, mid_screen, px)
 	g.boarding_ops._draw_boarding(mid_world, mid_screen, px, font)
+	if g.mutiny_ops != null:
+		g.mutiny_ops.draw_mutiny_overlays(mid_world, mid_screen, px, font)
 	if g.scenario_editor != null:
 		g.scenario_editor.draw_editor(mid_world, mid_screen, px, font)
 	if g.scenario_rt != null:

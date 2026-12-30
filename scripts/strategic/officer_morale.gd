@@ -982,3 +982,301 @@ static func run_turn_rival_officer(state, player_faction: String, target_faction
 	var msg: String = "ONI ASSET RECRUITED: Turned %s %s aboard %s (%s) — %s" % [
 		role_lbl, str(best_target.get("name", "Officer")), best_ship_name, str(best_flt.get("name", "Fleet")), scope_note]
 	return {"ok": true, "officer": best_target, "fleet_id": str(best_flt.get("id", "")), "is_admiral": best_is_adm, "msg": msg}
+
+
+# ---------- Build 393 (Phase 2): Escaped Mutineer Pirate Conversion & Post-Battle Naval Tribunal ----------
+
+const PIRATE_ESCAPE_CHANCE := 0.65
+
+
+static func _pick_pirate_spawn_system(state, origin_sys_id: String) -> String:
+	if state == null:
+		return origin_sys_id
+	var candidates: Array = []
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		var sd: Dictionary = state.systems[sid] as Dictionary
+		var owner_f: String = str(sd.get("owner", ""))
+		if owner_f == "" or owner_f == "pirates" or owner_f == "silesia" or owner_f == "independent":
+			candidates.append(sid)
+	if not candidates.is_empty():
+		var rng := _seeded_rng(state, "pirate_sys:%s:%d" % [origin_sys_id, roundi(float(state.day_float))])
+		return str(candidates[int(rng.randi_range(0, candidates.size() - 1))])
+	if origin_sys_id != "" and state.systems.has(origin_sys_id):
+		return origin_sys_id
+	if not state.systems.is_empty():
+		return str(state.systems.keys()[0])
+	return ""
+
+
+static func handle_escaped_mutineer(state, ship: Dictionary, origin_sys_id: String, force_pirate: int = -1) -> Dictionary:
+	if state == null or ship.is_empty():
+		return {"became_pirate": false, "msg": ""}
+	var sname: String = str(ship.get("name", "Warship"))
+	var suid: String = str(ship.get("uid", sname))
+	var becomes_pirate: bool = false
+	if force_pirate == 1:
+		becomes_pirate = true
+	elif force_pirate == 0:
+		becomes_pirate = false
+	else:
+		var rng := _seeded_rng(state, "mutiny_pirate:%s:%d" % [suid, roundi(float(state.day_float))])
+		becomes_pirate = float(rng.randf()) < PIRATE_ESCAPE_CHANCE
+	if not becomes_pirate:
+		var vanish_msg: String = "MUTINY ESCAPE: %s crossed the hyper-limit and vanished beyond pursuit — struck from the active Naval List." % sname
+		state.add_log(vanish_msg, "alert")
+		return {"became_pirate": false, "fleet_id": "", "system_id": "", "msg": vanish_msg}
+	var spawn_sys: String = _pick_pirate_spawn_system(state, origin_sys_id)
+	var pirate_ship: Dictionary = ship.duplicate(true)
+	pirate_ship["faction"] = "pirates"
+	pirate_ship["mutineer_origin"] = true
+	pirate_ship["hull_pct"] = maxf(35.0, float(pirate_ship.get("hull_pct", 65.0)))
+	pirate_ship["crew_pct"] = maxf(50.0, float(pirate_ship.get("crew_pct", 70.0)))
+	var fid: String = "pirate_mut_%s_%d" % [suid.replace(" ", "_"), roundi(float(state.day_float))]
+	while state.fleets.has(fid):
+		fid += "_r"
+	var sys_name: String = str((state.systems.get(spawn_sys, {}) as Dictionary).get("name", spawn_sys))
+	var pirate_flt: Dictionary = {
+		"id": fid,
+		"name": "Renegade %s" % sname,
+		"faction": "pirates",
+		"system_id": spawn_sys,
+		"ships": [pirate_ship],
+		"is_pirate": true,
+		"mutineer_origin": true,
+		"orders": "raid",
+		"transit_to": "",
+		"transit_days": 0.0,
+		"transit_total": 0.0,
+		"spotted_until_day": float(state.day_float) + 60.0,
+	}
+	state.fleets[fid] = pirate_flt
+	var msg: String = "RENEGADE PIRATE: Escaped mutinous warship %s turned pirate and was last sighted raiding near %s!" % [sname, sys_name]
+	state.add_log(msg, "alert")
+	return {"became_pirate": true, "fleet_id": fid, "system_id": spawn_sys, "msg": msg}
+
+
+static func pending_mutiny_cases(state) -> Array:
+	if state == null or typeof(state.oni) != TYPE_DICTIONARY:
+		return []
+	var raw: Variant = (state.oni as Dictionary).get("mutiny_cases", [])
+	if typeof(raw) != TYPE_ARRAY:
+		return []
+	return raw as Array
+
+
+static func record_mutiny_case(state, faction_id: String, fleet_id: String, ship: Dictionary, mutiny_state: String) -> Dictionary:
+	if state == null or ship.is_empty():
+		return {}
+	if typeof(state.oni) != TYPE_DICTIONARY:
+		state.oni = {}
+	var o: Dictionary = state.oni as Dictionary
+	if not o.has("mutiny_cases") or typeof(o["mutiny_cases"]) != TYPE_ARRAY:
+		o["mutiny_cases"] = []
+	var cases: Array = o["mutiny_cases"] as Array
+	var suid: String = str(ship.get("uid", ship.get("id", "")))
+	for existing_v in cases:
+		if typeof(existing_v) == TYPE_DICTIONARY and str((existing_v as Dictionary).get("ship_uid", "")) == suid:
+			return existing_v as Dictionary
+	var sname: String = str(ship.get("name", "Warship"))
+	var culprits: Array = []
+	var culprit_names: PackedStringArray = PackedStringArray()
+	var has_spy: bool = false
+	var has_traitor: bool = false
+	var handler_fac: String = ""
+	var primary_bloc: String = ""
+	var check_offs: Array = []
+	var cap: Dictionary = ship.get("captain", {}) as Dictionary
+	if not cap.is_empty() and not bool(cap.get("acting", false)):
+		check_offs.append({"role": "CO", "off": cap})
+	var offs: Dictionary = ship.get("officers", {}) as Dictionary
+	for rk in offs.keys():
+		var od_v: Variant = offs[rk]
+		if typeof(od_v) == TYPE_DICTIONARY and not (od_v as Dictionary).is_empty() and not bool((od_v as Dictionary).get("acting", false)):
+			check_offs.append({"role": str(rk), "off": od_v as Dictionary})
+	for item_v in check_offs:
+		var item: Dictionary = item_v as Dictionary
+		var od: Dictionary = item["off"] as Dictionary
+		var st_l: String = str(od.get("loyalty_status", LOYALTY_LOYAL))
+		if st_l == LOYALTY_RIVAL_MOLE or st_l == LOYALTY_MESA_SLEEPER:
+			has_spy = true
+			od["loyalty_exposed"] = true
+			if handler_fac == "":
+				handler_fac = str(od.get("loyalty_handler", "mesa"))
+			culprits.append({"id": str(od.get("id", "")), "name": str(od.get("name", "Officer")), "role": str(item["role"]), "status": st_l, "bloc": officer_bloc(od)})
+			culprit_names.append("%s %s" % [str(item["role"]), str(od.get("name", "Officer"))])
+		elif st_l == LOYALTY_TRAITOR:
+			has_traitor = true
+			od["loyalty_exposed"] = true
+			if handler_fac == "":
+				handler_fac = str(od.get("loyalty_handler", ""))
+			if primary_bloc == "":
+				primary_bloc = officer_bloc(od)
+			culprits.append({"id": str(od.get("id", "")), "name": str(od.get("name", "Officer")), "role": str(item["role"]), "status": st_l, "bloc": officer_bloc(od)})
+			culprit_names.append("%s %s" % [str(item["role"]), str(od.get("name", "Officer"))])
+	# For simple mutiny with no spies/traitors, identify the lowest-morale ringleader(s)
+	if culprits.is_empty():
+		var worst_off: Dictionary = {}
+		var worst_role: String = "CO"
+		var worst_m: float = 101.0
+		for item_v in check_offs:
+			var item: Dictionary = item_v as Dictionary
+			var od: Dictionary = item["off"] as Dictionary
+			var om: float = float(od.get("morale", DEFAULT_MORALE))
+			if om < worst_m:
+				worst_m = om
+				worst_off = od
+				worst_role = str(item["role"])
+		if not worst_off.is_empty():
+			primary_bloc = officer_bloc(worst_off)
+			culprits.append({"id": str(worst_off.get("id", "")), "name": str(worst_off.get("name", "Officer")), "role": worst_role, "status": "mutineer", "bloc": primary_bloc})
+			culprit_names.append("%s %s" % [worst_role, str(worst_off.get("name", "Officer"))])
+	var case_kind: String = "spy" if has_spy else ("traitor" if (has_traitor or mutiny_state in ["bridge_fight", "defected", "retaken"]) else "simple_mutiny")
+	var cid: String = "trib_%s_%d" % [suid.replace(" ", "_"), roundi(float(state.day_float))]
+	var cdict: Dictionary = {
+		"id": cid,
+		"faction": faction_id,
+		"fleet_id": fleet_id,
+		"ship_uid": suid,
+		"ship_name": sname,
+		"mutiny_state": mutiny_state,
+		"kind": case_kind,
+		"handler": handler_fac,
+		"bloc": primary_bloc,
+		"culprits": culprits,
+		"culprit_names": ", ".join(culprit_names) if not culprit_names.is_empty() else "Bridge Ringleaders",
+		"day": float(state.day_float),
+	}
+	cases.append(cdict)
+	var kind_lbl: String = "Enemy Spy Ring" if case_kind == "spy" else ("High Treason / Takeover" if case_kind == "traitor" else "Shipboard Mutiny")
+	state.add_log("NAVAL TRIBUNAL PENDING (%s): %s aboard %s — convene ruling in BuPers." % [kind_lbl, str(cdict["culprit_names"]), sname], "alert")
+	return cdict
+
+
+static func _strip_case_culprits(state, faction_id: String, case_d: Dictionary) -> void:
+	var culprit_ids: Array = []
+	for cv in (case_d.get("culprits", []) as Array):
+		if typeof(cv) == TYPE_DICTIONARY:
+			var oid: String = str((cv as Dictionary).get("id", ""))
+			if oid != "":
+				culprit_ids.append(oid)
+	if culprit_ids.is_empty():
+		return
+	for flt_v in state.fleets.values():
+		var flt: Dictionary = flt_v as Dictionary
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		var cur_sys: String = str(flt.get("system_id", ""))
+		for sh_v in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_v as Dictionary
+			var cap: Dictionary = sh.get("captain", {}) as Dictionary
+			if not cap.is_empty() and str(cap.get("id", "")) in culprit_ids:
+				sh["captain"] = _make_acting_stub("CO", cur_sys)
+			var offs: Dictionary = sh.get("officers", {}) as Dictionary
+			for rk in offs.keys():
+				var od: Dictionary = offs[rk] as Dictionary
+				if str(od.get("id", "")) in culprit_ids:
+					offs[rk] = _make_acting_stub(str(rk), cur_sys)
+
+
+static func _adjust_fleet_officers_morale(state, faction_id: String, fleet_id: String, delta: float) -> void:
+	if state == null or not state.fleets.has(fleet_id):
+		return
+	var flt: Dictionary = state.fleets[fleet_id] as Dictionary
+	if str(flt.get("faction", "")) != faction_id:
+		return
+	for sh_v in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_v as Dictionary
+		var cap: Dictionary = sh.get("captain", {}) as Dictionary
+		if not cap.is_empty() and not bool(cap.get("acting", false)):
+			cap["morale"] = clampf(float(cap.get("morale", DEFAULT_MORALE)) + delta, 0.0, 100.0)
+		var offs: Dictionary = sh.get("officers", {}) as Dictionary
+		for rk in offs.keys():
+			var od: Dictionary = offs[rk] as Dictionary
+			if not od.is_empty() and not bool(od.get("acting", false)):
+				od["morale"] = clampf(float(od.get("morale", DEFAULT_MORALE)) + delta, 0.0, 100.0)
+
+
+static func resolve_mutiny_case(state, faction_id: String, case_id: String, ruling: String) -> Dictionary:
+	if state == null or typeof(state.oni) != TYPE_DICTIONARY:
+		return {"ok": false, "msg": "No tribunal state."}
+	var cases: Array = pending_mutiny_cases(state)
+	var idx: int = -1
+	var case_d: Dictionary = {}
+	for i in range(cases.size()):
+		if typeof(cases[i]) == TYPE_DICTIONARY and str((cases[i] as Dictionary).get("id", "")) == case_id:
+			idx = i
+			case_d = cases[i] as Dictionary
+			break
+	if idx < 0:
+		return {"ok": false, "msg": "Tribunal case not found."}
+	var sname: String = str(case_d.get("ship_name", "Warship"))
+	var cnames: String = str(case_d.get("culprit_names", "Officers"))
+	var flt_id: String = str(case_d.get("fleet_id", ""))
+	var bloc_id: String = str(case_d.get("bloc", ""))
+	var handler_f: String = str(case_d.get("handler", ""))
+	var msg: String = ""
+	match ruling:
+		"court_martial":
+			_strip_case_culprits(state, faction_id, case_d)
+			_adjust_fleet_officers_morale(state, faction_id, flt_id, 6.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", 3.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "public", -4.0)
+			if bloc_id != "" and bloc_id != "admiralty" and bloc_id != "public":
+				DomesticFactionsType.adjust_bloc(state, faction_id, bloc_id, -4.0)
+			msg = "COURT-MARTIAL (%s): %s cashiered & imprisoned (+6%% fleet morale, +3%% Admiralty, -4%% Public)." % [sname, cnames]
+		"clemency":
+			_adjust_fleet_officers_morale(state, faction_id, flt_id, 8.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "public", 6.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", -4.0)
+			if bloc_id != "" and bloc_id != "admiralty" and bloc_id != "public":
+				DomesticFactionsType.adjust_bloc(state, faction_id, bloc_id, 5.0)
+			msg = "CLEMENCY & REASSIGN (%s): %s spared dismissal (+8%% fleet morale, +6%% Public, -4%% Admiralty)." % [sname, cnames]
+		"execute":
+			_strip_case_culprits(state, faction_id, case_d)
+			_adjust_fleet_officers_morale(state, faction_id, flt_id, 6.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", 8.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "public", -6.0)
+			if bloc_id != "" and bloc_id != "admiralty" and bloc_id != "public":
+				DomesticFactionsType.adjust_bloc(state, faction_id, bloc_id, -5.0)
+			msg = "EXECUTED FOR HIGH TREASON (%s): %s shot by firing squad (+8%% Admiralty, +6%% fleet morale, -6%% Public)." % [sname, cnames]
+		"imprison":
+			_strip_case_culprits(state, faction_id, case_d)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "public", 4.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", 2.0)
+			var oni_d: Dictionary = state.oni as Dictionary
+			oni_d["intel_points"] = int(oni_d.get("intel_points", 0)) + 15
+			if oni_d.has("mesa_shadow"):
+				var ms: Dictionary = oni_d["mesa_shadow"] as Dictionary
+				ms["exposure"] = clampf(float(ms.get("exposure", 0.0)) + 5.0, 0.0, 100.0)
+			msg = "IMPRISONED FOR LIFE (%s): %s remanded to naval prison (+4%% Public, +2%% Admiralty, +15 ONI Intel)." % [sname, cnames]
+		"imprison_interrogate":
+			_strip_case_culprits(state, faction_id, case_d)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", 3.0)
+			var oni_d2: Dictionary = state.oni as Dictionary
+			oni_d2["intel_points"] = int(oni_d2.get("intel_points", 0)) + 25
+			var extra_s: String = "+25 ONI Intel"
+			if handler_f == "mesa" and oni_d2.has("mesa_shadow"):
+				var ms2: Dictionary = oni_d2["mesa_shadow"] as Dictionary
+				ms2["exposure"] = clampf(float(ms2.get("exposure", 0.0)) + 12.0, 0.0, 100.0)
+				extra_s += ", +12%% Mesan Exposure"
+			elif handler_f != "":
+				for hflt_v in state.fleets.values():
+					var hflt: Dictionary = hflt_v as Dictionary
+					if str(hflt.get("faction", "")) == handler_f:
+						hflt["spotted_until_day"] = maxf(float(hflt.get("spotted_until_day", -1.0)), float(state.day_float) + 25.0)
+				extra_s += ", %s fleets revealed 25d" % handler_f.capitalize()
+			msg = "SPY IMPRISONED & INTERROGATED (%s): %s broken by ONI (%s, +3%% Admiralty)." % [sname, cnames, extra_s]
+		"exchange":
+			_strip_case_culprits(state, faction_id, case_d)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "public", 5.0)
+			DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", -4.0)
+			if state.empires.has(faction_id):
+				var emp: Dictionary = state.empires[faction_id] as Dictionary
+				emp["treasury"] = float(emp.get("treasury", 0.0)) + 120.0
+			msg = "DIPLOMATIC SPY EXCHANGE (%s): %s traded for POWs & reparations (+120 Cr, +5%% Public, -4%% Admiralty)." % [sname, cnames]
+		_:
+			return {"ok": false, "msg": "Unknown tribunal ruling: %s" % ruling}
+	cases.remove_at(idx)
+	state.add_log("NAVAL TRIBUNAL: %s" % msg, "intel")
+	return {"ok": true, "ruling": ruling, "msg": msg}

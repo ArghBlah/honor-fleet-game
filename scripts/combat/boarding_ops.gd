@@ -7,6 +7,7 @@ extends RefCounted
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const MutinyOpsType = preload("res://scripts/combat/mutiny_ops.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var g: Control
@@ -14,9 +15,14 @@ func _init(host: Control) -> void:
 	g = host
 
 # A ship the given side can send craft at: an enemy ship that is fighting (and, for you, detected)
-# or has struck, and has not been captured.
+# or has struck, and has not been captured. Build 393: friendly Marines can also board a mutinous
+# ship undergoing a bridge-fight takeover or traitor defection to retake control.
 func _boardable(t: Dictionary, side: String) -> bool:
-	if t.is_empty() or g._side_of(t) == side or bool(t.get("captured", false)):
+	if t.is_empty() or bool(t.get("captured", false)):
+		return false
+	if side == "friendly" and MutinyOpsType.is_boardable_mutineer(t):
+		return true
+	if g._side_of(t) == side:
 		return false
 	if bool(t["alive"]):
 		return side == "hostile" or g._detected_ship(t)
@@ -63,6 +69,13 @@ func _board_target_at(p: Vector2) -> Dictionary:
 		if d < best:
 			best = d
 			found = e
+	for f in g.friendlies:
+		if not _boardable(f, "friendly"):
+			continue
+		var df = p.distance_to(g.last_mid_screen + (Vector2(f["pos"]) - g.last_mid_world) * g.last_px)
+		if df < best:
+			best = df
+			found = f
 	return found
 
 func _aim_board(screen_pos: Vector2) -> void:
@@ -443,6 +456,10 @@ func _step_boarding_fights() -> void:
 
 func _capture_ship(t: Dictionary, side: String, crew: float) -> void:
 	t.erase("boarding")
+	# Build 393: Retaking our own mutinous/defected warship puts her out of the battle as 'struck colors'.
+	if side == "friendly" and str(t.get("orig_side", "")) == "friendly" and MutinyOpsType.is_mutinous(t) and g.mutiny_ops != null:
+		g.mutiny_ops.complete_mutiny_retake(t, true)
+		return
 	t["captured"] = true
 	t["captured_by"] = side
 	t["prize_crew"] = crew

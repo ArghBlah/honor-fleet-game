@@ -5,7 +5,17 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 392 (**Build 392: Officer-Level Morale, Domestic Bloc Ties, Spies/Traitors & ONI Counter-Intel [Phase 1]**; `BUILD_LABEL` in `scripts/playtest.gd` reads `392`).
+- Latest build: 393 (**Build 393: Tactical Mutiny, Bridge-Fight Takeover, Spy Missile Redirect, Boarding Retake, Pirate Escape & Naval Tribunal [Phase 2]**; `BUILD_LABEL` in `scripts/playtest.gd` reads `393`).
+
+### Build 393 — Tactical Mutiny, Bridge-Fight Takeover, Spy Missile Redirect, Boarding Retake, Pirate Escape & Naval Tribunal (Phase 2)
+- **Tactical Mutiny & Bridge-Fight Engine (`scripts/combat/mutiny_ops.gd` [NEW], `scripts/playtest.gd`, `scripts/combat/salvo_ops.gd`, `scripts/combat/boarding_ops.gd`, `scripts/combat/withdraw_ops.gd`, `scripts/combat/ship_menu_ops.gd`, `scripts/ui/tactical_input_ops.gd`, `scripts/ui/tactical_map_draw_ops.gd`):**
+  - Added pure `MutinyOps` combat module ticking once per `10s` of simulated time inside `_run_cycle_end_periodic()` (identical in both `10s WeGo` and `Continuous Pause-and-Order`).
+  - **Simple Mutiny:** Low-morale / unhappy-bloc ships can strike colors, highlight yellow/white (`MUTINY · FLEEING`), strip player control, stand down their own salvos, and burn for the battle-map edge ASAP.
+  - **Bridge-Fight Takeover & Spy Missile Redirect:** Ships with 2+ traitors/spies (or a compromised CO + low morale) trigger a `30s` Bridge Fight (`BRIDGE FIGHT` orange/cyan overlay). Spies broadcast a light-speed `IFF REDIRECT` signal (`spy_redirect_t` in `salvo_ops.gd` + `spy_missile_redirect` exclusion in `_enemies_of`) diverting incoming enemy missiles so the player has a window to right-click the ship and send **Marine Boarding Parties** (`Board with Marines — Retake Mutinous Ship!`). Retaking the ship puts it out for the battle as `"struck colors"` (`mutiny_retaken = true`). If traitors win, the ship defects to `"hostile"` (`MUTINOUS DEFECTOR!`) and fires on friendlies (still boardable to retake).
+- **Escaped Mutineer Pirate Conversion & Post-Battle Naval Tribunal (`scripts/strategic/officer_morale.gd`, `scripts/strategic/strategic_bridge_ops.gd`, `scripts/strategic/strategic_state.gd`, `scripts/strategic/ui/bupers_panel.gd`):**
+  - Escaping off the battle-map edge removes the mutinous ship from the player fleet and gives a **65%** chance (`PIRATE_ESCAPE_CHANCE`) of spawning a Renegade Pirate raider fleet (`mutineer_origin = true`).
+  - Recovered/retaken mutinous ships queue post-battle **Naval Tribunal** cases surfaced in a zero-scroll bar at the top of `BuPersPanel` with meaningful pros/cons: Simple Mutiny (*Court-Martial & Dismiss* vs *Clemency & Reassign*), Traitors (*Execute for Treason* vs *Imprison for Life*), and Spies (*Imprison & Interrogate (ONI)* vs *Diplomatic Exchange*).
+- **Verification (`scripts/tests/headless_tests.gd`):** Added `_test_build_393_tactical_mutiny_and_tribunal()` covering simple mutiny locking/highlighting, bridge-fight/defector boarding eligibility, escaped-mutineer pirate conversion, and all three Naval Tribunal case dispositions.
 
 ### Build 392 — Officer-Level Morale, Domestic Bloc Ties, Spies/Traitors & ONI Counter-Intel (Phase 1)
 - **Officer Morale, Domestic Blocs & Covert Loyalty (`scripts/strategic/officer_morale.gd` [NEW], `scripts/strategic/bupers_system.gd`):**

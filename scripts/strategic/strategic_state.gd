@@ -41,6 +41,7 @@ const CampaignBookmarksType = preload("res://scripts/strategic/campaign_bookmark
 const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
 const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
 const GunboatDiplomacyType = preload("res://scripts/strategic/gunboat_diplomacy.gd")
+const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -2923,11 +2924,22 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		var pf_adm_b := BuPersType.admiral_bonuses_for_fleet(pf)
 		var pf_cas_mult := float(pf_adm_b.get("casualty_mult", 1.0))
 		var updated_p: Array = []
+		var p_won_chk: bool = str(result.get("outcome", "lost")) == "won"
 		for sh in (pf["ships"] as Array):
 			var uid := str(sh["uid"])
 			if p_status.has(uid):
 				var st: Dictionary = p_status[uid]
-				if bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
+				var m_state: String = str(st.get("mutiny_state", ""))
+				var m_escaped: bool = bool(st.get("mutiny_escaped", false))
+				var m_retaken: bool = bool(st.get("mutiny_retaken", false))
+				var mutiny_recovered: bool = m_retaken or (m_state != "" and p_won_chk and (bool(st.get("alive", false)) or bool(st.get("struck", false))))
+				if m_escaped:
+					p_lost += 1
+					p_lost_classes.append(str(sh.get("class_id", "")))
+					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
+					sh["hull_pct"] = clampf(float(st.get("hull_pct", 65.0)), 15.0, 100.0)
+					OfficerMoraleType.handle_escaped_mutineer(self, sh, str(enc_d.get("system_id", "")))
+				elif bool(st.get("alive", false)) or bool(st.get("withdrawn", false)) or mutiny_recovered:
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
 					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
 					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
@@ -2941,12 +2953,13 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 						sh["shakedown_done"] = true
 						sh["shakedown_days"] = SHAKEDOWN_TARGET_DAYS
 						add_log("BAPTISM OF FIRE: %s completed combat shakedown and is now fully battle-seasoned!" % str(sh["name"]), "info")
+					if m_state != "" or m_retaken:
+						OfficerMoraleType.record_mutiny_case(self, player_faction, pf_id, sh, m_state)
 					updated_p.append(sh)
 				else:
 					p_lost += 1
 					p_lost_classes.append(str(sh.get("class_id", "")))
 					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
-					var p_won_chk: bool = str(result.get("outcome", "lost")) == "won"
 					var hf_captor: String = str(enc_d.get("hostile_faction", ""))
 					if not p_won_chk and PLAYABLE_FACTIONS.has(hf_captor) and rng.randf() < 0.45:
 						var cap_p_v = sh.get("captain", {})

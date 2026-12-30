@@ -90,12 +90,19 @@ func _leave_battle(s: Dictionary) -> void:
 	s["withdrawing"] = false
 	s["withdrawn_disabled"] = g._disabled_reason(s) != ""   # Build 86: scored half points if she left disabled
 	g._leave_formation(s)
-	g._record_event("ship_withdrawn", {"ship_id": str(s["id"]), "name": str(s["name"])})
-	g.flash.append({"pos": Vector2(s["pos"]), "text": "WITHDRAWN", "age": 0.0})
-	if g._is_hostile(s):
-		g._log("[color=#80ff99]%s leaves the battle at the edge of the map.[/color]" % g._shown_name(s))
+	var mstate: String = str(s.get("mutiny_state", ""))
+	if mstate == "simple_mutiny" or mstate == "defected":
+		s["mutiny_escaped"] = true
+		g._record_event("mutiny_ship_escaped", {"ship_id": str(s["id"]), "name": str(s["name"]), "mutiny_state": mstate})
+		g.flash.append({"pos": Vector2(s["pos"]), "text": "MUTINY ESCAPED!", "age": 0.0})
+		g._log("[color=#ffbe44][b]MUTINOUS SHIP ESCAPED:[/b] %s crossed the battle-map edge and fled into deep space! (High risk of turning pirate.)[/color]" % str(s["name"]))
 	else:
-		g._log("[color=#80ff99]%s leaves the battle at the edge of the map. She is out of the fight and safe.[/color]" % s["name"])
+		g._record_event("ship_withdrawn", {"ship_id": str(s["id"]), "name": str(s["name"])})
+		g.flash.append({"pos": Vector2(s["pos"]), "text": "WITHDRAWN", "age": 0.0})
+		if g._is_hostile(s):
+			g._log("[color=#80ff99]%s leaves the battle at the edge of the map.[/color]" % g._shown_name(s))
+		else:
+			g._log("[color=#80ff99]%s leaves the battle at the edge of the map. She is out of the fight and safe.[/color]" % s["name"])
 	g.battle_end_pending = not g._any_alive(g.friendlies) or not g._any_alive(g.hostiles)
 
 

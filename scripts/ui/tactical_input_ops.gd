@@ -11,6 +11,7 @@ const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
 const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd")
+const MutinyOpsType = preload("res://scripts/combat/mutiny_ops.gd")
 
 var g: Control
 func _init(host: Control) -> void:
@@ -66,7 +67,11 @@ func _move_click(event: InputEventMouseButton) -> void:
 		# a detected (or struck/boardable) enemy ship opens the Enemy Target Command Menu (Engage, Kite, Fire, Board, Surrender)!
 		var f_under: String = _friendly_at(start_sc)
 		if not dragged and f_under != "":
-			g.ship_menu_ops._open_ship_menu(f_under, event.global_position)
+			var f_ship: Dictionary = g._ship(f_under)
+			if MutinyOpsType.is_boardable_mutineer(f_ship):
+				g.ship_menu_ops._open_enemy_target_menu(f_ship, start_sc, event.global_position)
+			else:
+				g.ship_menu_ops._open_ship_menu(f_under, event.global_position)
 		else:
 			var e_under: Dictionary = g._enemy_at_for_menu(start_sc)
 			if e_under.is_empty() and not dragged and g.tactical_map_draw_ops != null:
