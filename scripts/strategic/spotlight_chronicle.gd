@@ -232,6 +232,14 @@ static func ensure_chronicle(state) -> Dictionary:
 	ch["next_galactic_event_id"] = maxi(1, int(ch.get("next_galactic_event_id", 1)))
 	if typeof(ch.get("galactic_history", null)) != TYPE_ARRAY:
 		ch["galactic_history"] = []
+	if typeof(ch.get("empire_relics", null)) != TYPE_ARRAY:
+		ch["empire_relics"] = []
+	if typeof(ch.get("surveyed_anomaly_systems", null)) != TYPE_DICTIONARY:
+		ch["surveyed_anomaly_systems"] = {}
+	if typeof(ch.get("triggered_event_arcs", null)) != TYPE_ARRAY:
+		ch["triggered_event_arcs"] = []
+	if typeof(ch.get("event_cooldowns", null)) != TYPE_DICTIONARY:
+		ch["event_cooldowns"] = {}
 	if typeof(ch.get("war_ledger", null)) != TYPE_DICTIONARY:
 		ch["war_ledger"] = {}
 	var wl: Dictionary = ch["war_ledger"]
@@ -1055,6 +1063,14 @@ static func build_shareable_chronicle_text(state) -> String:
 			str(nem.get("title", "")), str(nem.get("name", "?")), str(nem.get("faction", "")).to_upper(),
 			int(nem.get("encounters", 0)), int(nem.get("wins_against_player", 0)), int(nem.get("losses_to_player", 0)),
 			str(nem.get("status", "active")).to_upper()])
+	var relics: Array = ch.get("empire_relics", [])
+	if not relics.is_empty():
+		lines.append("\n[EMPIRE RELICS & DOCTRINES]")
+		for rel_item in relics:
+			if typeof(rel_item) != TYPE_DICTIONARY:
+				continue
+			var rd: Dictionary = rel_item
+			lines.append("- [%s] %s — %s" % [str(rd.get("date", "")), str(rd.get("name", "Relic")), str(rd.get("desc", ""))])
 	var ghist: Array = ch.get("galactic_history", [])
 	if not ghist.is_empty():
 		lines.append("\n[GALACTIC CHRONICLE]")

@@ -732,6 +732,32 @@ static func purchase_neutral_supplies(state, faction_id: String, fleet_id: Strin
 	return {"ok": true, "msg": msg}
 
 
+static func _system_modifier_mult(sys: Dictionary, key: String) -> float:
+	var m_arr: Array = sys.get("modifiers", []) as Array
+	if m_arr.is_empty():
+		return 1.0
+	var out: float = 1.0
+	for m_item in m_arr:
+		if typeof(m_item) == TYPE_DICTIONARY:
+			out *= maxf(0.2, float((m_item as Dictionary).get(key, 1.0)))
+	return out
+
+
+static func _empire_relic_mult(state, faction_id: String, key: String) -> float:
+	if state == null or faction_id != str(state.player_faction):
+		return 1.0
+	if not (state.chronicle is Dictionary):
+		return 1.0
+	var relics: Array = state.chronicle.get("empire_relics", []) as Array
+	if relics.is_empty():
+		return 1.0
+	var out: float = 1.0
+	for r_item in relics:
+		if typeof(r_item) == TYPE_DICTIONARY:
+			out *= maxf(0.2, float((r_item as Dictionary).get(key, 1.0)))
+	return out
+
+
 static func system_yard_mult(sys: Dictionary) -> float:
 	var foc_id := str(sys.get("prod_focus", "balanced"))
 	var f_spec: Dictionary = FOCUS_DEFS.get(foc_id, FOCUS_DEFS["balanced"])
@@ -741,7 +767,8 @@ static func system_yard_mult(sys: Dictionary) -> float:
 	var occ_mult := 0.65 if int(sys.get("occupied_months", 0)) > 0 else 1.0
 	var fnd_lv: int = clampi(int(sys.get("spares_foundry_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
 	var fnd_yard_mult: float = 1.0 + 0.06 * float(fnd_lv)
-	return float(f_spec["yard_mult"]) * raid_yard_mult * blk_mult * occ_mult * fnd_yard_mult
+	var mod_yard_mult: float = _system_modifier_mult(sys, "yard_mult")
+	return float(f_spec["yard_mult"]) * raid_yard_mult * blk_mult * occ_mult * fnd_yard_mult * mod_yard_mult
 
 
 static func system_monthly_output(state, sys: Dictionary, faction_id: String) -> Dictionary:
@@ -782,7 +809,10 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var is_wh_hub: bool = bool(sys.get("wormhole_hub", false))
 	var wh_mult: float = 1.28 if is_wh_hub else 1.0
 	var wh_tolls_cr: float = (18.0 * status_mult) if is_wh_hub else 0.0
-	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0)) * wh_mult) + wh_tolls_cr + lane_cr_eff
+	var mod_econ_mult: float = _system_modifier_mult(sys, "econ_mult") * _empire_relic_mult(state, faction_id, "econ_mult")
+	var mod_msl_mult: float = _system_modifier_mult(sys, "msl_mult") * _empire_relic_mult(state, faction_id, "msl_mult")
+	var mod_spr_mult: float = _system_modifier_mult(sys, "spares_mult") * _empire_relic_mult(state, faction_id, "spares_mult")
+	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0)) * wh_mult * mod_econ_mult) + wh_tolls_cr + lane_cr_eff
 	var fp_b: float = EmpireIdentityType.get_float(faction_id, "free_port_transit_bonus", 0.0)
 	if fp_b > 0.001:
 		var has_ext_nb := false
@@ -794,7 +824,7 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 				break
 		if has_ext_nb:
 			econ_cr *= (1.0 + fp_b)
-	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_msl_mult * ord_msl_mult * 0.75 * tech_yield * raid_msl_mult * status_mult * float(doc_m.get("msl_mult", 1.0))
+	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_msl_mult * ord_msl_mult * 0.75 * tech_yield * raid_msl_mult * status_mult * float(doc_m.get("msl_mult", 1.0)) * mod_msl_mult
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
 		var pct := clampf(float(alloc.get(mt, 0.0)), 0.0, 100.0) / 100.0
@@ -802,7 +832,7 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		var spec_m: float = ord_spec_mult if mt != "standard" else 1.0
 		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt) * mt_boon * spec_m)
 	var msl := MissileTypesType.total_stocks(bd)
-	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_spr_mult * fnd_spr_mult * tech_yield * raid_spr_mult * status_mult * polity_spr * float(doc_m.get("spares_mult", 1.0))) + int(lane_b["spares"])
+	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_spr_mult * fnd_spr_mult * tech_yield * raid_spr_mult * status_mult * polity_spr * float(doc_m.get("spares_mult", 1.0)) * mod_spr_mult) + int(lane_b["spares"])
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),

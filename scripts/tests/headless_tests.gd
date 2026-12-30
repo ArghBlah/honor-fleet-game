@@ -172,6 +172,7 @@ func _initialize() -> void:
 	_test_build_358_drift_pivoting()
 	_test_build_359_missile_momentum_and_polity_convoys()
 	_test_build_360_heard_enemy_ping_interrupt()
+	_test_build_378_event_engine_upgrade()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3914,6 +3915,77 @@ func _test_build_360_heard_enemy_ping_interrupt() -> void:
 		"Build 360 Active Ping Pause: finished fading hostile ping does not re-interrupt Approach to Contact")
 	_check(not bool(PlaytestScript.should_interrupt_for_ping({"side": "friendly", "heard": true, "done": false})),
 		"Build 360 Active Ping Pause: friendly ping does not interrupt Approach to Contact")
+
+
+func _test_build_378_event_engine_upgrade() -> void:
+	var GalacticEventsType = load("res://scripts/strategic/galactic_events.gd")
+	var SpotlightChronicleType = load("res://scripts/strategic/spotlight_chronicle.gd")
+	var BuLogType = load("res://scripts/strategic/bulog_system.gd")
+	var BuResType = load("res://scripts/strategic/bures_system.gd")
+	var st = StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(st)
+	_check(ch.has("empire_relics") and ch.has("surveyed_anomaly_systems") and ch.has("triggered_event_arcs") and ch.has("event_cooldowns"),
+		"Build 378 Event Engine: chronicle initializes relics, surveyed systems, triggered arcs, and cooldowns")
+	# 1. Chain flags branching memory
+	var ev_stub: Dictionary = {"id": "ge_test", "arc_id": "torch_liberation", "act": 1, "system_name": "Torch"}
+	GalacticEventsType.set_flag(ev_stub, "backed_abolitionists", true)
+	GalacticEventsType.set_flag(ev_stub, "envoy_stance", "hardline")
+	_check(GalacticEventsType.has_flag(ev_stub, "backed_abolitionists") and not GalacticEventsType.has_flag(ev_stub, "missing_flag") and str(GalacticEventsType.get_flag(ev_stub, "envoy_stance", "")) == "hardline",
+		"Build 378 Event Engine: chain_flags set/has/get memory works cleanly")
+	# 2. Structured chips & art path fallback on legacy arc
+	var brief: Dictionary = GalacticEventsType.get_act_brief(ev_stub)
+	var ch_list: Array = brief.get("choices", []) as Array
+	var first_chips: Array = (ch_list[0] as Dictionary).get("chips", []) as Array if not ch_list.is_empty() else []
+	_check(str(brief.get("category", "")) == "crisis" and not first_chips.is_empty() and str(brief.get("art_path", "")) == "",
+		"Build 378 Event Engine: get_act_brief injects category, art_path fallback, and parsed effect chips")
+	var parsed: Array = GalacticEventsType.parse_detail_chips("Costs 45 Cr -> +12% Reformers, -6% Old Guard, Unlocks Secret Path")
+	var tones: Array = []
+	for p in parsed:
+		tones.append(str((p as Dictionary).get("tone", "")))
+	_check(tones.has("warn") and tones.has("good") and tones.has("bad") and tones.has("branch"),
+		"Build 378 Event Engine: parse_detail_chips classifies warn, good, bad, and branch tones")
+	# 3. Permanent System Modifier boosts BuLog output & yard speed
+	var m_sys: Dictionary = st.systems["manticore"]
+	var out_before: Dictionary = BuLogType.system_monthly_output(st, m_sys, "manticore")
+	var yd_before: float = BuLogType.system_yard_mult(m_sys)
+	var mod_ok: bool = GalacticEventsType.apply_system_modifier(st, "manticore", {
+		"id": "test_relic_foundry",
+		"name": "Gravitic Slipway Calibration",
+		"econ_mult": 1.20,
+		"yard_mult": 1.15,
+		"research_bonus": 4.0,
+	})
+	var out_after: Dictionary = BuLogType.system_monthly_output(st, m_sys, "manticore")
+	var yd_after: float = BuLogType.system_yard_mult(m_sys)
+	_check(mod_ok and float(out_after["econ_cr"]) > float(out_before["econ_cr"]) and yd_after > yd_before * 1.10,
+		"Build 378 Event Engine: permanent system modifier boosts BuLog econ and yard multiplier")
+	# 4. Permanent Empire Relic boosts BuRes RP pool and exports in Chronicle text
+	var emp: Dictionary = st.empires["manticore"]
+	var rp_before: float = BuResType.effective_monthly_rp_pool(st, emp, "manticore")
+	var rel_ok: bool = GalacticEventsType.grant_empire_relic(st, {
+		"id": "test_ghost_rider_archive",
+		"name": "Ghost Rider Telemetry Archive",
+		"desc": "+15% Empire Research output.",
+		"research_mult": 1.15,
+	})
+	var rp_after: float = BuResType.effective_monthly_rp_pool(st, emp, "manticore")
+	var chron_txt: String = SpotlightChronicleType.build_shareable_chronicle_text(st)
+	_check(rel_ok and rp_after > rp_before * 1.10 and chron_txt.contains("[EMPIRE RELICS & DOCTRINES]") and chron_txt.contains("Ghost Rider Telemetry Archive"),
+		"Build 378 Event Engine: empire relic boosts BuRes RP pool and renders in shareable Chronicle")
+	# 5. Situational hooks mark surveyed neutral systems and handle post-battle cleanly
+	var neutral_sid := ""
+	for sid_k in st.systems.keys():
+		var own_s: String = str((st.systems[sid_k] as Dictionary).get("owner", ""))
+		if own_s == "" or own_s == "neutral":
+			neutral_sid = str(sid_k)
+			break
+	if neutral_sid != "":
+		GalacticEventsType.on_system_entered(st, {"id": "flt_test", "name": "Survey Force"}, neutral_sid)
+		_check(bool((st.chronicle["surveyed_anomaly_systems"] as Dictionary).get(neutral_sid, false)),
+			"Build 378 Event Engine: on_system_entered marks unclaimed frontier system as surveyed")
+	_check(not GalacticEventsType.on_battle_resolved(st, "manticore", "pirates", true, {"encounter_kind": "pirate_base", "h_lost": 3}),
+		"Build 378 Event Engine: on_battle_resolved executes cleanly with empty Build 378 leviathan registry")
 
 
 

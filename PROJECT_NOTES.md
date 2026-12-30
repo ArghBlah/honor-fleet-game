@@ -5,7 +5,20 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 377 (**Build 377: Hotfix — Fix `VectorVfx.is_3d_ships_active()` Call for 3D Escape Pods**; `BUILD_LABEL` in `scripts/playtest.gd` reads `377`).
+- Latest build: 378 (**Build 378: Narrative & Worldbuilding Pass Phase 1 — Event Engine & Modal Upgrade**; `BUILD_LABEL` in `scripts/playtest.gd` reads `378`).
+
+### Build 378 — Narrative & Worldbuilding Pass Phase 1: Event Engine & Modal Upgrade
+- **Event Engine Upgrade (`scripts/strategic/galactic_events.gd`, `scripts/strategic/strategic_state.gd`, `scripts/strategic/spotlight_chronicle.gd`):**
+  - Added situational trigger hooks: `on_system_entered()` (first player fleet entry into unclaimed/neutral frontier systems) wired into `StrategicState.step_days()`, and `on_battle_resolved()` (post-battle Leviathan/after-action chains) wired into both `auto_resolve_pending()` and `apply_tactical_result()`, plus `spawn_specific_arc()` and category metadata (`SYSTEM ANOMALY`, `AFTER-ACTION`, `GALACTIC CRISIS`, `FIELD OF HONOR`).
+  - Added persistent branching memory (`chain_flags` via `set_flag`/`has_flag`/`get_flag`) so Act I/II decisions can adapt later acts and gate Act III endings.
+  - Added Permanent System Modifiers (`apply_system_modifier()` stored on `state.systems[sys_id]["modifiers"]`) and Permanent Empire Relics (`grant_empire_relic()` stored in `state.chronicle["empire_relics"]`, exported in `SpotlightChronicle.build_shareable_chronicle_text()`).
+  - Added `event_art_path(arc_id, act)` (`res://assets/events/<arc_id>_act<N>.webp` → `<arc_id>.webp` → fallback) and `parse_detail_chips()` + `_finalize_brief()` so all legacy and upcoming arcs expose transparent, color-coded choice effect chips (`good`/`warn`/`bad`/`branch`/`info`) and optional `locked` state.
+- **Economy & Research Integration (`scripts/strategic/bulog_system.gd`, `scripts/strategic/bures_system.gd`):**
+  - Applied system modifiers (`econ_mult`, `msl_mult`, `spares_mult`, `yard_mult`) and empire relics (`econ_mult`, `msl_mult`, `spares_mult`) in `BuLogSystem.system_monthly_output()` and `system_yard_mult()`, and applied `research_mult` / `research_bonus` in `BuResSystem.effective_monthly_rp_pool()` without circular preloads.
+- **Event Modal & Inspector UI (`scripts/strategic/strategic_map_ui.gd`):**
+  - Upgraded `galactic_event_panel` with a category badge, framed widescreen art banner slot (with clean stylized tactical fallback until Build 381 plates are generated), zero-scrollbar `HFlowContainer` color-coded choice effect chips, lock-state rendering, and responsive viewport clamping in `_apply_responsive_layout()`.
+  - Displayed active Permanent System Modifiers directly in the System Inspector (`system_infra_body`).
+- **Verification (`scripts/tests/headless_tests.gd`):** Added `_test_build_378_event_engine_upgrade()` covering chronicle initialization, `chain_flags`, legacy chip parsing, permanent system modifiers in BuLog, empire relics in BuRes & Chronicle export, and situational trigger hooks.
 
 ### Build 377 — Hotfix: Fix `VectorVfx.is_3d_ships_active()` Call for 3D Escape Pods
 - Fixed Build 376 runtime error (`Nonexistent function 'is_3d_ship_mode' in base 'RefCounted (VectorVfx)'`) in `scripts/playtest.gd` (`_draw_ew_bursts_pods_and_debris`) by calling `vector_vfx.is_3d_ships_active()`.

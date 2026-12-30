@@ -16,9 +16,21 @@ const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 const FIRST_ELIGIBLE_DAY := 120.0
 const COOLDOWN_MIN_DAYS := 240.0
 const COOLDOWN_MAX_DAYS := 320.0
+const ANOMALY_COOLDOWN_DAYS := 95.0
+const LEVIATHAN_COOLDOWN_DAYS := 110.0
 const ACT_GAP_MIN_DAYS := 55.0
 const ACT_GAP_MAX_DAYS := 85.0
 const ACT_RESPONSE_WINDOW_DAYS := 120.0
+
+const CAT_CRISIS := "crisis"
+const CAT_ANOMALY := "anomaly"
+const CAT_LEVIATHAN := "leviathan"
+const CAT_DUEL := "duel"
+
+# Populated in Build 379 with bespoke System Anomaly & Post-Battle Leviathan chains.
+const ANOMALY_ARC_DEFS: Array = []
+const LEVIATHAN_ARC_DEFS: Array = []
+const DUEL_ARC_DEFS: Array = []
 
 const ARC_DEFS := [
 	{
@@ -174,22 +186,200 @@ static func _pick_focal_system(state, preferred: Array) -> String:
 	return str(keys[idx])
 
 
-static func _spawn_arc(state, ch: Dictionary) -> void:
-	var ad: Dictionary = _pick_arc_def(state, ch)
-	var sys_id: String = _pick_focal_system(state, ad.get("preferred_systems", []) as Array)
-	if sys_id == "":
-		ch["next_galactic_event_day"] = float(state.day_float) + 90.0
+static func category_meta(category: String) -> Dictionary:
+	match category:
+		CAT_ANOMALY:
+			return {"label": "SYSTEM ANOMALY", "color": Color(0.45, 0.92, 1.0)}
+		CAT_LEVIATHAN:
+			return {"label": "AFTER-ACTION", "color": Color(1.0, 0.56, 0.42)}
+		CAT_DUEL:
+			return {"label": "FIELD OF HONOR", "color": Color(0.95, 0.72, 1.0)}
+		_:
+			return {"label": "GALACTIC CRISIS", "color": Color(1.0, 0.85, 0.42)}
+
+
+static func event_art_path(arc_id: String, act: int = 1) -> String:
+	if arc_id == "":
+		return ""
+	var staged := "res://assets/events/%s_act%d.webp" % [arc_id, clampi(act, 1, 3)]
+	if ResourceLoader.exists(staged):
+		return staged
+	var shared := "res://assets/events/%s.webp" % arc_id
+	if ResourceLoader.exists(shared):
+		return shared
+	return ""
+
+
+static func set_flag(ev: Dictionary, flag_key: String, val: Variant = true) -> void:
+	if flag_key == "":
 		return
+	if not ev.has("chain_flags") or typeof(ev["chain_flags"]) != TYPE_DICTIONARY:
+		ev["chain_flags"] = {}
+	(ev["chain_flags"] as Dictionary)[flag_key] = val
+
+
+static func has_flag(ev: Dictionary, flag_key: String) -> bool:
+	if flag_key == "" or typeof(ev.get("chain_flags", null)) != TYPE_DICTIONARY:
+		return false
+	var fl: Dictionary = ev["chain_flags"]
+	if not fl.has(flag_key):
+		return false
+	var v: Variant = fl[flag_key]
+	if typeof(v) == TYPE_BOOL:
+		return bool(v)
+	return v != null and str(v) != ""
+
+
+static func get_flag(ev: Dictionary, flag_key: String, default_val: Variant = null) -> Variant:
+	if flag_key == "" or typeof(ev.get("chain_flags", null)) != TYPE_DICTIONARY:
+		return default_val
+	return (ev["chain_flags"] as Dictionary).get(flag_key, default_val)
+
+
+static func apply_system_modifier(state, sys_id: String, mod: Dictionary) -> bool:
+	if state == null or sys_id == "" or not state.systems.has(sys_id):
+		return false
 	var sys: Dictionary = state.systems[sys_id]
-	var sys_name: String = str(sys.get("name", sys_id))
+	if typeof(sys.get("modifiers", null)) != TYPE_ARRAY:
+		sys["modifiers"] = []
+	var mods: Array = sys["modifiers"]
+	var mid: String = str(mod.get("id", "")).strip_edges()
+	if mid == "":
+		mid = "mod_%d" % (mods.size() + 1)
+	var entry: Dictionary = {
+		"id": mid,
+		"name": str(mod.get("name", "System Modifier")),
+		"desc": str(mod.get("desc", "")),
+		"econ_mult": float(mod.get("econ_mult", 1.0)),
+		"msl_mult": float(mod.get("msl_mult", 1.0)),
+		"spares_mult": float(mod.get("spares_mult", 1.0)),
+		"yard_mult": float(mod.get("yard_mult", 1.0)),
+		"sensor_bonus": float(mod.get("sensor_bonus", 0.0)),
+		"research_bonus": float(mod.get("research_bonus", 0.0)),
+		"date": SpotlightChronicleType._date_str(state),
+	}
+	var replaced := false
+	for i in range(mods.size()):
+		if typeof(mods[i]) == TYPE_DICTIONARY and str((mods[i] as Dictionary).get("id", "")) == mid:
+			mods[i] = entry
+			replaced = true
+			break
+	if not replaced:
+		mods.append(entry)
+	sys["modifiers"] = mods
+	var sum_s: String = format_modifier_summary(entry)
+	state.add_log("PERMANENT SYSTEM MODIFIER (%s): %s%s" % [
+		str(sys.get("name", sys_id)), str(entry["name"]), (" (%s)" % sum_s) if sum_s != "" else ""], "politics")
+	return true
+
+
+static func get_system_modifiers(state, sys_id: String) -> Array:
+	if state == null or not state.systems.has(sys_id):
+		return []
+	var sys: Dictionary = state.systems[sys_id]
+	var m_v = sys.get("modifiers", [])
+	return m_v as Array if typeof(m_v) == TYPE_ARRAY else []
+
+
+static func grant_empire_relic(state, relic: Dictionary) -> bool:
+	if state == null:
+		return false
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var relics: Array = ch.get("empire_relics", [])
+	var rid: String = str(relic.get("id", "")).strip_edges()
+	if rid == "":
+		rid = "relic_%d" % (relics.size() + 1)
+	var entry: Dictionary = {
+		"id": rid,
+		"name": str(relic.get("name", "Admiralty Relic")),
+		"desc": str(relic.get("desc", "")),
+		"econ_mult": float(relic.get("econ_mult", 1.0)),
+		"msl_mult": float(relic.get("msl_mult", 1.0)),
+		"spares_mult": float(relic.get("spares_mult", 1.0)),
+		"research_mult": float(relic.get("research_mult", 1.0)),
+		"combat_mult": float(relic.get("combat_mult", 1.0)),
+		"date": SpotlightChronicleType._date_str(state),
+	}
+	var replaced := false
+	for i in range(relics.size()):
+		if typeof(relics[i]) == TYPE_DICTIONARY and str((relics[i] as Dictionary).get("id", "")) == rid:
+			relics[i] = entry
+			replaced = true
+			break
+	if not replaced:
+		relics.append(entry)
+	ch["empire_relics"] = relics
+	var sum_s: String = format_modifier_summary(entry)
+	state.add_log("EMPIRE RELIC UNLOCKED: %s%s" % [
+		str(entry["name"]), (" (%s)" % sum_s) if sum_s != "" else ""], "politics")
+	return true
+
+
+static func get_empire_relics(state) -> Array:
+	if state == null:
+		return []
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var r_v = ch.get("empire_relics", [])
+	return r_v as Array if typeof(r_v) == TYPE_ARRAY else []
+
+
+static func format_modifier_summary(mod: Dictionary) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	var econ_m: float = float(mod.get("econ_mult", 1.0))
+	if absf(econ_m - 1.0) >= 0.005:
+		parts.append("%+d%% Econ" % roundi((econ_m - 1.0) * 100.0))
+	var msl_m: float = float(mod.get("msl_mult", 1.0))
+	if absf(msl_m - 1.0) >= 0.005:
+		parts.append("%+d%% Missiles" % roundi((msl_m - 1.0) * 100.0))
+	var spr_m: float = float(mod.get("spares_mult", 1.0))
+	if absf(spr_m - 1.0) >= 0.005:
+		parts.append("%+d%% Spares" % roundi((spr_m - 1.0) * 100.0))
+	var yd_m: float = float(mod.get("yard_mult", 1.0))
+	if absf(yd_m - 1.0) >= 0.005:
+		parts.append("%+d%% Yards" % roundi((yd_m - 1.0) * 100.0))
+	var rd_m: float = float(mod.get("research_mult", 1.0))
+	if absf(rd_m - 1.0) >= 0.005:
+		parts.append("%+d%% Research" % roundi((rd_m - 1.0) * 100.0))
+	var rd_b: float = float(mod.get("research_bonus", 0.0))
+	if absf(rd_b) >= 0.05:
+		parts.append("%+.1f RP/mo" % rd_b)
+	var sen_b: float = float(mod.get("sensor_bonus", 0.0))
+	if absf(sen_b) >= 0.01:
+		parts.append("%+d%% Sensors" % roundi(sen_b * 100.0))
+	var cmb_m: float = float(mod.get("combat_mult", 1.0))
+	if absf(cmb_m - 1.0) >= 0.005:
+		parts.append("%+d%% Fleet Combat" % roundi((cmb_m - 1.0) * 100.0))
+	return ", ".join(parts)
+
+
+static func spawn_specific_arc(state, arc_def: Dictionary, sys_id: String, extra_ctx: Dictionary = {}) -> bool:
+	if state == null or arc_def.is_empty():
+		return false
+	if not active_event(state).is_empty():
+		return false
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var resolved_sid: String = sys_id
+	if resolved_sid == "" or not state.systems.has(resolved_sid):
+		resolved_sid = _pick_focal_system(state, arc_def.get("preferred_systems", []) as Array)
+	if resolved_sid == "":
+		return false
+	var sys: Dictionary = state.systems[resolved_sid]
+	var sys_name: String = str(sys.get("name", resolved_sid))
 	var eid: int = int(ch.get("next_galactic_event_id", 1))
 	ch["next_galactic_event_id"] = eid + 1
+	var cat: String = str(arc_def.get("category", CAT_CRISIS))
+	var aid: String = str(arc_def.get("arc_id", ""))
+	var trig: Array = ch.get("triggered_event_arcs", [])
+	if aid != "" and not trig.has(aid):
+		trig.append(aid)
+		ch["triggered_event_arcs"] = trig
 	var ev: Dictionary = {
 		"id": "ge_%d" % eid,
-		"arc_id": str(ad["arc_id"]),
-		"title": str(ad["title"]),
-		"short_title": str(ad["short_title"]),
-		"system_id": sys_id,
+		"arc_id": aid,
+		"category": cat,
+		"title": str(arc_def.get("title", "Galactic Event")),
+		"short_title": str(arc_def.get("short_title", "Event")),
+		"system_id": resolved_sid,
 		"system_name": sys_name,
 		"act": 1,
 		"awaiting_choice": true,
@@ -197,14 +387,161 @@ static func _spawn_arc(state, ch: Dictionary) -> void:
 		"next_act_day": 0.0,
 		"act1_choice": "",
 		"act2_choice": "",
+		"chain_flags": {},
+		"context": extra_ctx.duplicate(true),
 		"summary_log": [],
 	}
 	ch["galactic_event"] = ev
-	state.add_log("GALACTIC EVENT (ACT I): %s breaks near %s — open the Galactic Event briefing on the Star Map." % [
-		str(ev["title"]), sys_name], "politics")
+	var cmeta: Dictionary = category_meta(cat)
+	state.add_log("%s (ACT I): %s breaks near %s — open the briefing on the Star Map." % [
+		str(cmeta["label"]), str(ev["title"]), sys_name], "politics")
+	return true
+
+
+static func on_system_entered(state, flt: Dictionary, sys_id: String) -> bool:
+	if state == null or sys_id == "" or not state.systems.has(sys_id):
+		return false
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var sys: Dictionary = state.systems[sys_id]
+	var owner_s: String = str(sys.get("owner", ""))
+	# Only unclaimed/neutral frontier systems trigger first-survey anomalies
+	if owner_s != "" and owner_s != "neutral":
+		return false
+	var surveyed: Dictionary = ch.get("surveyed_anomaly_systems", {})
+	if bool(surveyed.get(sys_id, false)):
+		return false
+	surveyed[sys_id] = true
+	ch["surveyed_anomaly_systems"] = surveyed
+	if not active_event(state).is_empty() or ANOMALY_ARC_DEFS.is_empty():
+		return false
+	var cds: Dictionary = ch.get("event_cooldowns", {})
+	if float(state.day_float) < float(cds.get(CAT_ANOMALY, 0.0)):
+		return false
+	var trig: Array = ch.get("triggered_event_arcs", [])
+	var candidates: Array = []
+	for a_item in ANOMALY_ARC_DEFS:
+		var ad: Dictionary = a_item
+		var aid: String = str(ad.get("arc_id", ""))
+		if trig.has(aid):
+			continue
+		var pref: Array = ad.get("preferred_systems", []) as Array
+		if pref.is_empty() or pref.has(sys_id):
+			candidates.append(ad)
+	if candidates.is_empty():
+		return false
+	var pick_idx: int = int(state.rng.randi_range(0, candidates.size() - 1))
+	var picked: Dictionary = candidates[pick_idx] as Dictionary
+	var ok: bool = spawn_specific_arc(state, picked, sys_id, {"fleet_id": str(flt.get("id", "")), "fleet_name": str(flt.get("name", "Task Force"))})
+	if ok:
+		cds[CAT_ANOMALY] = float(state.day_float) + ANOMALY_COOLDOWN_DAYS
+		ch["event_cooldowns"] = cds
+	return ok
+
+
+static func on_battle_resolved(state, sys_id: String, hostile_faction: String, won: bool, battle_meta: Dictionary = {}) -> bool:
+	if state == null or not won:
+		return false
+	if not active_event(state).is_empty() or LEVIATHAN_ARC_DEFS.is_empty():
+		return false
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var cds: Dictionary = ch.get("event_cooldowns", {})
+	if float(state.day_float) < float(cds.get(CAT_LEVIATHAN, 0.0)):
+		return false
+	var trig: Array = ch.get("triggered_event_arcs", [])
+	var enc_kind: String = str(battle_meta.get("encounter_kind", "fleet"))
+	var h_lost: int = int(battle_meta.get("h_lost", 0))
+	var candidates: Array = []
+	for a_item in LEVIATHAN_ARC_DEFS:
+		var ad: Dictionary = a_item
+		var aid: String = str(ad.get("arc_id", ""))
+		if trig.has(aid):
+			continue
+		var req_facs: Array = ad.get("trigger_factions", []) as Array
+		if not req_facs.is_empty() and not req_facs.has(hostile_faction):
+			continue
+		var req_kind: String = str(ad.get("trigger_encounter_kind", ""))
+		if req_kind != "" and req_kind != enc_kind:
+			continue
+		var min_kills: int = int(ad.get("min_hostile_kills", 0))
+		if h_lost < min_kills:
+			continue
+		candidates.append(ad)
+	if candidates.is_empty():
+		return false
+	var pick_idx: int = int(state.rng.randi_range(0, candidates.size() - 1))
+	var picked: Dictionary = candidates[pick_idx] as Dictionary
+	var ctx: Dictionary = battle_meta.duplicate(true)
+	ctx["hostile_faction"] = hostile_faction
+	var ok: bool = spawn_specific_arc(state, picked, sys_id, ctx)
+	if ok:
+		cds[CAT_LEVIATHAN] = float(state.day_float) + LEVIATHAN_COOLDOWN_DAYS
+		ch["event_cooldowns"] = cds
+	return ok
+
+
+static func parse_detail_chips(detail: String) -> Array:
+	var out: Array = []
+	var clean: String = detail.strip_edges()
+	if clean == "":
+		return out
+	var normalized: String = clean.replace(" -> ", ", ").replace("->", ", ").replace(" · ", ", ").replace("; ", ", ")
+	var raw_parts: PackedStringArray = normalized.split(",", false)
+	for rp in raw_parts:
+		var seg: String = str(rp).strip_edges()
+		if seg == "":
+			continue
+		var low: String = seg.to_lower()
+		var tone: String = "info"
+		if low.begins_with("unlock") or low.begins_with("branch:") or low.begins_with("path:") or low.contains("sets flag"):
+			tone = "branch"
+		elif low.begins_with("costs ") or low.begins_with("cost ") or low.begins_with("spend ") or low.contains("cr upfront") or low.contains("pressure +"):
+			tone = "warn"
+		elif seg.begins_with("-") or low.contains(" - ") or low.contains("loses") or low.contains("penalty") or low.contains("friction") or low.contains("hostile") or low.contains("suspicion"):
+			tone = "bad"
+		elif seg.begins_with("+") or low.contains(" +") or low.begins_with("gain ") or low.contains("bonus") or low.contains("relic") or low.contains("permanent") or low.contains("pressure -"):
+			tone = "good"
+		out.append({"text": seg, "tone": tone})
+	return out
+
+
+static func _finalize_brief(ev: Dictionary, brief: Dictionary) -> Dictionary:
+	if brief.is_empty():
+		return brief
+	var out: Dictionary = brief.duplicate(true)
+	var arc_id: String = str(ev.get("arc_id", ""))
+	var act_n: int = int(ev.get("act", 1))
+	var cat: String = str(ev.get("category", out.get("category", CAT_CRISIS)))
+	out["category"] = cat
+	out["art_path"] = event_art_path(arc_id, act_n)
+	var raw_choices: Array = out.get("choices", []) as Array
+	var norm_choices: Array = []
+	for c_item in raw_choices:
+		if typeof(c_item) != TYPE_DICTIONARY:
+			continue
+		var cd: Dictionary = (c_item as Dictionary).duplicate(true)
+		if not cd.has("chips") or typeof(cd["chips"]) != TYPE_ARRAY or (cd["chips"] as Array).is_empty():
+			cd["chips"] = parse_detail_chips(str(cd.get("detail", "")))
+		if not cd.has("locked"):
+			cd["locked"] = false
+		norm_choices.append(cd)
+	out["choices"] = norm_choices
+	return out
+
+
+static func _spawn_arc(state, ch: Dictionary) -> void:
+	var ad: Dictionary = _pick_arc_def(state, ch)
+	var sys_id: String = _pick_focal_system(state, ad.get("preferred_systems", []) as Array)
+	if sys_id == "":
+		ch["next_galactic_event_day"] = float(state.day_float) + 90.0
+		return
+	spawn_specific_arc(state, ad, sys_id)
 
 
 static func get_act_brief(ev: Dictionary) -> Dictionary:
+	return _finalize_brief(ev, _raw_act_brief(ev))
+
+
+static func _raw_act_brief(ev: Dictionary) -> Dictionary:
 	var arc_id: String = str(ev.get("arc_id", "torch_liberation"))
 	var act: int = int(ev.get("act", 1))
 	var sys_n: String = str(ev.get("system_name", "the Frontier"))
@@ -546,7 +883,7 @@ static func choose_option(state, choice_id: String, timed_out: bool = false) -> 
 	var act: int = int(ev.get("act", 1))
 	var title_s: String = str(ev.get("title", "Galactic Event"))
 	var sys_n: String = str(ev.get("system_name", "the Frontier"))
-	var note: String = _apply_choice_effects(state, pf, emp, arc_id, act, choice_id)
+	var note: String = _apply_choice_effects(state, pf, emp, arc_id, act, choice_id, ev)
 	DomesticFactionsType.sync_empire_approval(state, pf)
 
 	var slog: Array = ev.get("summary_log", [])
@@ -611,7 +948,7 @@ static func _adjust_neutral_relations(state, pf: String, delta: int) -> void:
 			DiplomacySystemType.adjust_relation(state, pf, os, delta)
 
 
-static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: String, act: int, cid: String) -> String:
+static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: String, act: int, cid: String, _ev: Dictionary = {}) -> String:
 	if arc_id == "torch_liberation":
 		if act == 1:
 			if cid == "open_back":

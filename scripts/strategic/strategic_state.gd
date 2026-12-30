@@ -1856,6 +1856,7 @@ func step_days(dt_days: float) -> Dictionary:
 					flt["raider_fading"] = false
 				if flt_fac == player_faction:
 					add_log("%s arrived in %s (%s)." % [str(flt["name"]), s_name, "Wormhole Terminus" if was_wh else "Hyper-Limit"], "move")
+					GalacticEventsType.on_system_entered(self, flt, arrived_id)
 					if bool(arr_sys.get("pirate_den", false)) and bool(arr_sys.get("pirate_base_alive", false)) and not bool(arr_sys.get("den_discovered", false)):
 						if PirateOpsType.can_unmask_den(self, arrived_id):
 							add_log("ONI TRACE MATCH: %s matches captured pirate nav-logs — use 'Investigate System' to sweep and pinpoint the hidden base!" % s_name, "intel")
@@ -2859,6 +2860,14 @@ func auto_resolve_pending() -> Dictionary:
 		"prizes": 0,
 		"flagship": auto_flag_name,
 	})
+	GalacticEventsType.on_battle_resolved(self, str(enc.get("system_id", "")), hf_fac, won, {
+		"mode": "Auto",
+		"encounter_kind": enc_kind,
+		"p_lost": p_lost.size(),
+		"h_lost": h_lost.size(),
+		"hostile_power": hp,
+		"prizes": 0,
+	})
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var outcome_txt := "VICTORY" if won else "DEFEAT"
 	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)." % [
@@ -3173,6 +3182,14 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		"prizes": captured_prizes.size(),
 		"flagship": tac_flag_name,
 		"aar_summary": aar_summary,
+	})
+	GalacticEventsType.on_battle_resolved(self, str(enc_d.get("system_id", "")), hf_fac2, won, {
+		"mode": "Tactical",
+		"encounter_kind": str(enc_d.get("encounter_kind", "fleet")),
+		"p_lost": p_lost,
+		"h_lost": h_lost,
+		"hostile_power": float(enc_d.get("hostile_power", 0.0)),
+		"prizes": captured_prizes.size(),
 	})
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var wipe_note := ""

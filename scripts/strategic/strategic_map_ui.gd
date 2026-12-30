@@ -313,8 +313,13 @@ var flashpoint_decline_btn: Button
 var flashpoint_close_btn: Button
 var galactic_event_cue_btn: Button
 var galactic_event_panel: MilspecPanelType
+var galactic_event_tag_lbl: Label
 var galactic_event_hdr: Label
 var galactic_event_sub: Label
+var galactic_event_banner_frame: PanelContainer
+var galactic_event_art: TextureRect
+var galactic_event_art_fallback: PanelContainer
+var galactic_event_art_fallback_lbl: Label
 var galactic_event_body: RichTextLabel
 var galactic_event_choices_box: VBoxContainer
 var galactic_event_close_btn: Button
@@ -1977,39 +1982,102 @@ func _build_hud() -> void:
 	)
 	fp_btns2.add_child(flashpoint_close_btn)
 
-	# Build 152: Grounded 3-Act Galactic Event Decision Modal
+	# Build 152 / Build 378: Grounded 3-Act Galactic Event Decision Modal with Widescreen Art Banner & Effect Chips
 	galactic_event_panel = MilspecPanelType.new(false, true, 16.0, 14.0)
 	galactic_event_panel.anchor_left = 0.5
 	galactic_event_panel.anchor_right = 0.5
 	galactic_event_panel.anchor_top = 0.5
 	galactic_event_panel.anchor_bottom = 0.5
-	galactic_event_panel.offset_left = -350.0
-	galactic_event_panel.offset_right = 350.0
-	galactic_event_panel.offset_top = -245.0
-	galactic_event_panel.offset_bottom = 245.0
+	galactic_event_panel.offset_left = -380.0
+	galactic_event_panel.offset_right = 380.0
+	galactic_event_panel.offset_top = -310.0
+	galactic_event_panel.offset_bottom = 310.0
 	galactic_event_panel.visible = false
 	add_child(galactic_event_panel)
 	var ge_v := VBoxContainer.new()
-	ge_v.add_theme_constant_override("separation", 8)
+	ge_v.add_theme_constant_override("separation", 7)
 	galactic_event_panel.add_child(ge_v)
+	var ge_hdr_row := HBoxContainer.new()
+	ge_hdr_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ge_hdr_row.add_theme_constant_override("separation", 10)
+	ge_v.add_child(ge_hdr_row)
+	var ge_tag_box := PanelContainer.new()
+	var ge_tag_sb := StyleBoxFlat.new()
+	ge_tag_sb.bg_color = Color(0.08, 0.14, 0.22, 0.92)
+	ge_tag_sb.border_color = Color(0.45, 0.72, 0.92, 0.75)
+	ge_tag_sb.set_border_width_all(1)
+	ge_tag_sb.set_corner_radius_all(4)
+	ge_tag_sb.content_margin_left = 8.0
+	ge_tag_sb.content_margin_right = 8.0
+	ge_tag_sb.content_margin_top = 2.0
+	ge_tag_sb.content_margin_bottom = 2.0
+	ge_tag_box.add_theme_stylebox_override("panel", ge_tag_sb)
+	galactic_event_tag_lbl = Label.new()
+	galactic_event_tag_lbl.text = "GALACTIC CRISIS"
+	galactic_event_tag_lbl.add_theme_font_size_override("font_size", 11)
+	galactic_event_tag_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
+	ge_tag_box.add_child(galactic_event_tag_lbl)
+	ge_hdr_row.add_child(ge_tag_box)
 	galactic_event_hdr = Label.new()
 	galactic_event_hdr.text = "✦ GALACTIC EVENT"
 	galactic_event_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	galactic_event_hdr.add_theme_font_size_override("font_size", 17)
 	galactic_event_hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
-	ge_v.add_child(galactic_event_hdr)
+	ge_hdr_row.add_child(galactic_event_hdr)
 	galactic_event_sub = Label.new()
 	galactic_event_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	galactic_event_sub.add_theme_font_size_override("font_size", 12)
 	galactic_event_sub.add_theme_color_override("font_color", Color(0.62, 0.90, 1.0))
 	ge_v.add_child(galactic_event_sub)
+	# Widescreen Event Art Banner (680x148 framed slot with stylized tactical fallback when plate is absent)
+	galactic_event_banner_frame = PanelContainer.new()
+	galactic_event_banner_frame.custom_minimum_size = Vector2(0.0, 148.0)
+	galactic_event_banner_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var ge_ban_sb := StyleBoxFlat.new()
+	ge_ban_sb.bg_color = Color(0.04, 0.08, 0.14, 0.96)
+	ge_ban_sb.border_color = Color(0.32, 0.54, 0.76, 0.72)
+	ge_ban_sb.set_border_width_all(1)
+	ge_ban_sb.set_corner_radius_all(4)
+	ge_ban_sb.content_margin_left = 2.0
+	ge_ban_sb.content_margin_right = 2.0
+	ge_ban_sb.content_margin_top = 2.0
+	ge_ban_sb.content_margin_bottom = 2.0
+	galactic_event_banner_frame.add_theme_stylebox_override("panel", ge_ban_sb)
+	ge_v.add_child(galactic_event_banner_frame)
+	galactic_event_art = TextureRect.new()
+	galactic_event_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	galactic_event_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	galactic_event_art.custom_minimum_size = Vector2(0.0, 144.0)
+	galactic_event_art.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galactic_event_art.visible = false
+	galactic_event_banner_frame.add_child(galactic_event_art)
+	galactic_event_art_fallback = PanelContainer.new()
+	galactic_event_art_fallback.custom_minimum_size = Vector2(0.0, 44.0)
+	galactic_event_art_fallback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var ge_fb_sb := StyleBoxFlat.new()
+	ge_fb_sb.bg_color = Color(0.06, 0.11, 0.19, 0.92)
+	ge_fb_sb.border_color = Color(0.24, 0.45, 0.66, 0.45)
+	ge_fb_sb.set_border_width_all(1)
+	ge_fb_sb.content_margin_left = 12.0
+	ge_fb_sb.content_margin_right = 12.0
+	ge_fb_sb.content_margin_top = 8.0
+	ge_fb_sb.content_margin_bottom = 8.0
+	galactic_event_art_fallback.add_theme_stylebox_override("panel", ge_fb_sb)
+	galactic_event_art_fallback_lbl = Label.new()
+	galactic_event_art_fallback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	galactic_event_art_fallback_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	galactic_event_art_fallback_lbl.add_theme_font_size_override("font_size", 12)
+	galactic_event_art_fallback_lbl.add_theme_color_override("font_color", Color(0.58, 0.80, 0.96, 0.90))
+	galactic_event_art_fallback.add_child(galactic_event_art_fallback_lbl)
+	galactic_event_banner_frame.add_child(galactic_event_art_fallback)
 	galactic_event_body = RichTextLabel.new()
 	galactic_event_body.bbcode_enabled = true
 	galactic_event_body.fit_content = true
-	galactic_event_body.custom_minimum_size = Vector2(0.0, 88.0)
+	galactic_event_body.scroll_active = false
+	galactic_event_body.custom_minimum_size = Vector2(0.0, 74.0)
 	ge_v.add_child(galactic_event_body)
 	galactic_event_choices_box = VBoxContainer.new()
-	galactic_event_choices_box.add_theme_constant_override("separation", 6)
+	galactic_event_choices_box.add_theme_constant_override("separation", 7)
 	galactic_event_choices_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ge_v.add_child(galactic_event_choices_box)
 	var ge_foot := HBoxContainer.new()
@@ -2284,6 +2352,13 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		encounter_panel.offset_right = ew * 0.5
 		encounter_panel.offset_top = -eh * 0.5
 		encounter_panel.offset_bottom = eh * 0.5
+	if galactic_event_panel != null:
+		var gew := minf(vp_w - 44.0, maxf(720.0, roundf(760.0 * sc)))
+		var geh := minf(vp_h - 40.0, maxf(540.0, roundf(620.0 * sc)))
+		galactic_event_panel.offset_left = -gew * 0.5
+		galactic_event_panel.offset_right = gew * 0.5
+		galactic_event_panel.offset_top = -geh * 0.5
+		galactic_event_panel.offset_bottom = geh * 0.5
 	GameSettingsType.apply_scale_to_tree(top_bar)
 	if map_tools_panel != null:
 		GameSettingsType.apply_scale_to_tree(map_tools_panel)
@@ -4696,10 +4771,51 @@ func _refresh_galactic_event_cue() -> void:
 		var act_n: int = int(ev.get("act", 1))
 		var rom: String = "ACT I" if act_n == 1 else ("ACT II" if act_n == 2 else "ACT III")
 		var d_left: int = ceili(float(ev.get("days_left", 0.0)))
-		galactic_event_cue_btn.text = "✦ GALACTIC EVENT (%s): %s · %dd — Click for Decision" % [rom, str(ev.get("short_title", "Crisis")), d_left]
+		var cmeta: Dictionary = GalacticEventsType.category_meta(str(ev.get("category", "crisis")))
+		galactic_event_cue_btn.text = "✦ %s (%s): %s · %dd — Click for Decision" % [str(cmeta["label"]), rom, str(ev.get("short_title", "Crisis")), d_left]
 		var oni_on := (oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible)
 		galactic_event_cue_btn.offset_top = 86.0 if oni_on else 48.0
 		galactic_event_cue_btn.offset_bottom = 118.0 if oni_on else 80.0
+
+
+func _make_event_effect_chip(text_s: String, tone: String) -> PanelContainer:
+	var chip := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	var fg := Color(0.76, 0.85, 0.94)
+	var bg := Color(0.10, 0.16, 0.24, 0.92)
+	var bd := Color(0.32, 0.46, 0.62, 0.65)
+	match tone:
+		"good":
+			fg = Color(0.54, 0.96, 0.68)
+			bg = Color(0.06, 0.20, 0.13, 0.92)
+			bd = Color(0.28, 0.72, 0.46, 0.72)
+		"warn":
+			fg = Color(1.0, 0.84, 0.44)
+			bg = Color(0.22, 0.16, 0.06, 0.92)
+			bd = Color(0.78, 0.60, 0.22, 0.72)
+		"bad":
+			fg = Color(1.0, 0.54, 0.52)
+			bg = Color(0.24, 0.08, 0.09, 0.92)
+			bd = Color(0.78, 0.28, 0.30, 0.72)
+		"branch":
+			fg = Color(0.46, 0.92, 1.0)
+			bg = Color(0.06, 0.18, 0.24, 0.92)
+			bd = Color(0.28, 0.74, 0.88, 0.78)
+	sb.bg_color = bg
+	sb.border_color = bd
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	chip.add_theme_stylebox_override("panel", sb)
+	var lbl := Label.new()
+	lbl.text = text_s
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", fg)
+	chip.add_child(lbl)
+	return chip
 
 
 func _show_galactic_event_modal() -> void:
@@ -4715,22 +4831,48 @@ func _show_galactic_event_modal() -> void:
 	var act_n: int = int(ev.get("act", 1))
 	var pips: String = "● ○ ○" if act_n == 1 else ("● ● ○" if act_n == 2 else "● ● ●")
 	var d_left: int = ceili(float(ev.get("days_left", 0.0)))
+	var cat_s: String = str(brief.get("category", ev.get("category", "crisis")))
+	var cmeta: Dictionary = GalacticEventsType.category_meta(cat_s)
+	if galactic_event_tag_lbl != null:
+		galactic_event_tag_lbl.text = str(cmeta["label"])
+		galactic_event_tag_lbl.add_theme_color_override("font_color", cmeta["color"])
 	galactic_event_hdr.text = "✦ %s" % str(ev.get("title", "GALACTIC EVENT")).to_upper()
 	galactic_event_sub.text = "%s   |   %s   |   Sector: %s   |   %dd window" % [pips, str(brief.get("act_label", "ACT")), str(ev.get("system_name", "Frontier")), d_left]
+	# Widescreen art banner or clean tactical header fallback
+	var art_path: String = str(brief.get("art_path", ""))
+	var loaded_tex: Texture2D = null
+	if art_path != "" and ResourceLoader.exists(art_path):
+		loaded_tex = load(art_path) as Texture2D
+	if galactic_event_art != null and galactic_event_art_fallback != null and galactic_event_banner_frame != null:
+		if loaded_tex != null:
+			galactic_event_art.texture = loaded_tex
+			galactic_event_art.visible = true
+			galactic_event_art_fallback.visible = false
+			galactic_event_banner_frame.custom_minimum_size = Vector2(0.0, 148.0)
+		else:
+			galactic_event_art.texture = null
+			galactic_event_art.visible = false
+			galactic_event_art_fallback.visible = true
+			galactic_event_banner_frame.custom_minimum_size = Vector2(0.0, 44.0)
+			galactic_event_art_fallback_lbl.text = "// ADMIRALTY DISPATCH  ·  %s  ·  %s  ·  SECTOR: %s //" % [
+				str(cmeta["label"]), str(brief.get("act_label", "ACT")), str(ev.get("system_name", "FRONTIER")).to_upper()]
 	galactic_event_body.text = str(brief.get("body", ""))
 	CicWidgetsType.clear_children(galactic_event_choices_box)
 	for c_item in (brief.get("choices", []) as Array):
 		var cd: Dictionary = c_item
 		var cid: String = str(cd.get("id", ""))
+		var is_locked: bool = bool(cd.get("locked", false))
+		var lock_reason: String = str(cd.get("lock_reason", "Locked by prior decision."))
 		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 2)
+		box.add_theme_constant_override("separation", 4)
 		galactic_event_choices_box.add_child(box)
 		var btn := Button.new()
-		btn.text = str(cd.get("label", "Choose"))
+		btn.text = ("🔒 " + str(cd.get("label", "Choose"))) if is_locked else str(cd.get("label", "Choose"))
 		btn.custom_minimum_size = Vector2(0.0, 32.0)
-		var c_col: Color = cd.get("color", Color(0.85, 0.92, 1.0))
+		btn.disabled = is_locked
+		var c_col: Color = Color(0.55, 0.60, 0.66) if is_locked else (cd.get("color", Color(0.85, 0.92, 1.0)) as Color)
 		btn.add_theme_color_override("font_color", c_col)
-		btn.tooltip_text = str(cd.get("detail", ""))
+		btn.tooltip_text = lock_reason if is_locked else str(cd.get("detail", ""))
 		btn.pressed.connect(func() -> void:
 			var res := GalacticEventsType.choose_option(state, cid, false)
 			if galactic_event_panel != null:
@@ -4740,11 +4882,29 @@ func _show_galactic_event_modal() -> void:
 			queue_redraw()
 		)
 		box.add_child(btn)
-		var det := Label.new()
-		det.text = "   " + str(cd.get("detail", ""))
-		det.add_theme_font_size_override("font_size", 11)
-		det.add_theme_color_override("font_color", Color(0.70, 0.80, 0.90))
-		box.add_child(det)
+		var chips: Array = cd.get("chips", []) as Array
+		if is_locked:
+			var lflow := HFlowContainer.new()
+			lflow.add_theme_constant_override("h_separation", 5)
+			lflow.add_theme_constant_override("v_separation", 4)
+			lflow.add_child(_make_event_effect_chip(lock_reason, "bad"))
+			box.add_child(lflow)
+		elif not chips.is_empty():
+			var flow := HFlowContainer.new()
+			flow.add_theme_constant_override("h_separation", 5)
+			flow.add_theme_constant_override("v_separation", 4)
+			for ch_item in chips:
+				if typeof(ch_item) != TYPE_DICTIONARY:
+					continue
+				var chd: Dictionary = ch_item
+				flow.add_child(_make_event_effect_chip(str(chd.get("text", "")), str(chd.get("tone", "info"))))
+			box.add_child(flow)
+		else:
+			var det := Label.new()
+			det.text = "   " + str(cd.get("detail", ""))
+			det.add_theme_font_size_override("font_size", 11)
+			det.add_theme_color_override("font_color", Color(0.70, 0.80, 0.90))
+			box.add_child(det)
 	galactic_event_panel.visible = true
 	_enforce_modal_z_order()
 
@@ -5916,6 +6076,18 @@ func _refresh_inspector() -> void:
 						row_i += 2
 		_populate_system_actions(selected_sys_id, s)
 
+	if selected_sys_id != "" and state.systems.has(selected_sys_id):
+		var sys_mods: Array = GalacticEventsType.get_system_modifiers(state, selected_sys_id)
+		if not sys_mods.is_empty():
+			var mod_strs: PackedStringArray = PackedStringArray()
+			for m_item in sys_mods:
+				if typeof(m_item) != TYPE_DICTIONARY:
+					continue
+				var md: Dictionary = m_item
+				var ms: String = GalacticEventsType.format_modifier_summary(md)
+				mod_strs.append("[color=#7ee0ff]%s[/color]%s" % [str(md.get("name", "Modifier")), (" (%s)" % ms) if ms != "" else ""])
+			if not mod_strs.is_empty():
+				sys_parts.append("[color=#9eb6cc]System Modifiers:[/color] " + " · ".join(mod_strs))
 	if system_infra_body != null:
 		system_infra_body.text = "\n".join(sys_parts)
 	if inspector_ships_pager != null:
