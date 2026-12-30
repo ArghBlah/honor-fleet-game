@@ -1691,14 +1691,15 @@ func _draw_class_symbol(ccode: String, sc: Vector2, facing: float, col: Color, s
 
 func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: float, col: Color, hull_frac: float) -> void:
 	var ccode: String = TacticalLodClusterType.class_code_for_ship(s, tons)
-	_draw_class_symbol(ccode, sc, facing, col, 1.0)
+	var icon_scale: float = 1.5 # Build 389: +50% larger tactical class icons
+	_draw_class_symbol(ccode, sc, facing, col, icon_scale)
 	# Subtle forward heading tick for instant course readability at mid-far zoom
 	if ccode != "STN":
 		var fwd := Vector2.from_angle(facing)
-		g.draw_line(sc + fwd * 12.0, sc + fwd * 17.5, Color(col.r, col.g, col.b, 0.58), 1.3, true)
+		g.draw_line(sc + fwd * (12.0 * icon_scale), sc + fwd * (17.5 * icon_scale), Color(col.r, col.g, col.b, 0.58), 1.6, true)
 	if hull_frac < 0.99:
 		var dmg_c := Color(0.32, 0.92, 0.56, 0.88) if hull_frac >= 0.6 else (Color(1.0, 0.78, 0.24, 0.92) if hull_frac >= 0.3 else Color(1.0, 0.30, 0.25, 0.96))
-		g.draw_arc(sc, 13.5, PI * 0.15, PI * 0.15 + PI * 0.70 * clampf(hull_frac, 0.05, 1.0), 14, dmg_c, 2.0, true)
+		g.draw_arc(sc, 13.5 * icon_scale, PI * 0.15, PI * 0.15 + PI * 0.70 * clampf(hull_frac, 0.05, 1.0), 18, dmg_c, 2.4, true)
 
 
 # Build 384: Tier-3 Hybrid Control-Group & Spatial Contact Cluster Badge.

@@ -4327,9 +4327,16 @@ func _test_build_387_adaptive_music_and_stingers() -> void:
 			break
 	var first_fire: bool = mm.play_stinger("first_salvo")
 	var dup_blocked: bool = not mm.play_stinger("first_salvo")
+	var audition_ok: bool = mm.play_stinger("first_salvo", 1.0, true)
 	var cap_fire: bool = mm.play_stinger("capital_loss_hostile")
-	_check(all_wav_ok and first_fire and dup_blocked and cap_fire,
-		"Build 387 Adaptive Music: all 6 orchestral brass/timpani stingers synthesize cleanly with anti-spam cooldowns")
+	var SettingsType = preload("res://scripts/ui/game_settings.gd")
+	var prev_st: bool = SettingsType.music_stingers_enabled()
+	SettingsType.set_music_stingers_enabled(false, false)
+	var muted_blocked: bool = not mm.play_stinger("battle_victory")
+	var muted_audition_ok: bool = mm.play_stinger("battle_victory", 1.0, true)
+	SettingsType.set_music_stingers_enabled(prev_st, false)
+	_check(all_wav_ok and first_fire and dup_blocked and audition_ok and cap_fire and muted_blocked and muted_audition_ok,
+		"Build 387/389 Adaptive Music: all 6 stingers synthesize cleanly, respect toggle/cooldowns, and audition on demand")
 
 
 

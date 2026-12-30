@@ -74,6 +74,7 @@ var chatter_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
 var chatter_subtitles_check: CheckBox
+var music_stingers_check: CheckBox
 var zoom_meter_check: CheckBox
 var _music_mgr: MusicManagerType = null
 var _music_hdr_lbl: Label
@@ -107,6 +108,7 @@ var _done_btn: Button
 var _main_card: MilspecPanelType
 var _prev_card: MilspecPanelType
 var audition_btns: Dictionary = {}
+var stinger_audition_btns: Dictionary = {}
 var _audition_player: AudioStreamPlayer
 var _audition_streams: Dictionary = {}
 
@@ -567,6 +569,50 @@ func _build_ui() -> void:
 		abtn.pressed.connect(func() -> void: audition_sound(akind))
 		aud_chat_row.add_child(abtn)
 		audition_btns[akind] = abtn
+
+	# Build 389: Musical stingers toggle + individual audition buttons for review/critique
+	var stinger_row := HBoxContainer.new()
+	stinger_row.add_theme_constant_override("separation", 6)
+	_audio_page.add_child(stinger_row)
+	music_stingers_check = CheckBox.new()
+	music_stingers_check.text = "Battle Stingers"
+	music_stingers_check.add_theme_font_size_override("font_size", 11)
+	music_stingers_check.tooltip_text = "Play procedural orchestral brass/timpani stingers on major battle events."
+	music_stingers_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_music_stingers_enabled(on, true)
+	)
+	stinger_row.add_child(music_stingers_check)
+	var sp_stg := Control.new()
+	sp_stg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stinger_row.add_child(sp_stg)
+	var stg_lbl := Label.new()
+	stg_lbl.text = "Stingers:"
+	stg_lbl.add_theme_font_size_override("font_size", 11)
+	stg_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	stinger_row.add_child(stg_lbl)
+	for stg_spec in [
+		{"kind": "first_salvo", "label": "First Salvo"},
+		{"kind": "capital_loss_friendly", "label": "Cap Lost"},
+		{"kind": "capital_loss_hostile", "label": "Cap Kill"},
+		{"kind": "enemy_surrender", "label": "Surrender"},
+		{"kind": "battle_victory", "label": "Victory"},
+		{"kind": "battle_defeat", "label": "Defeat"},
+	]:
+		var sd: Dictionary = stg_spec
+		var skind: String = str(sd["kind"])
+		var sbtn := Button.new()
+		sbtn.text = str(sd["label"])
+		sbtn.custom_minimum_size = Vector2(0.0, 24.0)
+		sbtn.add_theme_font_size_override("font_size", 11)
+		sbtn.tooltip_text = "Audition the '%s' musical stinger" % str(sd["label"])
+		sbtn.pressed.connect(func() -> void:
+			if _music_mgr != null:
+				_music_mgr.play_stinger(skind, 1.0, true)
+		)
+		stinger_row.add_child(sbtn)
+		stinger_audition_btns[skind] = sbtn
 
 	_audio_page.add_child(HSeparator.new())
 
@@ -1511,6 +1557,8 @@ func refresh() -> void:
 		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
 	if chatter_subtitles_check != null:
 		chatter_subtitles_check.set_pressed_no_signal(GameSettingsType.radio_subtitles_enabled())
+	if music_stingers_check != null:
+		music_stingers_check.set_pressed_no_signal(GameSettingsType.music_stingers_enabled())
 	if zoom_meter_check != null:
 		zoom_meter_check.set_pressed_no_signal(GameSettingsType.show_zoom_meter())
 	var cur_sm: String = GameSettingsType.ship_render_mode()

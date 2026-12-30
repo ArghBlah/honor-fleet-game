@@ -5,7 +5,14 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 388 (**Build 388: Hotfix — Hostile Cluster `ID_CLASSED` Constant Name**; `BUILD_LABEL` in `scripts/playtest.gd` reads `388`).
+- Latest build: 389 (**Build 389: Settings Stinger Audition/Toggle & +50% Larger Tactical Icons**; `BUILD_LABEL` in `scripts/playtest.gd` reads `389`).
+
+### Build 389 — Settings Stinger Audition/Toggle & +50% Larger Tactical Icons
+- **Battle Stingers Audition & Toggle (`scripts/ui/settings_overlay.gd`, `scripts/ui/game_settings.gd`, `scripts/audio/music_manager.gd`):**
+  - Added a persistent `Battle Stingers` checkbox (`music_stingers_enabled`) and 6 individual audition buttons (`First Salvo`, `Cap Lost`, `Cap Kill`, `Surrender`, `Victory`, `Defeat`) directly inside **Settings → Audio** (using `force_audition` to bypass cooldowns for one-by-one review).
+- **+50% Larger Tier-2 Tactical Icons (`scripts/ui/tactical_map_draw_ops.gd`):**
+  - Scaled `_draw_tactical_lod_icon` class symbols, forward heading ticks, and hull health arcs up by `1.5×` (`+50%`) for crisp readability in the `50 → 40` zoom band.
+  - Expanded `_test_build_387_adaptive_music_and_stingers()` to cover the stinger toggle and `force_audition` (`793/793` headless tests passing).
 
 ### Build 388 — Hotfix: Hostile Cluster `ID_CLASSED` Constant Name
 - **Tactical Cluster Hotfix (`scripts/ui/tactical_map_draw_ops.gd`):**
