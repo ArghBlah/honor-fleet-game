@@ -5,7 +5,12 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 380 (**Build 380: Narrative & Worldbuilding Pass Phase 3 — Gravitic Monopole Harvesting & Peacetime Gunboat Diplomacy**; `BUILD_LABEL` in `scripts/playtest.gd` reads `380`).
+- Latest build: 381 (**Build 381: Random 1-Time Mid-Campaign Gravitic Monopole Discovery Event**; `BUILD_LABEL` in `scripts/playtest.gd` reads `381`).
+
+### Build 381 — Random 1-Time Mid-Campaign Gravitic Monopole Discovery Event
+- **One-Time Random Discovery (`scripts/strategic/monopole_system.gd`, `strategic_map_ui.gd`):**
+  - Gravitic Monopole seams no longer spawn at Day 1; each campaign rolls a random discovery day (`90–420d`) persisted in save state.
+  - When that day arrives, a **one-time galaxy-wide discovery event** fires, pauses the sim with a Command Cycle alert & callout listing all 6 newly revealed frontier systems, and activates harvesting across the map (strictly once per campaign).
 
 ### Build 380 — Narrative & Worldbuilding Pass Phase 3: Gravitic Monopole Harvesting & Peacetime Gunboat Diplomacy
 - **Gravitic Monopole Harvesting (`scripts/strategic/monopole_system.gd`, `bulog_system.gd`, `bures_system.gd`, `strategic_state.gd`, `strategic_map_ui.gd`):**

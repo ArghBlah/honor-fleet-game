@@ -4064,9 +4064,17 @@ func _test_build_380_monopoles_and_gunboat() -> void:
 	var MonoType = StrategicStateType.MonopoleSystemType
 	var GbType = StrategicStateType.GunboatDiplomacyType
 	var m_data: Dictionary = MonoType.ensure_monopoles(st)
+	var trig_day: float = float(m_data.get("trigger_day", 0.0))
+	_check((not MonoType.is_discovered(st)) and (m_data.get("deposits", {}) as Dictionary).is_empty() and trig_day >= MonoType.DISCOVERY_MIN_DAY and trig_day <= MonoType.DISCOVERY_MAX_DAY,
+		"Build 381 Monopoles: undiscovered at Day 1 with random trigger_day in [%.0f, %.0f] (got %.1f)" % [MonoType.DISCOVERY_MIN_DAY, MonoType.DISCOVERY_MAX_DAY, trig_day])
+	# Advance past trigger_day to fire the 1-time random discovery event
+	st.day_float = trig_day + 1.0
+	MonoType.step_days(st, 1.0)
 	var deps: Dictionary = m_data.get("deposits", {}) as Dictionary
-	_check(deps.size() == MonoType.DEPOSIT_COUNT,
-		"Build 380 Monopoles: deterministically seeds %d neutral frontier deposits (got %d)" % [MonoType.DEPOSIT_COUNT, deps.size()])
+	var has_ann: bool = MonoType.has_pending_announcement(st)
+	var second_fire_blocked: bool = not MonoType.trigger_discovery(st)
+	_check(MonoType.is_discovered(st) and deps.size() == MonoType.DEPOSIT_COUNT and has_ann and second_fire_blocked,
+		"Build 381 Monopoles: 1-time discovery event seeds %d frontier deposits, queues alert, and cannot fire twice (got %d)" % [MonoType.DEPOSIT_COUNT, deps.size()])
 
 	# Pick first seeded deposit and station a player fleet there
 	var dep_sid: String = str(deps.keys()[0])

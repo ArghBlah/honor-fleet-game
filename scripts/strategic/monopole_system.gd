@@ -25,6 +25,9 @@ const DEPOSIT_REWARD_CR := 180.0
 const DEPOSIT_REWARD_SPARES := 75
 const DEPOSIT_REWARD_MISSILES := 80
 
+const DISCOVERY_MIN_DAY := 90.0
+const DISCOVERY_MAX_DAY := 420.0
+
 const TIER_1_THRESHOLD := 2
 const TIER_2_THRESHOLD := 4
 
@@ -37,20 +40,67 @@ static func ensure_monopoles(state) -> Dictionary:
 	if typeof(state.monopoles) != TYPE_DICTIONARY:
 		state.monopoles = {}
 	var mp: Dictionary = state.monopoles
+	if not mp.has("discovered"):
+		mp["discovered"] = false
+	if not mp.has("trigger_day"):
+		var roll_d: float = state.rng.randf_range(DISCOVERY_MIN_DAY, DISCOVERY_MAX_DAY) if state.rng != null else 180.0
+		mp["trigger_day"] = roll_d
+	if not mp.has("discovered_day"):
+		mp["discovered_day"] = -1.0
+	if typeof(mp.get("pending_announcement", null)) != TYPE_DICTIONARY:
+		mp["pending_announcement"] = {}
 	if typeof(mp.get("deposits", null)) != TYPE_DICTIONARY:
 		mp["deposits"] = {}
 	if typeof(mp.get("collected_by_faction", null)) != TYPE_DICTIONARY:
 		mp["collected_by_faction"] = {}
 	if typeof(mp.get("tier_reached_by_faction", null)) != TYPE_DICTIONARY:
 		mp["tier_reached_by_faction"] = {}
-	if (mp["deposits"] as Dictionary).is_empty() and not state.systems.is_empty():
-		init_monopoles(state)
 	return mp
 
 
 static func init_monopoles(state) -> void:
-	if state == null or state.systems.is_empty():
+	if state == null:
 		return
+	var roll_d: float = state.rng.randf_range(DISCOVERY_MIN_DAY, DISCOVERY_MAX_DAY) if state.rng != null else 180.0
+	state.monopoles = {
+		"discovered": false,
+		"trigger_day": roll_d,
+		"discovered_day": -1.0,
+		"pending_announcement": {},
+		"deposits": {},
+		"collected_by_faction": {},
+		"tier_reached_by_faction": {},
+	}
+
+
+static func is_discovered(state) -> bool:
+	if state == null:
+		return false
+	return bool(ensure_monopoles(state).get("discovered", false))
+
+
+static func has_pending_announcement(state) -> bool:
+	if state == null:
+		return false
+	var ann = ensure_monopoles(state).get("pending_announcement", {})
+	return typeof(ann) == TYPE_DICTIONARY and not (ann as Dictionary).is_empty()
+
+
+static func consume_pending_announcement(state) -> Dictionary:
+	if state == null:
+		return {}
+	var mp: Dictionary = ensure_monopoles(state)
+	var ann: Dictionary = (mp.get("pending_announcement", {}) as Dictionary).duplicate(true) if typeof(mp.get("pending_announcement", null)) == TYPE_DICTIONARY else {}
+	mp["pending_announcement"] = {}
+	return ann
+
+
+static func trigger_discovery(state) -> bool:
+	if state == null or state.systems.is_empty():
+		return false
+	var mp: Dictionary = ensure_monopoles(state)
+	if bool(mp.get("discovered", false)):
+		return false
 	var cap_positions: Array = []
 	for cid in MAJOR_CAPITALS:
 		if state.systems.has(cid):
@@ -74,7 +124,6 @@ static func init_monopoles(state) -> void:
 		var min_d: float = 999999.0
 		for cp in cap_positions:
 			min_d = minf(min_d, spos.distance_to(cp as Vector2))
-		# Small deterministic jitter so deposits vary slightly across seeds while staying far-flung
 		var jitter: float = state.rng.randf_range(0.0, 45.0) if state.rng != null else 0.0
 		var rec: Dictionary = {"sid": sid, "name": str(sys.get("name", sid)), "dist": min_d + jitter}
 		if own_s == "" and not MinorPolitiesType.is_minor_polity(sid):
@@ -91,24 +140,40 @@ static func init_monopoles(state) -> void:
 		pool.append(nf)
 
 	var deposits: Dictionary = {}
+	var sys_names: PackedStringArray = PackedStringArray()
+	var first_sid: String = ""
 	var count_n: int = mini(DEPOSIT_COUNT, pool.size())
 	for i in range(count_n):
 		var item: Dictionary = pool[i] as Dictionary
 		var d_sid: String = str(item["sid"])
+		var d_name: String = str(item["name"])
+		if first_sid == "":
+			first_sid = d_sid
+		sys_names.append(d_name)
 		deposits[d_sid] = {
 			"system_id": d_sid,
-			"system_name": str(item["name"]),
+			"system_name": d_name,
 			"depleted": false,
 			"claimed_by": "",
 			"claiming_fleet_id": "",
 			"claiming_faction": "",
 			"progress_days": 0.0,
 		}
-	state.monopoles = {
-		"deposits": deposits,
-		"collected_by_faction": {},
-		"tier_reached_by_faction": {},
+	mp["deposits"] = deposits
+	mp["discovered"] = true
+	mp["discovered_day"] = float(state.day_float)
+	var list_str: String = ", ".join(sys_names)
+	var body_txt: String = "Deep-space gravitic arrays have detected %d finite primordial Gravitic Monopole seams exposed along the outer frontier: %s. Station a fleet for %d continuous days to harvest (departing resets progress to 0). Expect peacetime Gunboat Diplomacy over these seams — secure 2+ seams for Tier I and 4+ for Tier II empire-wide bonuses!" % [
+		count_n, list_str, int(HARVEST_DAYS)]
+	mp["pending_announcement"] = {
+		"headline": "GALACTIC DISCOVERY · GRAVITIC MONOPOLE SEAMS",
+		"body": body_txt,
+		"first_system_id": first_sid,
+		"systems": Array(sys_names),
 	}
+	state.add_log("GALACTIC DISCOVERY: %d finite Gravitic Monopole seams detected on the frontier (%s)! Station a fleet %dd continuously to harvest." % [
+		count_n, list_str, int(HARVEST_DAYS)], "alert")
+	return true
 
 
 static func get_deposit(state, sys_id: String) -> Dictionary:
@@ -269,6 +334,10 @@ static func step_days(state, dt_days: float) -> void:
 	if state == null or dt_days <= 0.0:
 		return
 	var mp: Dictionary = ensure_monopoles(state)
+	if not bool(mp.get("discovered", false)):
+		if float(state.day_float) >= float(mp.get("trigger_day", DISCOVERY_MIN_DAY)):
+			trigger_discovery(state)
+		return
 	var deps: Dictionary = mp.get("deposits", {})
 	for sid_k in deps.keys():
 		var sid: String = str(sid_k)

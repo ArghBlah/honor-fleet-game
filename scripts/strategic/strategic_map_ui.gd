@@ -4183,6 +4183,17 @@ func _process(delta: float) -> void:
 			_show_toast("BuRes Breakthrough logged for Cycle Briefing.")
 		if GalacticEventsType.has_pending_decision(state) and galactic_event_cue_btn != null and not galactic_event_cue_btn.visible:
 			_refresh_galactic_event_cue()
+		if MonopoleSystemType.has_pending_announcement(state):
+			var mono_ann: Dictionary = MonopoleSystemType.consume_pending_announcement(state)
+			var m_hdr: String = str(mono_ann.get("headline", "GRAVITIC MONOPOLE SEAMS DISCOVERED"))
+			var m_body: String = str(mono_ann.get("body", ""))
+			var m_sid: String = str(mono_ann.get("first_system_id", ""))
+			CommandCycleType.record_item(state, "intel", "alert", m_hdr, m_body, m_sid, "")
+			CommandCycleType.pause_mid_cycle(state, "monopole_discovery", m_body)
+			sim_paused = true
+			halted_mid_cycle = true
+			_show_auto_slow_callout(m_hdr, m_body, m_sid, true)
+			queue_redraw()
 		if not state.pending_system_alert.is_empty():
 			var alrt: Dictionary = state.pending_system_alert.duplicate(true)
 			state.pending_system_alert.clear()
