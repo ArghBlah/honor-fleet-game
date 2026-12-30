@@ -2,9 +2,9 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 381
-- **Last Feature Commit:** Build 381 (local `main` — Random 1-Time Mid-Campaign Gravitic Monopole Discovery Event)
-- **Installed Assets:** `154/154` portraits · `19/19` hero plates · `52/52` 2D ship sprites (strict `1024px` max edge) · `52/52` real-time 3D `.glb` warships & stations (100% fleet coverage) + `1` shared 3D `.glb` escape pod · `52/52` 3D roll atlases (fallback) · `4/4` ordnance sprites (`1024px`) · `3/3` terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `20` mastered orchestral soundtrack tracks (`3 Intro`, `7 4X`, `10 Battle`; `assets/music/*.mp3`) · `24` studio-mastered multi-variant combat SFX WAVs (`assets/audio/sfx/*.wav`)
+- **Live Build:** 382
+- **Last Feature Commit:** Build 382 (local `main` — Narrative & Worldbuilding Pass Phase 4: 36 Bespoke Widescreen Event Art Plates)
+- **Installed Assets:** `154/154` portraits · `19/19` hero plates · `36/36` widescreen event plates (`12 chains × 3 Acts`; `assets/events/*.webp`) · `52/52` 2D ship sprites (strict `1024px` max edge) · `52/52` real-time 3D `.glb` warships & stations (100% fleet coverage) + `1` shared 3D `.glb` escape pod · `52/52` 3D roll atlases (fallback) · `4/4` ordnance sprites (`1024px`) · `3/3` terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `20` mastered orchestral soundtrack tracks (`3 Intro`, `7 4X`, `10 Battle`; `assets/music/*.mp3`) · `24` studio-mastered multi-variant combat SFX WAVs (`assets/audio/sfx/*.wav`)
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
 

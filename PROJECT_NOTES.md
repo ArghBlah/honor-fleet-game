@@ -5,7 +5,13 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 381 (**Build 381: Random 1-Time Mid-Campaign Gravitic Monopole Discovery Event**; `BUILD_LABEL` in `scripts/playtest.gd` reads `381`).
+- Latest build: 382 (**Build 382: Narrative & Worldbuilding Pass Phase 4 — 36 Bespoke Widescreen Event Art Plates**; `BUILD_LABEL` in `scripts/playtest.gd` reads `382`).
+
+### Build 382 — Narrative & Worldbuilding Pass Phase 4: 36 Bespoke Widescreen Event Art Plates
+- **36 Multi-Stage Chiaroscuro Widescreen Plates (`assets/events/<arc_id>_act<1..3>.webp`, `1024×576`):**
+  - Generated and installed bespoke Act I, Act II, and Act III chiaroscuro oil-on-linen widescreen art plates for all **12 branching narrative chains** (4 System Anomalies, 4 Post-Battle Leviathan chains, 3 Strategic/Faction chains, and 1 Once-Per-Campaign *Field of Dishonor* Officers' Duel).
+  - Anchored all ship-bearing plates directly to the game's actual Manticoran, Havenite, Silesian, and Andermani ship art (`assets/ships/`), showcasing multi-faction Honorverse silhouettes across the galaxy.
+  - Auto-resolved per act by `GalacticEventsType.event_art_path(arc_id, act)` inside the upgraded Build 378 event modal.
 
 ### Build 381 — Random 1-Time Mid-Campaign Gravitic Monopole Discovery Event
 - **One-Time Random Discovery (`scripts/strategic/monopole_system.gd`, `strategic_map_ui.gd`):**
