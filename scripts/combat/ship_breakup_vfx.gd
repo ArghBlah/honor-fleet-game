@@ -146,10 +146,16 @@ static func make_textured_shards(exploded: bool, rng: RandomNumberGenerator) -> 
 		var s_mid: Dictionary = _build_shard_from_strip(cut1, cut2, true, true, rng)
 		var s_fwd: Dictionary = _build_shard_from_strip(cut2, edge_far_right, true, false, rng)
 		if not s_aft.is_empty():
+			s_aft["slice_bounds"] = Vector4(-1.0, x_aft, -1.0, 1.0)
+			s_aft["cut_mask"] = Vector4(0.0, 1.0, 0.0, 0.0)
 			shards.append(s_aft)
 		if not s_mid.is_empty():
+			s_mid["slice_bounds"] = Vector4(x_aft, x_fwd, -1.0, 1.0)
+			s_mid["cut_mask"] = Vector4(1.0, 1.0, 0.0, 0.0)
 			shards.append(s_mid)
 		if not s_fwd.is_empty():
+			s_fwd["slice_bounds"] = Vector4(x_fwd, 1.0, -1.0, 1.0)
+			s_fwd["cut_mask"] = Vector4(1.0, 0.0, 0.0, 0.0)
 			shards.append(s_fwd)
 		return shards
 
@@ -171,6 +177,8 @@ static func make_textured_shards(exploded: bool, rng: RandomNumberGenerator) -> 
 		aft_top_pts.append(cut_aft_top[aj])
 	var s_at: Dictionary = _make_custom_shard(aft_top_pts, cut_aft_top, rng)
 	if not s_at.is_empty():
+		s_at["slice_bounds"] = Vector4(-1.0, x_a, -1.0, y_split_aft)
+		s_at["cut_mask"] = Vector4(0.0, 1.0, 0.0, 1.0)
 		shards.append(s_at)
 
 	var aft_bot_pts := PackedVector2Array()
@@ -181,6 +189,8 @@ static func make_textured_shards(exploded: bool, rng: RandomNumberGenerator) -> 
 	aft_bot_pts.append(Vector2(-1.0, y_bot))
 	var s_ab: Dictionary = _make_custom_shard(aft_bot_pts, cut_aft_bot, rng)
 	if not s_ab.is_empty():
+		s_ab["slice_bounds"] = Vector4(-1.0, x_a, y_split_aft, 1.0)
+		s_ab["cut_mask"] = Vector4(0.0, 1.0, 1.0, 0.0)
 		shards.append(s_ab)
 
 	# Mid-hull split into two angled chunks for dramatic fragmentation
@@ -201,8 +211,12 @@ static func make_textured_shards(exploded: bool, rng: RandomNumberGenerator) -> 
 	var s_m1: Dictionary = _build_shard_from_strip(full_cut_a, cut_mid, true, true, rng)
 	var s_m2: Dictionary = _build_shard_from_strip(cut_mid, full_cut_b, true, true, rng)
 	if not s_m1.is_empty():
+		s_m1["slice_bounds"] = Vector4(x_a, x_mid_split, -1.0, 1.0)
+		s_m1["cut_mask"] = Vector4(1.0, 1.0, 0.0, 0.0)
 		shards.append(s_m1)
 	if not s_m2.is_empty():
+		s_m2["slice_bounds"] = Vector4(x_mid_split, x_b, -1.0, 1.0)
+		s_m2["cut_mask"] = Vector4(1.0, 1.0, 0.0, 0.0)
 		shards.append(s_m2)
 
 	# Forward hammerhead split into upper & lower sections
@@ -215,6 +229,8 @@ static func make_textured_shards(exploded: bool, rng: RandomNumberGenerator) -> 
 	fwd_top_pts.append(Vector2(1.0, y_top))
 	var s_ft: Dictionary = _make_custom_shard(fwd_top_pts, cut_fwd_top, rng)
 	if not s_ft.is_empty():
+		s_ft["slice_bounds"] = Vector4(x_b, 1.0, -1.0, y_split_fwd)
+		s_ft["cut_mask"] = Vector4(1.0, 0.0, 0.0, 1.0)
 		shards.append(s_ft)
 
 	var fwd_bot_pts := PackedVector2Array()
@@ -225,6 +241,8 @@ static func make_textured_shards(exploded: bool, rng: RandomNumberGenerator) -> 
 		fwd_bot_pts.append(seam_fwd_mid[fl])
 	var s_fb: Dictionary = _make_custom_shard(fwd_bot_pts, cut_fwd_bot, rng)
 	if not s_fb.is_empty():
+		s_fb["slice_bounds"] = Vector4(x_b, 1.0, y_split_fwd, 1.0)
+		s_fb["cut_mask"] = Vector4(1.0, 0.0, 1.0, 0.0)
 		shards.append(s_fb)
 	return shards
 
@@ -272,7 +290,8 @@ func spawn_breakup(
 	facing: float,
 	tint_col: Color,
 	exploded: bool,
-	heft: float
+	heft: float,
+	init_roll_deg: float = 0.0
 ) -> void:
 	var shards: Array = make_textured_shards(exploded, _det_rng)
 	for i in range(shards.size()):
@@ -292,6 +311,7 @@ func spawn_breakup(
 		var sec_n: int = 3 if exploded else 2
 		for k in range(sec_n):
 			sec_times.append(_det_rng.randf_range(0.45 + float(k) * 1.15, 1.35 + float(k) * 1.65))
+		var tumble_mult: float = 1.85 if exploded else 0.85
 		var chunk := {
 			"ship_id": ship_id,
 			"name": ship_name if i == 0 else "",
@@ -303,7 +323,15 @@ func spawn_breakup(
 			"pos": start_pos,
 			"vel": world_vel * (0.68 if exploded else 0.80) + sep_world * kick,
 			"facing": facing,
-			"spin": _det_rng.randf_range(-0.62, 0.62) * (1.85 if exploded else 0.85),
+			"spin": _det_rng.randf_range(-0.62, 0.62) * tumble_mult,
+			"roll_deg": init_roll_deg,
+			"pitch_deg": 0.0,
+			"roll_spin": _det_rng.randf_range(-44.0, 44.0) * tumble_mult,
+			"pitch_spin": _det_rng.randf_range(-28.0, 28.0) * tumble_mult,
+			"slice_bounds": sh.get("slice_bounds", Vector4(-1.0, 1.0, -1.0, 1.0)),
+			"cut_mask": sh.get("cut_mask", Vector4.ZERO),
+			"dmg_seed": _det_rng.randf_range(0.0, 99.0),
+			"z_depth": float(i) * 1.5 - 3.5,
 			"local_pts": sh["local_pts"],
 			"uvs": sh["uvs"],
 			"seam_pts": sh["seam_pts"],
@@ -557,6 +585,8 @@ func step(delta: float, sim_dt: float) -> bool:
 			ch["age"] = next_age_c
 			ch["pos"] = Vector2(ch["pos"]) + Vector2(ch["vel"]) * sim_dt
 			ch["facing"] = float(ch["facing"]) + float(ch["spin"]) * sim_dt
+			ch["roll_deg"] = float(ch.get("roll_deg", 0.0)) + float(ch.get("roll_spin", 0.0)) * sim_dt
+			ch["pitch_deg"] = float(ch.get("pitch_deg", 0.0)) + float(ch.get("pitch_spin", 0.0)) * sim_dt
 			ch["sec_flash"] = maxf(0.0, float(ch["sec_flash"]) - delta * 2.2)
 			var sec_list: Array = ch["sec_times"]
 			if not sec_list.is_empty():

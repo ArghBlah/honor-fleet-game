@@ -7,6 +7,7 @@ class_name Ship3DLayer
 extends Node2D
 
 const MAX_POOL_PER_MODEL := 128
+const MAX_WRECK_POOL_PER_MODEL := 48
 
 var _sub_vp: SubViewport = null
 var _display_sprite: Sprite2D = null
@@ -17,9 +18,11 @@ var _fill_light: DirectionalLight3D = null
 var _rim_light: DirectionalLight3D = null
 var _ships_root: Node3D = null
 
-var _proto_cache: Dictionary = {}   # model_path -> Node3D prototype (unparented)
-var _pools: Dictionary = {}         # model_path -> Array[Node3D]
-var _used_counts: Dictionary = {}   # model_path -> int active this frame
+var _proto_cache: Dictionary = {}         # model_path -> Node3D prototype (unparented)
+var _pools: Dictionary = {}               # model_path -> Array[Node3D]
+var _used_counts: Dictionary = {}         # model_path -> int active this frame
+var _wreck_pools: Dictionary = {}         # model_path -> Array[Node3D] (Build 383: sliced 3D hull chunks)
+var _wreck_used_counts: Dictionary = {}   # model_path -> int active wreck chunks this frame
 var _frame_total: int = 0
 var _sim_time: float = 0.0
 var _last_vp_size := Vector2i.ZERO
@@ -28,6 +31,7 @@ var _last_vp_size := Vector2i.ZERO
 var _damage_shader: Shader = null
 var _wedge_shader: Shader = null
 var _plume_shader: Shader = null
+var _wreck_clip_shader: Shader = null
 var _wedge_quad: QuadMesh = null
 var _plume_quad: QuadMesh = null
 
@@ -37,7 +41,16 @@ func _init() -> void:
 	_setup_viewport()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_release_cached_resources()
+
+
 func _exit_tree() -> void:
+	_release_cached_resources()
+
+
+func _release_cached_resources() -> void:
 	for k in _proto_cache.keys():
 		var p: Variant = _proto_cache[k]
 		if p is Node and is_instance_valid(p) and (p as Node).get_parent() == null:
@@ -45,9 +58,12 @@ func _exit_tree() -> void:
 	_proto_cache.clear()
 	_pools.clear()
 	_used_counts.clear()
+	_wreck_pools.clear()
+	_wreck_used_counts.clear()
 	_damage_shader = null
 	_wedge_shader = null
 	_plume_shader = null
+	_wreck_clip_shader = null
 	_wedge_quad = null
 	_plume_quad = null
 
@@ -293,6 +309,123 @@ void fragment() {
 	ALPHA = clamp(a, 0.0, 0.94);
 }
 """
+	if _wreck_clip_shader == null:
+		_wreck_clip_shader = Shader.new()
+		_wreck_clip_shader.code = """
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform mat4 mesh_to_root = mat4(1.0);
+uniform vec4 base_albedo : source_color = vec4(0.62, 0.66, 0.72, 1.0);
+uniform bool use_albedo_tex = false;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap;
+uniform float base_metallic = 0.55;
+uniform float base_roughness = 0.48;
+uniform vec2 slice_min = vec2(-1.0, -1.0);
+uniform vec2 slice_max = vec2(1.0, 1.0);
+uniform vec4 cut_mask = vec4(0.0);
+uniform float jag_amp = 0.030;
+uniform float seam_heat = 1.0;
+uniform float cool_t = 0.0;
+uniform float sec_flash = 0.0;
+uniform float dmg_seed = 0.0;
+uniform float sim_time = 0.0;
+
+varying vec3 v_model_pos;
+
+float hash31(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float vnoise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+	float nx00 = mix(n000, n100, f.x);
+	float nx10 = mix(n010, n110, f.x);
+	float nx01 = mix(n001, n101, f.x);
+	float nx11 = mix(n011, n111, f.x);
+	float nxy0 = mix(nx00, nx10, f.y);
+	float nxy1 = mix(nx01, nx11, f.y);
+	return mix(nxy0, nxy1, f.z);
+}
+
+void vertex() {
+	v_model_pos = (mesh_to_root * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	float n_jag = vnoise(v_model_pos * 15.0 + vec3(dmg_seed * 1.7, dmg_seed * 3.1, dmg_seed * 2.3));
+	float n_fine = vnoise(v_model_pos * 34.0 + vec3(2.9, dmg_seed * 1.3, 5.1));
+	float jag = ((n_jag * 0.68 + n_fine * 0.32) - 0.5) * 2.0 * jag_amp;
+
+	float d_x0 = v_model_pos.x - (slice_min.x + jag);
+	float d_x1 = (slice_max.x + jag) - v_model_pos.x;
+	float d_z0 = v_model_pos.z - (slice_min.y + jag * 0.65);
+	float d_z1 = (slice_max.y + jag * 0.65) - v_model_pos.z;
+
+	if ((cut_mask.x > 0.5 && d_x0 < 0.0) ||
+		(cut_mask.y > 0.5 && d_x1 < 0.0) ||
+		(cut_mask.z > 0.5 && d_z0 < 0.0) ||
+		(cut_mask.w > 0.5 && d_z1 < 0.0)) {
+		discard;
+	}
+
+	float edge_dist = 10.0;
+	if (cut_mask.x > 0.5) { edge_dist = min(edge_dist, d_x0); }
+	if (cut_mask.y > 0.5) { edge_dist = min(edge_dist, d_x1); }
+	if (cut_mask.z > 0.5) { edge_dist = min(edge_dist, d_z0); }
+	if (cut_mask.w > 0.5) { edge_dist = min(edge_dist, d_z1); }
+
+	vec3 alb = base_albedo.rgb;
+	if (use_albedo_tex) {
+		alb *= texture(albedo_tex, UV).rgb;
+	}
+
+	float sc_n = vnoise(v_model_pos * 11.5 + vec3(dmg_seed * 2.1, 1.3, dmg_seed * 4.3));
+	float scorch = smoothstep(0.44, 0.68, sc_n);
+	vec3 emit = vec3(0.0);
+
+	if (FRONT_FACING) {
+		alb *= mix(0.84, 0.38, cool_t);
+		alb = mix(alb, vec3(0.045, 0.036, 0.034), scorch * (0.48 + 0.34 * cool_t));
+		METALLIC = base_metallic * (1.0 - 0.55 * scorch);
+		ROUGHNESS = clamp(base_roughness + 0.22 * cool_t + 0.26 * scorch, 0.15, 0.96);
+	} else {
+		// Charred, smoldering interior hull bulkheads exposed along the fracture
+		alb = vec3(0.065, 0.052, 0.048);
+		METALLIC = 0.15;
+		ROUGHNESS = 0.92;
+		emit += vec3(0.90, 0.26, 0.04) * seam_heat * (0.24 + 0.48 * n_jag);
+	}
+
+	// Incandescent molten-orange fracture seam rim along torn armor edges
+	float rim_w = 0.036;
+	float rim = 1.0 - smoothstep(0.0, rim_w, edge_dist);
+	float inner_hot = 1.0 - smoothstep(0.0, rim_w * 0.38, edge_dist);
+	float pulse = 0.78 + 0.22 * sin(sim_time * 5.2 + n_jag * 14.0 + dmg_seed);
+	vec3 molten = mix(vec3(0.96, 0.24, 0.03), vec3(1.0, 0.85, 0.40), inner_hot) * (1.85 + 1.55 * inner_hot) * pulse;
+	emit += molten * rim * clamp(seam_heat + sec_flash * 0.90, 0.0, 1.65);
+
+	// Secondary magazine cook-off flash lighting up the broken chunk
+	if (sec_flash > 0.02) {
+		emit += vec3(1.0, 0.68, 0.24) * sec_flash * (0.45 + 0.65 * scorch);
+	}
+
+	ALBEDO = alb;
+	EMISSION = emit;
+}
+"""
 	if _wedge_quad == null:
 		_wedge_quad = QuadMesh.new()
 		_wedge_quad.size = Vector2(0.88, 0.24)
@@ -442,6 +575,69 @@ func _compute_hull_min_x(root: Node3D, hull_meshes: Array[MeshInstance3D]) -> fl
 	return min_x
 
 
+func _compute_hull_aabb(root: Node3D, hull_meshes: Array[MeshInstance3D]) -> AABB:
+	var has_pt: bool = false
+	var min_p := Vector3(INF, INF, INF)
+	var max_p := Vector3(-INF, -INF, -INF)
+	for m in hull_meshes:
+		if m == null or m.mesh == null:
+			continue
+		var aabb: AABB = m.mesh.get_aabb()
+		var xf := Transform3D.IDENTITY
+		var cur: Node = m
+		while cur != null and cur != root:
+			if cur is Node3D:
+				xf = (cur as Node3D).transform * xf
+			cur = cur.get_parent()
+		for ci in range(8):
+			var pt: Vector3 = xf * aabb.get_endpoint(ci)
+			min_p = Vector3(minf(min_p.x, pt.x), minf(min_p.y, pt.y), minf(min_p.z, pt.z))
+			max_p = Vector3(maxf(max_p.x, pt.x), maxf(max_p.y, pt.y), maxf(max_p.z, pt.z))
+			has_pt = true
+	if not has_pt:
+		return AABB(Vector3(-0.50, -0.12, -0.16), Vector3(1.00, 0.24, 0.32))
+	var sz: Vector3 = max_p - min_p
+	sz = Vector3(maxf(sz.x, 0.08), maxf(sz.y, 0.04), maxf(sz.z, 0.06))
+	return AABB(min_p, sz)
+
+
+func _prepare_wreck_clone(clone: Node3D) -> void:
+	_ensure_shared_vfx_resources()
+	var hull_meshes: Array[MeshInstance3D] = []
+	_collect_hull_meshes_recursive(clone, hull_meshes)
+	var hull_aabb: AABB = _compute_hull_aabb(clone, hull_meshes)
+	var wreck_mats: Array[ShaderMaterial] = []
+	for m in hull_meshes:
+		if m == null or m.mesh == null:
+			continue
+		var xf := Transform3D.IDENTITY
+		var cur: Node = m
+		while cur != null and cur != clone:
+			if cur is Node3D:
+				xf = (cur as Node3D).transform * xf
+			cur = cur.get_parent()
+		var surf_n: int = m.mesh.get_surface_count()
+		for si in range(surf_n):
+			var smat := ShaderMaterial.new()
+			smat.shader = _wreck_clip_shader
+			smat.set_shader_parameter("mesh_to_root", xf)
+			var orig: Material = m.get_active_material(si)
+			if orig is BaseMaterial3D:
+				var bm: BaseMaterial3D = orig as BaseMaterial3D
+				smat.set_shader_parameter("base_albedo", bm.albedo_color)
+				smat.set_shader_parameter("base_metallic", bm.metallic)
+				smat.set_shader_parameter("base_roughness", bm.roughness)
+				if bm.albedo_texture != null:
+					smat.set_shader_parameter("use_albedo_tex", true)
+					smat.set_shader_parameter("albedo_tex", bm.albedo_texture)
+				else:
+					smat.set_shader_parameter("use_albedo_tex", false)
+			m.set_surface_override_material(si, smat)
+			wreck_mats.append(smat)
+	clone.set_meta("hull_aabb", hull_aabb)
+	clone.set_meta("wreck_mats", wreck_mats)
+
+
 func _acquire_instance(model_path: String, attach_vfx: bool = true) -> Node3D:
 	var pool: Array = _pools.get(model_path, []) as Array
 	var used: int = int(_used_counts.get(model_path, 0))
@@ -468,6 +664,31 @@ func _acquire_instance(model_path: String, attach_vfx: bool = true) -> Node3D:
 	return clone
 
 
+func _acquire_wreck_instance(model_path: String) -> Node3D:
+	var pool: Array = _wreck_pools.get(model_path, []) as Array
+	var used: int = int(_wreck_used_counts.get(model_path, 0))
+	if used < pool.size():
+		_wreck_used_counts[model_path] = used + 1
+		var existing: Node3D = pool[used] as Node3D
+		existing.visible = true
+		return existing
+	if pool.size() >= MAX_WRECK_POOL_PER_MODEL:
+		return null
+	var proto: Node3D = _load_prototype(model_path)
+	if proto == null:
+		return null
+	var clone: Node3D = proto.duplicate() as Node3D
+	if clone == null:
+		return null
+	_prepare_wreck_clone(clone)
+	_ships_root.add_child(clone)
+	pool.append(clone)
+	_wreck_pools[model_path] = pool
+	_wreck_used_counts[model_path] = used + 1
+	clone.visible = true
+	return clone
+
+
 func _sync_viewport_size(vp_size: Vector2) -> void:
 	var w: int = maxi(1, int(round(vp_size.x)))
 	var h: int = maxi(1, int(round(vp_size.y)))
@@ -487,6 +708,8 @@ func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0) ->
 	_sim_time = sim_time
 	for k in _used_counts.keys():
 		_used_counts[k] = 0
+	for wk in _wreck_used_counts.keys():
+		_wreck_used_counts[wk] = 0
 	# Sync directional starlight with 2D BattlespaceBackdrop (2D +Y down -> 3D -Y)
 	var ld: Vector2 = light_dir.normalized() if light_dir.length_squared() > 0.0001 else Vector2(0.75, -0.55).normalized()
 	var key_from := Vector3(ld.x * 0.85, -ld.y * 0.85, 0.95).normalized()
@@ -538,6 +761,60 @@ func add_escape_pod(
 	var pitch_b := Basis(Vector3.UP, deg_to_rad(pitch_deg))
 	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
 	node.basis = (yaw_b * pitch_b * roll_b).scaled(Vector3.ONE * draw_length_px)
+	_frame_total += 1
+	return true
+
+
+# Build 383: Render a true 3D shattered hull section clipped by jagged molten fracture planes
+# and tumbling around its own 3D center of mass in the shared orthographic SubViewport.
+func add_wreck_chunk(
+	model_path: String,
+	screen_pos: Vector2,
+	facing: float,
+	roll_deg: float,
+	pitch_deg: float,
+	draw_length_px: float,
+	slice_bounds: Vector4,
+	cut_mask: Vector4,
+	seam_heat: float,
+	cool_t: float,
+	sec_flash: float,
+	dmg_seed: float,
+	z_depth: float = 0.0
+) -> bool:
+	if model_path == "" or draw_length_px <= 1.0:
+		return false
+	var node: Node3D = _acquire_wreck_instance(model_path)
+	if node == null:
+		return false
+	var aabb: AABB = node.get_meta("hull_aabb", AABB(Vector3(-0.5, -0.12, -0.16), Vector3(1.0, 0.24, 0.32))) as AABB
+	var x0: float = lerpf(aabb.position.x, aabb.end.x, clampf((slice_bounds.x + 1.0) * 0.5, 0.0, 1.0))
+	var x1: float = lerpf(aabb.position.x, aabb.end.x, clampf((slice_bounds.y + 1.0) * 0.5, 0.0, 1.0))
+	var z0: float = lerpf(aabb.position.z, aabb.end.z, clampf((slice_bounds.z + 1.0) * 0.5, 0.0, 1.0))
+	var z1: float = lerpf(aabb.position.z, aabb.end.z, clampf((slice_bounds.w + 1.0) * 0.5, 0.0, 1.0))
+	var s_min := Vector2(minf(x0, x1), minf(z0, z1))
+	var s_max := Vector2(maxf(x0, x1), maxf(z0, z1))
+	var c_obj := Vector3((s_min.x + s_max.x) * 0.5, aabb.position.y + aabb.size.y * 0.5, (s_min.y + s_max.y) * 0.5)
+	var yaw_b := Basis(Vector3.BACK, -facing)
+	var pitch_b := Basis(Vector3.UP, deg_to_rad(pitch_deg))
+	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
+	var scaled_b: Basis = (yaw_b * pitch_b * roll_b).scaled(Vector3.ONE * draw_length_px)
+	# Pivot cleanly around the chunk's own 3D center of mass without mutating the pooled mesh
+	node.position = Vector3(screen_pos.x, -screen_pos.y, z_depth) - (scaled_b * c_obj)
+	node.basis = scaled_b
+	var jag_amp: float = clampf(aabb.size.x * 0.036, 0.018, 0.048)
+	var wreck_mats: Array = node.get_meta("wreck_mats", []) as Array
+	for m_v in wreck_mats:
+		var smat: ShaderMaterial = m_v as ShaderMaterial
+		smat.set_shader_parameter("slice_min", s_min)
+		smat.set_shader_parameter("slice_max", s_max)
+		smat.set_shader_parameter("cut_mask", cut_mask)
+		smat.set_shader_parameter("jag_amp", jag_amp)
+		smat.set_shader_parameter("seam_heat", clampf(seam_heat, 0.0, 1.0))
+		smat.set_shader_parameter("cool_t", clampf(cool_t, 0.0, 1.0))
+		smat.set_shader_parameter("sec_flash", clampf(sec_flash, 0.0, 1.0))
+		smat.set_shader_parameter("dmg_seed", dmg_seed)
+		smat.set_shader_parameter("sim_time", _sim_time)
 	_frame_total += 1
 	return true
 
@@ -625,6 +902,11 @@ func commit_frame() -> void:
 		var used: int = int(_used_counts.get(k, 0))
 		for i in range(used, pool.size()):
 			(pool[i] as Node3D).visible = false
+	for wk in _wreck_pools.keys():
+		var wpool: Array = _wreck_pools[wk] as Array
+		var wused: int = int(_wreck_used_counts.get(wk, 0))
+		for wi in range(wused, wpool.size()):
+			(wpool[wi] as Node3D).visible = false
 	var has_ships: bool = _frame_total > 0 and visible
 	_display_sprite.visible = has_ships
 	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ONCE if has_ships else SubViewport.UPDATE_DISABLED
@@ -637,6 +919,11 @@ func clear_all() -> void:
 		for item in pool:
 			(item as Node3D).visible = false
 		_used_counts[k] = 0
+	for wk in _wreck_pools.keys():
+		var wpool: Array = _wreck_pools[wk] as Array
+		for witem in wpool:
+			(witem as Node3D).visible = false
+		_wreck_used_counts[wk] = 0
 	if _display_sprite != null:
 		_display_sprite.visible = false
 	if _sub_vp != null:

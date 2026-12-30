@@ -487,7 +487,12 @@ func spawn_ship_breakup(ship: Dictionary, col: Color, exploded: bool) -> void:
 		var data_raw: Variant = ship.get("data", {})
 		var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
 		var cid: String = str(data_d.get("id", ship.get("class_id", "")))
-		breakup_vfx.spawn_breakup(sid, ship_name, fac, tier, cid, tons, pos, vel, facing, col, exploded, heft)
+		var init_roll_deg: float = 0.0
+		if g != null and g.get("map_draw_ops") != null:
+			var rmap: Variant = g.map_draw_ops.get("_ship_roll_deg")
+			if typeof(rmap) == TYPE_DICTIONARY:
+				init_roll_deg = float((rmap as Dictionary).get(sid, 0.0))
+		breakup_vfx.spawn_breakup(sid, ship_name, fac, tier, cid, tons, pos, vel, facing, col, exploded, heft, init_roll_deg)
 	else:
 		var pieces := make_wreck_polygons(tons, exploded, vfx_rng)
 		for i in range(pieces.size()):
@@ -950,6 +955,7 @@ func _chunk_sprite_dims(tier: String, tex: Texture2D, half_len: float) -> Vector
 
 func draw_wreck_chunks(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
 	var ship_scale: float = float(g._ship_scale(px))
+	var use_3d_chunks: bool = is_3d_ships_active()
 	if breakup_vfx != null and not breakup_vfx.wreck_chunks.is_empty():
 		for ch_v in breakup_vfx.wreck_chunks:
 			var ch: Dictionary = ch_v as Dictionary
@@ -960,42 +966,67 @@ func draw_wreck_chunks(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vecto
 			var facing: float = float(ch["facing"])
 			var age_c: float = float(ch["age"])
 			var cool_t: float = clampf(age_c / 18.0, 0.0, 1.0)
-			var local_pts: PackedVector2Array = ch["local_pts"]
-			var uvs: PackedVector2Array = ch["uvs"]
-			if local_pts.size() < 3:
-				continue
 			var fac: String = str(ch.get("faction", "manticore"))
 			var tier: String = str(ch.get("tier", "cruiser"))
 			var cid: String = str(ch.get("class_id", ""))
-			var tex: Texture2D = ShipSpriteLibraryType.load_sprite(fac, tier, cid)
-			var dims: Vector2 = _chunk_sprite_dims(tier, tex, half_len) if tex != null else Vector2(half_len * 2.55, half_len * 1.0)
-			var half_d: Vector2 = dims * 0.5
-			var cos_f: float = cos(facing)
-			var sin_f: float = sin(facing)
-			var screen_pts := PackedVector2Array()
-			screen_pts.resize(local_pts.size())
-			for pi in range(local_pts.size()):
-				var lp: Vector2 = local_pts[pi]
-				var sx_l: float = lp.x * half_d.x
-				var sy_l: float = lp.y * half_d.y
-				screen_pts[pi] = Vector2(cs.x + sx_l * cos_f - sy_l * sin_f, cs.y + sx_l * sin_f + sy_l * cos_f)
-			# Darken hull progressively as power dies & armor chars
-			var shade: float = lerpf(0.86, 0.42, cool_t)
-			var base_tint: Color = ch.get("tint_col", Color.WHITE) as Color
-			var chunk_mod := Color(
-				lerpf(shade, base_tint.r * shade, 0.16),
-				lerpf(shade * 0.94, base_tint.g * shade * 0.94, 0.16),
-				lerpf(shade * 0.90, base_tint.b * shade * 0.90, 0.16),
-				0.94
-			)
-			if tex != null:
-				canvas.draw_polygon(screen_pts, PackedColorArray([chunk_mod]), uvs, tex)
-			else:
-				canvas.draw_colored_polygon(screen_pts, base_tint.darkened(0.45))
-			# Crisp faint charred hull outline for readability against dark deep space
-			var closed := screen_pts.duplicate()
-			closed.append(screen_pts[0])
-			canvas.draw_polyline(closed, Color(0.16, 0.18, 0.22, 0.55), 1.0)
+			# Build 383: Render true 3D shattered & tumbling hull sections in Ship3DLayer when 3D ships are active
+			var drew_3d: bool = false
+			if use_3d_chunks:
+				var m3d_path: String = ShipSpriteLibraryType.resolve_model_path(fac, tier, cid)
+				if m3d_path != "":
+					var draw_len_3d: float = ShipSpriteLibraryType.model3d_draw_length(tier, half_len)
+					var seam_heat_3d: float = clampf(1.0 - age_c / maxf(1.0, float(ch.get("seam_cool_s", 16.0))), 0.0, 1.0)
+					var s_bounds: Vector4 = ch.get("slice_bounds", Vector4(-1.0, 1.0, -1.0, 1.0)) as Vector4
+					var c_mask: Vector4 = ch.get("cut_mask", Vector4.ZERO) as Vector4
+					drew_3d = ship_3d_layer.add_wreck_chunk(
+						m3d_path,
+						cs,
+						facing,
+						float(ch.get("roll_deg", 0.0)),
+						float(ch.get("pitch_deg", 0.0)),
+						draw_len_3d,
+						s_bounds,
+						c_mask,
+						seam_heat_3d,
+						cool_t,
+						float(ch.get("sec_flash", 0.0)),
+						float(ch.get("dmg_seed", 0.0)),
+						float(ch.get("z_depth", 0.0))
+					)
+			if not drew_3d:
+				var local_pts: PackedVector2Array = ch["local_pts"]
+				var uvs: PackedVector2Array = ch["uvs"]
+				if local_pts.size() < 3:
+					continue
+				var tex: Texture2D = ShipSpriteLibraryType.load_sprite(fac, tier, cid)
+				var dims: Vector2 = _chunk_sprite_dims(tier, tex, half_len) if tex != null else Vector2(half_len * 2.55, half_len * 1.0)
+				var half_d: Vector2 = dims * 0.5
+				var cos_f: float = cos(facing)
+				var sin_f: float = sin(facing)
+				var screen_pts := PackedVector2Array()
+				screen_pts.resize(local_pts.size())
+				for pi in range(local_pts.size()):
+					var lp: Vector2 = local_pts[pi]
+					var sx_l: float = lp.x * half_d.x
+					var sy_l: float = lp.y * half_d.y
+					screen_pts[pi] = Vector2(cs.x + sx_l * cos_f - sy_l * sin_f, cs.y + sx_l * sin_f + sy_l * cos_f)
+				# Darken hull progressively as power dies & armor chars
+				var shade: float = lerpf(0.86, 0.42, cool_t)
+				var base_tint: Color = ch.get("tint_col", Color.WHITE) as Color
+				var chunk_mod := Color(
+					lerpf(shade, base_tint.r * shade, 0.16),
+					lerpf(shade * 0.94, base_tint.g * shade * 0.94, 0.16),
+					lerpf(shade * 0.90, base_tint.b * shade * 0.90, 0.16),
+					0.94
+				)
+				if tex != null:
+					canvas.draw_polygon(screen_pts, PackedColorArray([chunk_mod]), uvs, tex)
+				else:
+					canvas.draw_colored_polygon(screen_pts, base_tint.darkened(0.45))
+				# Crisp faint charred hull outline for readability against dark deep space
+				var closed := screen_pts.duplicate()
+				closed.append(screen_pts[0])
+				canvas.draw_polyline(closed, Color(0.16, 0.18, 0.22, 0.55), 1.0)
 			var label_name: String = str(ch.get("name", ""))
 			var show_w_lbl: bool = (g.map_overlay == null) or (not bool(g.map_overlay.names_hover_only)) or (Vector2(g.map_hover).distance_to(cs) <= maxf(24.0, half_len + 12.0))
 			if label_name != "" and show_w_lbl:
@@ -1343,6 +1374,7 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	# Glowing molten torn seams & secondary micro-explosions on UV-sliced textured wreck chunks
 	if breakup_vfx != null and not breakup_vfx.wreck_chunks.is_empty():
 		var ship_scale_n: float = float(g._ship_scale(px))
+		var is_3d_n: bool = is_3d_ships_active()
 		var hot_seam := Color(2.4 * hdr_boost, 0.82 * hdr_boost, 0.22 * hdr_boost, 0.92)
 		var cool_seam := Color(0.35, 0.14, 0.08, 0.35)
 		for ch_n_v in breakup_vfx.wreck_chunks:
@@ -1354,10 +1386,12 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			var seam_pts: PackedVector2Array = ch_n["seam_pts"]
 			var age_n: float = float(ch_n["age"])
 			var heat_n: float = clampf(1.0 - age_n / maxf(1.0, float(ch_n.get("seam_cool_s", 16.0))), 0.0, 1.0)
-			if seam_pts.size() >= 2 and heat_n > 0.05:
-				var fac_n: String = str(ch_n.get("faction", "manticore"))
-				var tier_n: String = str(ch_n.get("tier", "cruiser"))
-				var cid_n: String = str(ch_n.get("class_id", ""))
+			var fac_n: String = str(ch_n.get("faction", "manticore"))
+			var tier_n: String = str(ch_n.get("tier", "cruiser"))
+			var cid_n: String = str(ch_n.get("class_id", ""))
+			# Build 383: Skip flat 2D neon seam polylines when the chunk renders its molten edge in true 3D
+			var skip_2d_seam: bool = is_3d_n and ShipSpriteLibraryType.resolve_model_path(fac_n, tier_n, cid_n) != ""
+			if not skip_2d_seam and seam_pts.size() >= 2 and heat_n > 0.05:
 				var tex_n: Texture2D = ShipSpriteLibraryType.load_sprite(fac_n, tier_n, cid_n)
 				var dims_n: Vector2 = _chunk_sprite_dims(tier_n, tex_n, hl_n) if tex_n != null else Vector2(hl_n * 2.55, hl_n)
 				var half_dn: Vector2 = dims_n * 0.5

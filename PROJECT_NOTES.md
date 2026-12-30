@@ -5,7 +5,16 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 382 (**Build 382: Narrative & Worldbuilding Pass Phase 4 — 36 Bespoke Widescreen Event Art Plates**; `BUILD_LABEL` in `scripts/playtest.gd` reads `382`).
+- Latest build: 383 (**Build 383: True 3D Hull Breakup & Shatter on Destruction in `Ship3DLayer`**; `BUILD_LABEL` in `scripts/playtest.gd` reads `383`).
+
+### Build 383 — True 3D Hull Breakup & Shatter on Destruction
+- **3D Shattered Hull Chunks (`scripts/ui/ship_3d_layer.gd`, `scripts/combat/ship_breakup_vfx.gd`, `scripts/ui/vector_vfx.gd`):**
+  - Replaced the 2D UV-sliced sprite swap-in when 3D `.glb` warships break up in `roll3d` mode with **true 3D tumbling hull sections** rendered directly inside `Ship3DLayer`'s shared 4× MSAA orthographic `SubViewport` (works automatically across all 52 `.glb` warship models with zero Blender re-exports).
+  - Added a dedicated `_wreck_pools` object pool (`MAX_WRECK_POOL_PER_MODEL := 48`, zero per-frame allocations) and a custom `_wreck_clip_shader` (`cull_disabled`) that preserves each model's original PBR surface albedo/texture/metallic/roughness while clipping along 3D noise-perturbed jagged fracture planes in unified ship-root space (`mesh_to_root`).
+  - Exposed interior faces (`!FRONT_FACING`) render as dark soot-charred bulkheads with smoldering internal fire, while torn fracture edges glow with incandescent molten-orange rims that cool over 12–20s and flare during secondary magazine cook-offs.
+  - Each shattered section inherits the ship's exact `roll_deg` at destruction (zero pop), pivots cleanly around its own 3D center of mass, and tumbles in 3D (`yaw + pitch + roll`, pause-safe with `sim_dt`).
+  - Suppressed legacy 2D sprite polygons and flat 2D neon seam lines for 3D-broken chunks while preserving 2D sprite mode fallback, fireballs, shockwaves, smoke puffs, embers, secondary cook-off flashes, and wreck labels.
+  - Hardened `Ship3DLayer` resource cleanup with `NOTIFICATION_PREDELETE` so cached unparented prototypes release with zero ObjectDB leaks; added `_test_build_383_3d_hull_breakup()` (`786/786` headless tests passing).
 
 ### Build 382 — Narrative & Worldbuilding Pass Phase 4: 36 Bespoke Widescreen Event Art Plates
 - **36 Multi-Stage Chiaroscuro Widescreen Plates (`assets/events/<arc_id>_act<1..3>.webp`, `1024×576`):**

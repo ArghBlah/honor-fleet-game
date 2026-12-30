@@ -175,6 +175,7 @@ func _initialize() -> void:
 	_test_build_378_event_engine_upgrade()
 	_test_build_379_branching_chains()
 	_test_build_380_monopoles_and_gunboat()
+	_test_build_383_3d_hull_breakup()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4151,6 +4152,73 @@ func _test_build_380_monopoles_and_gunboat() -> void:
 	var rel_after_kill: int = DiplomacySystemType.get_relation(st, "manticore", "haven")
 	_check(bool(sk_res.get("ok", false)) and still_peace and rel_after_init < rel_before and rel_after_kill < rel_after_init and str(h_flt.get("system_id", "")) != dep_sid2,
 		"Build 380 Gunboat Diplomacy: skirmish keeps peace, escalates war inclination on hull kills, and drives off losing fleet")
+
+
+func _test_build_383_3d_hull_breakup() -> void:
+	var BreakupType = preload("res://scripts/combat/ship_breakup_vfx.gd")
+	var Layer3DType = preload("res://scripts/ui/ship_3d_layer.gd")
+	var SpriteLibType = preload("res://scripts/ui/ship_sprite_library.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 38301
+
+	# 1. Verify 3D slice_bounds and cut_mask metadata for both structural kills (3 pieces) and catastrophic detonations (6 pieces)
+	var s_struct: Array = BreakupType.make_textured_shards(false, rng)
+	var s_cat: Array = BreakupType.make_textured_shards(true, rng)
+	var slices_ok: bool = (s_struct.size() == 3) and (s_cat.size() == 6)
+	for sh_v in s_struct + s_cat:
+		var sh: Dictionary = sh_v as Dictionary
+		var sb: Vector4 = sh.get("slice_bounds", Vector4.ZERO) as Vector4
+		var cm: Vector4 = sh.get("cut_mask", Vector4.ZERO) as Vector4
+		if not (sb.x < sb.y and sb.z < sb.w and (cm.x + cm.y + cm.z + cm.w) >= 1.0):
+			slices_ok = false
+	_check(slices_ok, "Build 383 3D Breakup: structural (3) and catastrophic (6) shards carry valid 3D slice_bounds and cut_mask")
+
+	# 2. Verify zero-pop initial roll preservation and pause-safe 3D tumble stepping
+	var bv = BreakupType.new()
+	bv.spawn_breakup("hms_fearless", "HMS Fearless", "manticore", "cruiser", "", 240000, Vector2.ZERO, Vector2(2.0, 0.0), 0.25, Color.CYAN, true, 0.55, 37.5)
+	_check(bv.wreck_chunks.size() == 6 and is_equal_approx(float((bv.wreck_chunks[0] as Dictionary).get("roll_deg", 0.0)), 37.5),
+		"Build 383 3D Breakup: spawns 6 chunks preserving the ship's exact 3D roll_deg with zero pop")
+	var roll_before_pause: float = float((bv.wreck_chunks[0] as Dictionary).get("roll_deg", 0.0))
+	bv.step(0.05, 0.0)
+	var roll_after_pause: float = float((bv.wreck_chunks[0] as Dictionary).get("roll_deg", 0.0))
+	bv.step(0.05, 0.5)
+	var roll_after_sim: float = float((bv.wreck_chunks[0] as Dictionary).get("roll_deg", 0.0))
+	var pitch_after_sim: float = float((bv.wreck_chunks[0] as Dictionary).get("pitch_deg", 0.0))
+	_check(is_equal_approx(roll_before_pause, roll_after_pause) and (absf(roll_after_sim - roll_before_pause) > 0.1 or absf(pitch_after_sim) > 0.1),
+		"Build 383 3D Breakup: 3D roll/pitch tumble freezes when paused (sim_dt=0) and advances during simulation")
+
+	# 3. Verify Ship3DLayer real .glb wreck chunk pooling, shader override setup, and clean reset
+	var m3d_path: String = SpriteLibType.resolve_model_path("manticore", "cruiser", "")
+	var layer3d = Layer3DType.new()
+	layer3d.begin_frame(Vector2(1280, 720), Vector2(0.75, -0.55), 12.0)
+	var added_ok: bool = true
+	for ch_v in bv.wreck_chunks:
+		var ch: Dictionary = ch_v as Dictionary
+		var ok_c: bool = layer3d.add_wreck_chunk(
+			m3d_path,
+			Vector2(640.0, 360.0),
+			float(ch["facing"]),
+			float(ch["roll_deg"]),
+			float(ch["pitch_deg"]),
+			96.0,
+			ch["slice_bounds"] as Vector4,
+			ch["cut_mask"] as Vector4,
+			0.85,
+			0.15,
+			0.25,
+			float(ch["dmg_seed"]),
+			float(ch["z_depth"])
+		)
+		if not ok_c:
+			added_ok = false
+	layer3d.commit_frame()
+	var wpool: Array = layer3d._wreck_pools.get(m3d_path, []) as Array
+	var mats_ok: bool = (wpool.size() == 6) and ((wpool[0] as Node3D).get_meta("wreck_mats", []) as Array).size() > 0
+	layer3d.clear_all()
+	var cleared_ok: bool = (int(layer3d._wreck_used_counts.get(m3d_path, -1)) == 0) and (not (wpool[0] as Node3D).visible)
+	layer3d.free()
+	_check(m3d_path != "" and added_ok and mats_ok and cleared_ok,
+		"Build 383 3D Breakup: Ship3DLayer pools .glb wreck chunks with fracture shaders and resets cleanly")
 
 
 
