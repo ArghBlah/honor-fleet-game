@@ -69,6 +69,10 @@ func _move_click(event: InputEventMouseButton) -> void:
 			g.ship_menu_ops._open_ship_menu(f_under, event.global_position)
 		else:
 			var e_under: Dictionary = g._enemy_at_for_menu(start_sc)
+			if e_under.is_empty() and not dragged and g.tactical_map_draw_ops != null:
+				var h_cl: Dictionary = g.tactical_map_draw_ops.cluster_at_point(start_sc)
+				if not h_cl.is_empty() and bool(h_cl.get("is_hostile", false)):
+					e_under = g._ship(str(h_cl.get("lead_id", "")))
 			if not dragged and not e_under.is_empty():
 				g.ship_menu_ops._open_enemy_target_menu(e_under, start_sc, event.global_position)
 			else:

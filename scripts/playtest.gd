@@ -250,7 +250,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "383"
+const BUILD_LABEL := "384"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2850,9 +2850,71 @@ func _over_cmd_panel(p: Vector2) -> bool:
 	return false
 
 
+func _zoom_to_cluster(world_pos: Vector2) -> void:
+	cam_follow = false
+	cam_pos = world_pos
+	var target_px: float = 5.2
+	var mult: float = maxf(2.2, target_px / maxf(0.1, last_px))
+	_zoom_target = clampf(zoom * mult, ZOOM_MIN, ZOOM_MAX)
+	_zoom_anchor_screen = last_mid_screen
+	queue_redraw()
+
+
 func _try_select_ship(mouse: Vector2, toggle_group: bool = false, remove_from_group: bool = false, double_click: bool = false) -> bool:
 	if _over_cmd_panel(mouse):
 		return false
+	# Build 384: Interactive Tier-3 / Close-Formation Cluster Badges — click selects group / targets lead, double-click zooms in.
+	if tactical_map_draw_ops != null:
+		var cl: Dictionary = tactical_map_draw_ops.cluster_at_point(mouse)
+		if not cl.is_empty():
+			var cl_id: String = str(cl.get("id", ""))
+			var now_ms_c: int = Time.get_ticks_msec()
+			var is_dbl_c: bool = double_click or (not toggle_group and not remove_from_group and cl_id == last_click_ship_id and (now_ms_c - last_click_ship_ms) <= 380)
+			last_click_ship_id = cl_id
+			last_click_ship_ms = now_ms_c
+			var is_host_cl: bool = bool(cl.get("is_hostile", false))
+			var lead_id_c: String = str(cl.get("lead_id", ""))
+			if is_host_cl:
+				var lead_sh: Dictionary = _ship(lead_id_c)
+				if not lead_sh.is_empty():
+					selected_ship = lead_id_c
+					selection_focus = "ship"
+					_assign_target(lead_sh, toggle_group)
+				if is_dbl_c:
+					_zoom_to_cluster(Vector2(cl.get("world_pos", Vector2.ZERO)))
+				_update_status()
+				queue_redraw()
+				return true
+			# Friendly cluster: select all living members (control group or spatial task group)
+			var alive_c: Dictionary = _alive_map()
+			var mems: Array[String] = ControlGroupsType.living_members(cl.get("member_ids", []) as Array, alive_c)
+			if not mems.is_empty():
+				var focus_id: String = lead_id_c if mems.has(lead_id_c) else mems[0]
+				if toggle_group:
+					var merged: Array = launch_group.duplicate()
+					for mk in mems:
+						if not merged.has(mk):
+							merged.append(mk)
+					_set_launch_group(merged)
+				else:
+					_set_launch_group(mems)
+				selected_ship = focus_id
+				selection_focus = "ship"
+				solo_pick = ""
+				var gn_c: int = int(cl.get("group_num", 0))
+				if gn_c > 0:
+					_log("[color=#9fd8ff]Selected %s (Group %d, %d ships).[/color]" % [str(cl.get("group_name", "Fleet %d" % gn_c)), gn_c, mems.size()])
+				else:
+					_log("[color=#9fd8ff]Selected Task Group (%d ships).[/color]" % mems.size())
+				var hship_c: Dictionary = _helm_ship()
+				if not hship_c.is_empty():
+					thrust_slider.set_value_no_signal(clampf(float(hship_c["plan_thrust"]) * float(hship_c["max_speed"]) / maxf(0.001, float(_group_slowest())) * 100.0, 0.0, 100.0))
+					_sync_launch_spin(int(_current_launch_capacity()), true)
+			if is_dbl_c:
+				_zoom_to_cluster(Vector2(cl.get("world_pos", Vector2.ZERO)))
+			_update_status()
+			queue_redraw()
+			return true
 	# Nearest ship (or struck/captured hulk, Build 94) inside the click radius wins.
 	# Living ships get a slight 4 px tie-breaker when overlapping a hulk. Enemies count while sensors hold them.
 	var ship := {}

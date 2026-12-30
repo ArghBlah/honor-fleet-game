@@ -5,7 +5,15 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 383 (**Build 383: True 3D Hull Breakup & Shatter on Destruction in `Ship3DLayer`**; `BUILD_LABEL` in `scripts/playtest.gd` reads `383`).
+- Latest build: 384 (**Build 384: 3-Tier Graduated Tactical Icon LOD & Hybrid Formation Clustering**; `BUILD_LABEL` in `scripts/playtest.gd` reads `384`).
+
+### Build 384 — 3-Tier Graduated Tactical Icon LOD & Hybrid Formation Clustering
+- **3-Tier Zoom LOD & Hybrid Clustering (`scripts/ui/tactical_lod_cluster.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/playtest.gd`, `scripts/ui/tactical_input_ops.gd`):**
+  - Added pure decoupled `TacticalLodCluster` engine with hysteresis deadbands across **Tier 1 (Ship Models)**, **Tier 2 (Individual Honorverse/NATO Class Icons + tight-overlap auto-clustering)**, and **Tier 3 (Hybrid Control-Group & Spatial Contact Cluster Badges)**.
+  - Upgraded Tier-2 class symbols with distinct emblems for `SD/DN/BB`, `CLAC` carriers, `BC/CA/CL` cruisers, `DD/FF` escorts, `LAC` triple-chevron wings, and `STN` bastion octagons, plus forward heading ticks and hull health arcs.
+  - Friendly Control Groups (`[1]`–`[9]`) collapse into hex-framed Task Group badges (`[1] 1ST BATRON (×6) · 4 SD, 2 BC`) with split-group safety so separated ships stay visible individually; ungrouped friendlies and enemy formations cluster spatially into diamond/hex badges (`UNID CONTACTS (×N)` under coarse sensors).
+  - Full interactive parity: left-click selects the entire group (or targets hostile lead), right-click on a hostile cluster opens the Enemy Target Command Menu, double-click smoothly zooms into Tier 1 centered on the formation, and hovering shows a dashed footprint ring, member tethers, and a top-layer ship-by-ship composition & hull% card.
+  - Added `_test_build_384_tactical_lod_clustering()` (`789/789` headless tests passing).
 
 ### Build 383 — True 3D Hull Breakup & Shatter on Destruction
 - **3D Shattered Hull Chunks (`scripts/ui/ship_3d_layer.gd`, `scripts/combat/ship_breakup_vfx.gd`, `scripts/ui/vector_vfx.gd`):**

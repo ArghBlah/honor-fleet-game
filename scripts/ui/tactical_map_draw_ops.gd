@@ -22,6 +22,7 @@ const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
+const TacticalLodClusterType = preload("res://scripts/ui/tactical_lod_cluster.gd")
 const TacticalTerrainOpsType = preload("res://scripts/ui/tactical_terrain_ops.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 
@@ -43,6 +44,10 @@ var _leaker_cache: Dictionary = {}
 var _ship_roll_deg: Dictionary = {}
 var _last_roll_game_time: float = -1.0
 var _frame_roll_dt: float = 0.0
+# Build 384: 3-tier graduated tactical icon LOD + hybrid formation clustering state.
+var _lod_tier: int = TacticalLodClusterType.TIER_MODELS
+var _frame_clusters: Array = []
+var _hovered_cluster: Dictionary = {}
 
 
 func _init(host: Control) -> void:
@@ -53,6 +58,16 @@ func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
 	if _terrain_ops == null:
 		return false
 	return _terrain_ops.is_los_blocked(from_world, to_world)
+
+
+func cluster_at_point(mouse: Vector2) -> Dictionary:
+	if _frame_clusters.is_empty():
+		return {}
+	return TacticalLodClusterType.cluster_at_point(_frame_clusters, mouse)
+
+
+func active_lod_tier() -> int:
+	return _lod_tier
 
 
 func poll_backdrop_bake() -> void:
@@ -867,14 +882,99 @@ func draw_map() -> void:
 	var frame_lbls: Array = g._frame_ship_labels
 	var friendlies_arr: Array = g.friendlies
 	var hostiles_arr: Array = g.hostiles
+	# Build 384: Update 3-tier LOD with hysteresis and build hybrid formation clusters when zoomed out.
+	var sample_hl: float = float(g._ship_half_length(250000, float(g._ship_scale(px))))
+	_lod_tier = TacticalLodClusterType.resolve_lod_tier(px, sample_hl, _lod_tier)
+	_frame_clusters = []
+	_hovered_cluster = {}
+	var clustered_ids: Dictionary = {}
+	if _lod_tier >= TacticalLodClusterType.TIER_ICONS and px < TacticalLodClusterType.TIGHT_OVERLAP_MAX_PX and str(g.state) != "place":
+		var cl_entries: Array = []
+		var sel_id_c: String = str(g.selected_ship)
+		var lg_c: Array = g.launch_group
+		var cgroups_c: Dictionary = g.control_groups
+		var gleads_c: Dictionary = g.group_leads
+		var gnames_c: Dictionary = g.group_names
+		for s_fc in friendlies_arr:
+			var sf_c: Dictionary = s_fc
+			if not bool(sf_c.get("alive", false)):
+				continue
+			var sid_c: String = str(sf_c["id"])
+			var sc_c: Vector2 = Vector2(screen[sid_c])
+			if not view.has_point(sc_c):
+				continue
+			var gnum_c: int = ControlGroupsType.group_of(cgroups_c, sid_c)
+			var tons_c: int = int(g._ship_tons(sf_c))
+			var hf_c: float = clampf(float(g._hull_integrity(sf_c)), 0.0, 1.0)
+			cl_entries.append({
+				"id": sid_c,
+				"name": str(sf_c.get("name", "Ship")),
+				"is_hostile": false,
+				"faction": str(g._side_faction(false)),
+				"class_code": TacticalLodClusterType.class_code_for_ship(sf_c, tons_c),
+				"tons": tons_c,
+				"hull_frac": hf_c,
+				"facing": float(sf_c.get("facing", 0.0)),
+				"screen_pos": sc_c,
+				"world_pos": Vector2(sf_c.get("pos", Vector2.ZERO)),
+				"group_num": gnum_c,
+				"group_name": ControlGroupsType.fleet_label(gnames_c, gnum_c) if gnum_c > 0 else "",
+				"is_lead": gnum_c > 0 and str(gleads_c.get(gnum_c, "")) == sid_c,
+				"is_station": bool(sf_c.get("is_station", false)),
+				"is_selected": sel_id_c == sid_c,
+				"in_launch_group": sid_c in lg_c,
+				"detected_coarse": false,
+				"color": Color(g._ship_color(sf_c)),
+			})
+		for e_hc in hostiles_arr:
+			var eh_c: Dictionary = e_hc
+			if not bool(eh_c.get("alive", false)) or not bool(g._detected_ship(eh_c)):
+				continue
+			var eid_c: String = str(eh_c["id"])
+			var esc_c: Vector2 = Vector2(screen[eid_c])
+			if not view.has_point(esc_c):
+				continue
+			var etons_c: int = int(g._ship_tons(eh_c))
+			var ehf_c: float = clampf(float(g._hull_integrity(eh_c)), 0.0, 1.0)
+			var id_st: int = int(g._id_stage(eh_c))
+			var is_coarse: bool = id_st < int(g.ID_CLASS)
+			cl_entries.append({
+				"id": eid_c,
+				"name": str(g._shown_name(eh_c)),
+				"is_hostile": true,
+				"faction": str(g._side_faction(true)),
+				"class_code": TacticalLodClusterType.class_code_for_ship(eh_c, etons_c),
+				"tons": etons_c,
+				"hull_frac": ehf_c,
+				"facing": float(eh_c.get("facing", 0.0)),
+				"screen_pos": esc_c,
+				"world_pos": Vector2(g._displayed_ship_pos(eh_c)),
+				"group_num": 0,
+				"group_name": "",
+				"is_lead": false,
+				"is_station": bool(eh_c.get("is_station", false)),
+				"is_selected": sel_id_c == eid_c,
+				"in_launch_group": false,
+				"detected_coarse": is_coarse,
+				"color": Color(g._ship_color(eh_c)),
+			})
+		var cl_res: Dictionary = TacticalLodClusterType.build_clusters(cl_entries, px, _lod_tier)
+		_frame_clusters = cl_res["clusters"] as Array
+		clustered_ids = cl_res["clustered_ids"] as Dictionary
+		if not _frame_clusters.is_empty():
+			_hovered_cluster = TacticalLodClusterType.cluster_at_point(_frame_clusters, Vector2(g.map_hover))
 	for s_fr in friendlies_arr:
 		var sf: Dictionary = s_fr
 		var sf_id: String = str(sf["id"])
+		if clustered_ids.has(sf_id):
+			continue
 		if view.has_point(Vector2(screen[sf_id])):
 			_draw_ship(sf, Vector2(screen[sf_id]), Color(g._ship_color(sf)), font)
 	for e_hs in hostiles_arr:
 		var e: Dictionary = e_hs
 		var e_id: String = str(e["id"])
+		if clustered_ids.has(e_id):
+			continue
 		if bool(g._detected_ship(e)) and view.has_point(Vector2(screen[e_id])):
 			var einfo2: Dictionary = enemy_intel_map.get(e_id, {})
 			var e_lag: float = float(einfo2.get("lag", 0.0)) if bool(einfo2.get("held", false)) else 0.0
@@ -947,18 +1047,25 @@ func draw_map() -> void:
 					"priority": 55,
 					"droppable": false,
 				})
+	# Build 384: Paint hybrid formation & contact cluster badges
+	var hov_cl_id: String = str(_hovered_cluster.get("id", ""))
+	for cl_v in _frame_clusters:
+		var cl: Dictionary = cl_v as Dictionary
+		_draw_cluster_badge(cl, font, frame_lbls, str(cl.get("id", "")) == hov_cl_id)
 	_deferred_labels.clear()
 	_deferred_placed.clear()
+	_deferred_font = font
+	_deferred_px = px
 	if not frame_lbls.is_empty():
 		var safe_bounds := Rect2(8.0, 44.0, maxf(120.0, g_size.x - 16.0), maxf(120.0, map_h - 56.0))
 		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls, 4.0, 10, safe_bounds)
 		_deferred_labels = frame_lbls.duplicate()
 		_deferred_placed = placed_lbls
-		_deferred_font = font
-		_deferred_px = px
 		var use_deferred_lbl: bool = g.vector_vfx != null and g.vector_vfx.label_overlay_canvas != null and bool(g.vector_vfx.label_overlay_canvas.visible)
 		if not use_deferred_lbl:
 			_paint_ship_labels(g, _deferred_labels, _deferred_placed, font, px)
+			if not _hovered_cluster.is_empty():
+				_paint_cluster_hover_card(g, _hovered_cluster, font)
 	var use_gpu_sw: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	for fx_sh in (g.shimmer_effects as Array):
 		var fx: Dictionary = fx_sh
@@ -1203,11 +1310,14 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 	g.draw_string(font, Vector2(pill_x, pill_y + 16.0), pill_txt, HORIZONTAL_ALIGNMENT_CENTER, pill_w, fsize, c_amb)
 
 
-# Build 284: Curved dashed quadratic-Bezier telemetry arc for Apollo FTL fire-control & Ghost Rider probe relays.
+# Build 284 / Build 384: Deferred top-layer CIC ship labels & hovered cluster composition card.
 func draw_deferred_ship_labels(canvas: CanvasItem) -> void:
-	if _deferred_labels.is_empty() or _deferred_font == null:
+	if _deferred_font == null:
 		return
-	_paint_ship_labels(canvas, _deferred_labels, _deferred_placed, _deferred_font, _deferred_px)
+	if not _deferred_labels.is_empty():
+		_paint_ship_labels(canvas, _deferred_labels, _deferred_placed, _deferred_font, _deferred_px)
+	if not _hovered_cluster.is_empty():
+		_paint_cluster_hover_card(canvas, _hovered_cluster, _deferred_font)
 
 
 func _paint_ship_labels(canvas: CanvasItem, frame_lbls: Array, placed_lbls: Dictionary, font: Font, px: float) -> void:
@@ -1490,15 +1600,14 @@ func _draw_3d_grounding_halo(sc: Vector2, facing: float, half_len: float, col: C
 	g.draw_line(sc - rgt * (ring_r - 1.5), sc - rgt * (ring_r + 2.0), Color(col.r, col.g, col.b, tick_a * 0.5), 1.0, true)
 
 
-# Build 368/369: Zoom-Out Naval Tactical Icon LOD — bold, high-contrast class-tiered NATO/naval symbols when zoomed out.
-func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: float, col: Color, hull_frac: float) -> void:
+# Build 368/369/384: Tier-2 Naval Tactical Class Icons — crisp Honorverse/NATO symbols + heading tick + health arc.
+func _draw_class_symbol(ccode: String, sc: Vector2, facing: float, col: Color, scale_mult: float = 1.0) -> void:
 	var fwd := Vector2.from_angle(facing)
 	var rgt := Vector2(-fwd.y, fwd.x)
-	var is_stn: bool = bool(s.get("is_station", false))
 	var fill_c := Color(0.03, 0.06, 0.10, 0.92)
 	var rim_c := Color(col.r, col.g, col.b, 0.98)
-	if is_stn:
-		var rad: float = 10.0
+	if ccode == "STN":
+		var rad: float = 10.0 * scale_mult
 		var pts := PackedVector2Array()
 		for i in range(8):
 			var ang: float = float(i) * TAU / 8.0 + PI / 8.0
@@ -1506,23 +1615,46 @@ func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: floa
 		g.draw_colored_polygon(pts, fill_c)
 		pts.append(pts[0])
 		g.draw_polyline(pts, rim_c, 2.0, true)
-		g.draw_circle(sc, 3.0, rim_c)
-	elif tons >= 1000000:
-		# Capital ship (SD/DN/BB/CLAC): bold warship chevron + inner core pip
-		var sz: float = 11.5
+		g.draw_circle(sc, 3.0 * scale_mult, rim_c)
+	elif ccode == "CLAC":
+		# Carrier (CLAC): broad naval diamond + twin flight-deck wing ticks
+		var sz: float = 11.0 * scale_mult
 		var pts := PackedVector2Array([
 			sc + fwd * sz,
-			sc - fwd * (sz * 0.55) + rgt * (sz * 0.74),
-			sc - fwd * (sz * 0.18),
-			sc - fwd * (sz * 0.55) - rgt * (sz * 0.74),
+			sc + rgt * (sz * 0.72),
+			sc - fwd * (sz * 0.76),
+			sc - rgt * (sz * 0.72),
+		])
+		g.draw_colored_polygon(pts, fill_c)
+		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
+		g.draw_polyline(ol, rim_c, 2.1, true)
+		g.draw_line(sc + fwd * (sz * 0.25) - rgt * (sz * 0.45), sc - fwd * (sz * 0.35) - rgt * (sz * 0.45), rim_c, 1.4, true)
+		g.draw_line(sc + fwd * (sz * 0.25) + rgt * (sz * 0.45), sc - fwd * (sz * 0.35) + rgt * (sz * 0.45), rim_c, 1.4, true)
+	elif ccode in ["SD", "DN", "BB"]:
+		# Wall of Battle (SD/DN/BB): bold heavy chevron + core pip + stern stabilizer ticks
+		var sz: float = 11.5 * scale_mult
+		var pts := PackedVector2Array([
+			sc + fwd * sz,
+			sc - fwd * (sz * 0.55) + rgt * (sz * 0.76),
+			sc - fwd * (sz * 0.16),
+			sc - fwd * (sz * 0.55) - rgt * (sz * 0.76),
 		])
 		g.draw_colored_polygon(pts, fill_c)
 		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
 		g.draw_polyline(ol, rim_c, 2.2, true)
-		g.draw_circle(sc + fwd * 1.4, 2.8, rim_c)
-	elif tons >= 200000:
+		g.draw_circle(sc + fwd * (1.4 * scale_mult), 2.7 * scale_mult, rim_c)
+	elif ccode == "LAC":
+		# LAC Wing: crisp triple nested micro-chevrons
+		var sz: float = 6.2 * scale_mult
+		for li in range(-1, 2):
+			var off: Vector2 = -fwd * (absf(float(li)) * 3.0 * scale_mult) + rgt * (float(li) * 4.4 * scale_mult)
+			var tip: Vector2 = sc + off + fwd * (sz * 0.75)
+			var p_l: Vector2 = sc + off - fwd * (sz * 0.45) - rgt * (sz * 0.52)
+			var p_r: Vector2 = sc + off - fwd * (sz * 0.45) + rgt * (sz * 0.52)
+			g.draw_polyline(PackedVector2Array([p_l, tip, p_r]), rim_c, 1.6, true)
+	elif ccode in ["BC", "CA", "CL"]:
 		# Cruiser (BC/CA/CL): crisp naval diamond-chevron
-		var sz: float = 9.5
+		var sz: float = 9.5 * scale_mult
 		var pts := PackedVector2Array([
 			sc + fwd * sz,
 			sc + rgt * (sz * 0.60),
@@ -1533,8 +1665,8 @@ func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: floa
 		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
 		g.draw_polyline(ol, rim_c, 1.9, true)
 	else:
-		# Escort / LAC (DD/FF/LAC): tight dart chevron
-		var sz: float = 7.6
+		# Escort (DD/FF): tight dart chevron
+		var sz: float = 7.6 * scale_mult
 		var pts := PackedVector2Array([
 			sc + fwd * sz,
 			sc - fwd * (sz * 0.65) + rgt * (sz * 0.64),
@@ -1544,9 +1676,154 @@ func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: floa
 		g.draw_colored_polygon(pts, fill_c)
 		var ol := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
 		g.draw_polyline(ol, rim_c, 1.65, true)
+
+
+func _draw_tactical_lod_icon(s: Dictionary, tons: int, sc: Vector2, facing: float, col: Color, hull_frac: float) -> void:
+	var ccode: String = TacticalLodClusterType.class_code_for_ship(s, tons)
+	_draw_class_symbol(ccode, sc, facing, col, 1.0)
+	# Subtle forward heading tick for instant course readability at mid-far zoom
+	if ccode != "STN":
+		var fwd := Vector2.from_angle(facing)
+		g.draw_line(sc + fwd * 12.0, sc + fwd * 17.5, Color(col.r, col.g, col.b, 0.58), 1.3, true)
 	if hull_frac < 0.99:
 		var dmg_c := Color(0.32, 0.92, 0.56, 0.88) if hull_frac >= 0.6 else (Color(1.0, 0.78, 0.24, 0.92) if hull_frac >= 0.3 else Color(1.0, 0.30, 0.25, 0.96))
 		g.draw_arc(sc, 13.5, PI * 0.15, PI * 0.15 + PI * 0.70 * clampf(hull_frac, 0.05, 1.0), 14, dmg_c, 2.0, true)
+
+
+# Build 384: Tier-3 Hybrid Control-Group & Spatial Contact Cluster Badge.
+func _draw_cluster_badge(cl: Dictionary, font: Font, frame_lbls: Array, is_hovered: bool) -> void:
+	var sc: Vector2 = Vector2(cl["screen_pos"])
+	var col: Color = cl.get("color", Color.CYAN) as Color
+	var is_host: bool = bool(cl.get("is_hostile", false))
+	var gnum: int = int(cl.get("group_num", 0))
+	var count: int = int(cl.get("count", 2))
+	var facing: float = float(cl.get("avg_facing", 0.0))
+	var avg_hull: float = clampf(float(cl.get("avg_hull_frac", 1.0)), 0.0, 1.0)
+	var is_sel: bool = bool(cl.get("any_selected", false)) or bool(cl.get("any_in_launch", false))
+	var lead_code: String = str(cl.get("lead_class", "CA"))
+	var rad: float = 16.5
+
+	# On hover, draw the physical footprint spread ring + faint member tethers
+	if is_hovered:
+		var foot_r: float = maxf(26.0, float(cl.get("radius_px", 18.0)) + 10.0)
+		var segs: int = 24
+		var step_a: float = TAU / float(segs)
+		for si in range(0, segs, 2):
+			g.draw_arc(sc, foot_r, float(si) * step_a, (float(si) + 0.72) * step_a, 4, Color(col.r, col.g, col.b, 0.55), 1.4, true)
+		for m_v in (cl.get("members", []) as Array):
+			var mp: Vector2 = Vector2((m_v as Dictionary)["screen_pos"])
+			g.draw_line(sc, mp, Color(col.r, col.g, col.b, 0.28), 1.0, true)
+			g.draw_circle(mp, 2.4, Color(col.r, col.g, col.b, 0.72))
+
+	# Hexagonal CIC task-group frame (friendlies) or diamond contact frame (hostiles)
+	var frame_pts := PackedVector2Array()
+	var sides: int = 4 if is_host else 6
+	var ang_off: float = 0.0 if is_host else (PI / 6.0)
+	var f_rad: float = rad * (1.16 if is_host else 1.06)
+	for i in range(sides):
+		frame_pts.append(sc + Vector2.from_angle(float(i) * TAU / float(sides) + ang_off) * f_rad)
+	g.draw_colored_polygon(frame_pts, Color(0.03, 0.06, 0.11, 0.94))
+	var closed_pts := frame_pts.duplicate()
+	closed_pts.append(frame_pts[0])
+	var rim_col: Color = Color(1.0, 0.90, 0.45, 0.98) if is_sel else Color(col.r, col.g, col.b, 0.96)
+	g.draw_polyline(closed_pts, rim_col, 2.3 if (is_sel or is_hovered) else 1.85, true)
+	if is_sel or is_hovered:
+		g.draw_arc(sc, f_rad + 4.0, 0.0, TAU, 24, Color(rim_col.r, rim_col.g, rim_col.b, 0.55), 1.5, true)
+
+	# Flagship-class emblem inside the badge
+	_draw_class_symbol(lead_code, sc, facing, col, 0.78)
+
+	# Directional heading pointer on the outer rim
+	var fwd := Vector2.from_angle(facing)
+	var rgt := Vector2(-fwd.y, fwd.x)
+	var tip: Vector2 = sc + fwd * (f_rad + 8.5)
+	var b_l: Vector2 = sc + fwd * (f_rad + 1.5) - rgt * 4.2
+	var b_r: Vector2 = sc + fwd * (f_rad + 1.5) + rgt * 4.2
+	g.draw_colored_polygon(PackedVector2Array([tip, b_l, b_r]), rim_col)
+
+	# Composite hull integrity arc along bottom perimeter
+	var hull_c := Color(0.32, 0.92, 0.56, 0.90) if avg_hull >= 0.65 else (Color(1.0, 0.78, 0.24, 0.94) if avg_hull >= 0.35 else Color(1.0, 0.30, 0.25, 0.98))
+	g.draw_arc(sc, f_rad + 1.8, PI * 0.18, PI * 0.18 + PI * 0.64 * clampf(avg_hull, 0.05, 1.0), 16, hull_c, 2.2, true)
+
+	# Ship count pill (top-right): ×N
+	var cnt_txt: String = "×%d" % count
+	var cnt_sz: Vector2 = font.get_string_size(cnt_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+	var cnt_rect := Rect2(sc.x + f_rad * 0.52, sc.y - f_rad - 5.0, cnt_sz.x + 7.0, 14.0)
+	g.draw_rect(cnt_rect, Color(0.04, 0.07, 0.12, 0.96), true)
+	g.draw_rect(cnt_rect, rim_col, false, 1.2)
+	g.draw_string(font, Vector2(cnt_rect.position.x + 3.5, cnt_rect.position.y + 11.0), cnt_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.97, 1.0, 0.98))
+
+	# Friendly Control Group pip (top-left): [1]..[9]
+	if not is_host and gnum > 0:
+		var grp_txt: String = str(gnum)
+		var grp_rect := Rect2(sc.x - f_rad - 4.0, sc.y - f_rad - 5.0, 14.0, 14.0)
+		g.draw_rect(grp_rect, Color(0.09, 0.22, 0.34, 0.96), true)
+		g.draw_rect(grp_rect, Color(0.62, 0.90, 1.0, 0.95), false, 1.2)
+		g.draw_string(font, Vector2(grp_rect.position.x, grp_rect.position.y + 11.0), grp_txt, HORIZONTAL_ALIGNMENT_CENTER, grp_rect.size.x, 10, Color(0.95, 0.99, 1.0, 1.0))
+
+	# Queue non-overlapping CIC callout label
+	var lbl_txt: String = TacticalLodClusterType.format_cluster_label(cl)
+	var lsz: Vector2 = font.get_string_size(lbl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+	var bw: float = lsz.x + 10.0
+	frame_lbls.append({
+		"id": "cluster:" + str(cl.get("id", "")),
+		"kind": "cluster",
+		"is_hostile": is_host,
+		"selected": is_sel,
+		"anchor": sc,
+		"ring": f_rad + 6.0,
+		"pos": sc + Vector2(f_rad + 10.0, 4.0),
+		"alt_x": sc.x - f_rad - 10.0 - bw,
+		"text": lbl_txt,
+		"w": bw,
+		"h": 17.0,
+		"font_size": 11,
+		"color": rim_col if is_sel else col,
+		"priority": 98 if is_sel else (92 if is_hovered else (86 if gnum > 0 else 78)),
+		"droppable": false,
+	})
+
+
+func _paint_cluster_hover_card(canvas: CanvasItem, cl: Dictionary, font: Font) -> void:
+	if cl.is_empty():
+		return
+	var sc: Vector2 = Vector2(cl["screen_pos"])
+	var col: Color = cl.get("color", Color.CYAN) as Color
+	var is_host: bool = bool(cl.get("is_hostile", false))
+	var all_coarse: bool = bool(cl.get("all_coarse", false))
+	var title: String = TacticalLodClusterType.format_cluster_label(cl)
+	var lines: Array[String] = [title]
+	if all_coarse:
+		lines.append("Unresolved gravitic contacts (zoom or ping)")
+	else:
+		var members: Array = cl.get("members", []) as Array
+		var shown: int = mini(6, members.size())
+		for mi in range(shown):
+			var m: Dictionary = members[mi] as Dictionary
+			var hp_pct: int = roundi(clampf(float(m.get("hull_frac", 1.0)), 0.0, 1.0) * 100.0)
+			lines.append("• %s (%s) · %d%%" % [str(m.get("name", "Ship")), str(m.get("class_code", "?")), hp_pct])
+		if members.size() > shown:
+			lines.append("  +%d more vessels" % (members.size() - shown))
+	var hint: String = "Click: Target Lead · Double-Click: Zoom In" if is_host else "Click: Select Group · Double-Click: Zoom In"
+	lines.append(hint)
+
+	var max_w: float = 180.0
+	for ln in lines:
+		var lw: float = font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		if lw > max_w:
+			max_w = lw
+	var box_w: float = max_w + 18.0
+	var line_h: float = 15.0
+	var box_h: float = float(lines.size()) * line_h + 12.0
+	var vp_sz: Vector2 = g.size
+	var bx: float = clampf(sc.x + 24.0, 10.0, maxf(10.0, vp_sz.x - box_w - 10.0))
+	var by: float = clampf(sc.y - box_h * 0.5, 48.0, maxf(48.0, vp_sz.y - box_h - 90.0))
+	var rect := Rect2(bx, by, box_w, box_h)
+	canvas.draw_rect(rect, Color(0.03, 0.05, 0.09, 0.95), true)
+	canvas.draw_rect(rect, Color(col.r, col.g, col.b, 0.85), false, 1.4)
+	for li in range(lines.size()):
+		var lcol: Color = col if li == 0 else (Color(0.68, 0.76, 0.86, 0.88) if li == lines.size() - 1 else Color(0.90, 0.94, 0.98, 0.96))
+		canvas.draw_string(font, Vector2(bx + 9.0, by + 17.0 + float(li) * line_h), lines[li], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lcol)
 
 
 func _draw_curved_dashed_arc(a: Vector2, b: Vector2, bend: float, col: Color, width: float = 1.35, steps: int = 16) -> void:
@@ -2700,7 +2977,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var half_len: float = float(g._ship_half_length(tons, ship_scale))
 	var is_q_disg: bool = QShipOpsType.is_disguised(s)
 	var fac_str: String = str(g._side_faction(is_host))
-	var use_zoom_lod: bool = (l_px < 2.2) or (half_len < 6.5)
+	var use_zoom_lod: bool = TacticalLodClusterType.should_draw_individual_icon(l_px, half_len, _lod_tier)
 	if use_zoom_lod:
 		_draw_tactical_lod_icon(s, tons, sc, use_facing, col, cad_hull_frac)
 	elif use_sprite:

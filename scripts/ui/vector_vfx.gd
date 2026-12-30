@@ -488,8 +488,8 @@ func spawn_ship_breakup(ship: Dictionary, col: Color, exploded: bool) -> void:
 		var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
 		var cid: String = str(data_d.get("id", ship.get("class_id", "")))
 		var init_roll_deg: float = 0.0
-		if g != null and g.get("map_draw_ops") != null:
-			var rmap: Variant = g.map_draw_ops.get("_ship_roll_deg")
+		if g != null and g.get("tactical_map_draw_ops") != null:
+			var rmap: Variant = g.tactical_map_draw_ops.get("_ship_roll_deg")
 			if typeof(rmap) == TYPE_DICTIONARY:
 				init_roll_deg = float((rmap as Dictionary).get(sid, 0.0))
 		breakup_vfx.spawn_breakup(sid, ship_name, fac, tier, cid, tons, pos, vel, facing, col, exploded, heft, init_roll_deg)

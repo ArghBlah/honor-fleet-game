@@ -176,6 +176,7 @@ func _initialize() -> void:
 	_test_build_379_branching_chains()
 	_test_build_380_monopoles_and_gunboat()
 	_test_build_383_3d_hull_breakup()
+	_test_build_384_tactical_lod_clustering()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4219,6 +4220,54 @@ func _test_build_383_3d_hull_breakup() -> void:
 	layer3d.free()
 	_check(m3d_path != "" and added_ok and mats_ok and cleared_ok,
 		"Build 383 3D Breakup: Ship3DLayer pools .glb wreck chunks with fracture shaders and resets cleanly")
+
+
+func _test_build_384_tactical_lod_clustering() -> void:
+	var LodType = preload("res://scripts/ui/tactical_lod_cluster.gd")
+
+	# 1. Verify 3-tier zoom LOD transitions & hysteresis deadbands
+	var t1: int = LodType.resolve_lod_tier(6.0, 20.0, LodType.TIER_MODELS)
+	var t2: int = LodType.resolve_lod_tier(3.1, 10.5, t1)
+	var t2_hold: int = LodType.resolve_lod_tier(3.75, 13.5, t2)
+	var t3: int = LodType.resolve_lod_tier(1.5, 5.0, t2_hold)
+	var t3_hold: int = LodType.resolve_lod_tier(2.0, 6.8, t3)
+	var t2_back: int = LodType.resolve_lod_tier(2.4, 8.2, t3_hold)
+	_check(t1 == LodType.TIER_MODELS and t2 == LodType.TIER_ICONS and t2_hold == LodType.TIER_ICONS and t3 == LodType.TIER_CLUSTERS and t3_hold == LodType.TIER_CLUSTERS and t2_back == LodType.TIER_ICONS,
+		"Build 384 LOD Clustering: 3-tier zoom LOD transitions and hysteresis deadbands prevent flicker")
+
+	# 2. Verify Hybrid Clustering: Control Groups cluster with split-group safety, Hostiles cluster spatially, Stations never cluster
+	var entries: Array = [
+		{"id": "f1", "name": "HMS Nike", "is_hostile": false, "faction": "manticore", "class_code": "BC", "tons": 780000, "hull_frac": 0.9, "facing": 0.0, "screen_pos": Vector2(100, 100), "world_pos": Vector2(10, 10), "group_num": 1, "group_name": "1st BatRon", "is_lead": true, "is_station": false, "is_selected": true, "in_launch_group": true, "detected_coarse": false, "color": Color.CYAN},
+		{"id": "f2", "name": "HMS Reliant", "is_hostile": false, "faction": "manticore", "class_code": "BC", "tons": 780000, "hull_frac": 0.8, "facing": 0.0, "screen_pos": Vector2(130, 110), "world_pos": Vector2(12, 11), "group_num": 1, "group_name": "1st BatRon", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": true, "detected_coarse": false, "color": Color.CYAN},
+		{"id": "f3", "name": "HMS Fearless", "is_hostile": false, "faction": "manticore", "class_code": "CL", "tons": 220000, "hull_frac": 0.7, "facing": 0.0, "screen_pos": Vector2(115, 130), "world_pos": Vector2(11, 12), "group_num": 1, "group_name": "1st BatRon", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": true, "detected_coarse": false, "color": Color.CYAN},
+		# Split member of Group 1 far away -> must stay unclustered!
+		{"id": "f4", "name": "HMS Apollo", "is_hostile": false, "faction": "manticore", "class_code": "DD", "tons": 85000, "hull_frac": 1.0, "facing": 0.0, "screen_pos": Vector2(460, 420), "world_pos": Vector2(90, 80), "group_num": 1, "group_name": "1st BatRon", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": false, "detected_coarse": false, "color": Color.CYAN},
+		# Station right next to Group 1 -> must NEVER cluster!
+		{"id": "stn1", "name": "HMSS Vulcan", "is_hostile": false, "faction": "manticore", "class_code": "STN", "tons": 3000000, "hull_frac": 1.0, "facing": 0.0, "screen_pos": Vector2(108, 106), "world_pos": Vector2(10, 10), "group_num": 0, "group_name": "", "is_lead": false, "is_station": true, "is_selected": false, "in_launch_group": false, "detected_coarse": false, "color": Color.CYAN},
+		# Two coarse hostile contacts close together -> spatial hostile cluster with UNID label
+		{"id": "h1", "name": "Bogey 1", "is_hostile": true, "faction": "haven", "class_code": "SD", "tons": 5200000, "hull_frac": 1.0, "facing": PI, "screen_pos": Vector2(700, 300), "world_pos": Vector2(150, 50), "group_num": 0, "group_name": "", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": false, "detected_coarse": true, "color": Color.RED},
+		{"id": "h2", "name": "Bogey 2", "is_hostile": true, "faction": "haven", "class_code": "CA", "tons": 320000, "hull_frac": 1.0, "facing": PI, "screen_pos": Vector2(720, 310), "world_pos": Vector2(152, 51), "group_num": 0, "group_name": "", "is_lead": false, "is_station": false, "is_selected": false, "in_launch_group": false, "detected_coarse": true, "color": Color.RED},
+	]
+	var res: Dictionary = LodType.build_clusters(entries, 1.4, LodType.TIER_CLUSTERS)
+	var cls: Array = res["clusters"] as Array
+	var cl_ids: Dictionary = res["clustered_ids"] as Dictionary
+	var fg_ok: bool = false
+	var hg_ok: bool = false
+	for c_v in cls:
+		var c: Dictionary = c_v as Dictionary
+		if str(c["kind"]) == "control_group" and int(c["count"]) == 3 and str(c["lead_id"]) == "f1":
+			fg_ok = LodType.format_cluster_label(c).find("[1] 1ST BATRON (×3)") >= 0
+		if str(c["kind"]) == "hostile_cluster" and int(c["count"]) == 2 and bool(c["all_coarse"]):
+			hg_ok = LodType.format_cluster_label(c) == "UNID CONTACTS (×2)"
+	var split_and_stn_ok: bool = (not cl_ids.has("f4")) and (not cl_ids.has("stn1"))
+	_check(cls.size() == 2 and fg_ok and hg_ok and split_and_stn_ok,
+		"Build 384 LOD Clustering: hybrid control-group & spatial hostile clustering keeps split ships and stations unclustered")
+
+	# 3. Verify interactive cluster hit-testing
+	var hit_f: Dictionary = LodType.cluster_at_point(cls, Vector2(115, 113))
+	var hit_none: Dictionary = LodType.cluster_at_point(cls, Vector2(400, 400))
+	_check(str(hit_f.get("kind", "")) == "control_group" and hit_none.is_empty(),
+		"Build 384 LOD Clustering: cluster_at_point hit-tests cluster badges accurately")
 
 
 
