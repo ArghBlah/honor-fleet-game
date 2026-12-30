@@ -53,6 +53,8 @@ const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
 const CycleBriefingModalType = preload("res://scripts/strategic/ui/cycle_briefing_modal.gd")
 const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
 const GalaxyMapGeometryType = preload("res://scripts/strategic/galaxy_map_geometry.gd")
+const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
+const GunboatDiplomacyType = preload("res://scripts/strategic/gunboat_diplomacy.gd")
 const FleetShipRowType = preload("res://scripts/strategic/ui/fleet_ship_row.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
@@ -4002,7 +4004,10 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 		bureau_drawer.close_drawer()
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
 	if encounter_hdr != null:
-		if enc_kind == "convoy_ambush":
+		if enc_kind == "skirmish":
+			encounter_hdr.text = "PEACETIME GUNBOAT SKIRMISH (DRIVE-OFF ROE)"
+			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.78, 0.28))
+		elif enc_kind == "convoy_ambush":
 			encounter_hdr.text = "CONVOY AMBUSH — %s!" % str(enc.get("system_name", "DEEP SPACE")).to_upper()
 			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
 		elif enc_kind == "pirate_base":
@@ -5782,6 +5787,26 @@ func _refresh_inspector() -> void:
 			var rem_d := ceili(maxf(0.0, float(cp["days_total"]) - float(cp["days_done"])))
 			var pause_tag := " [PAUSED — GUARD NEEDED!]" if bool(cp.get("paused", false)) else ""
 			sys_parts.append("[color=#66ffe0][b]CLAIM STATION:[/b] %d%% (%dd left)%s[/color]" % [cp_pct, rem_d, pause_tag])
+		var m_dep: Dictionary = MonopoleSystemType.get_deposit(state, selected_sys_id)
+		if not m_dep.is_empty():
+			var my_m_cnt: int = MonopoleSystemType.collected_count(state, state.player_faction)
+			var my_m_tier: int = MonopoleSystemType.tier_for_count(my_m_cnt)
+			if bool(m_dep.get("depleted", false)):
+				var cl_fac: String = str(m_dep.get("claimed_by_faction", ""))
+				var cl_sh: String = str((StrategicStateType.FACTION_DEFS.get(cl_fac, {}) as Dictionary).get("short", cl_fac.capitalize()))
+				sys_parts.append("[color=#8ea0b5][b]GRAVITIC MONOPOLE:[/b] Exhausted (Claimed by %s · Your Stock: %d / Tier %d)[/color]" % [cl_sh, my_m_cnt, my_m_tier])
+			else:
+				var c_fid: String = str(m_dep.get("claiming_fleet_id", ""))
+				var m_prog: float = float(m_dep.get("progress_days", 0.0))
+				var m_req: float = float(m_dep.get("required_days", MonopoleSystemType.HARVEST_DAYS))
+				if c_fid != "":
+					var cf_fac: String = str(m_dep.get("claiming_faction", ""))
+					var cf_sh: String = str((StrategicStateType.FACTION_DEFS.get(cf_fac, {}) as Dictionary).get("short", cf_fac.capitalize()))
+					sys_parts.append("[color=#66f2ff][b]GRAVITIC MONOPOLE:[/b] Harvesting %d/%dd (%s) · Departure resets! (Stock: %d / Tier %d)[/color]" % [int(floor(m_prog)), int(round(m_req)), cf_sh, my_m_cnt, my_m_tier])
+				else:
+					sys_parts.append("[color=#ffe166][b]GRAVITIC MONOPOLE:[/b] Unclaimed Frontier Seam (Station fleet %dd continuously · Stock: %d / Tier %d)[/color]" % [int(round(m_req)), my_m_cnt, my_m_tier])
+		if GunboatDiplomacyType.is_gunboat_zone(state, selected_sys_id):
+			sys_parts.append("[color=#ffb357][b]GUNBOAT DIPLOMACY ZONE:[/b] Peacetime Drive-Off skirmishes permitted[/color]")
 		var r_msl := int(s.get("raid_msl_months", 0))
 		var r_spr := int(s.get("raid_spr_months", 0))
 		if r_msl > 0 or r_spr > 0:
@@ -6155,6 +6180,30 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 			queue_redraw()
 		)
 		inspector_actions_box.add_child(cbtn)
+	if GunboatDiplomacyType.is_gunboat_zone(state, sys_id):
+		var st_facs: Dictionary = GunboatDiplomacyType.stationed_factions_in_system(state, sys_id)
+		if st_facs.has(pf):
+			for other_f_v in st_facs.keys():
+				var other_f: String = str(other_f_v)
+				if other_f == pf:
+					continue
+				var sk_chk: Dictionary = GunboatDiplomacyType.can_initiate_skirmish(state, pf, other_f, sys_id)
+				if bool(sk_chk.get("ok", false)):
+					var other_sh: String = str((StrategicStateType.FACTION_DEFS.get(other_f, {}) as Dictionary).get("short", other_f.capitalize()))
+					var sk_btn := Button.new()
+					sk_btn.text = "Gunboat Skirmish vs %s (Drive-Off ROE)" % other_sh
+					sk_btn.modulate = Color(1.0, 0.78, 0.30)
+					sk_btn.tooltip_text = "Initiate a peacetime Drive-Off skirmish to scare off %s without declaring war. Raises bilateral war inclination; any ship kills escalate further!" % other_sh
+					var cap_other: String = other_f
+					sk_btn.pressed.connect(func() -> void:
+						var res := GunboatDiplomacyType.start_skirmish(state, state.player_faction, cap_other, cap_sid, "player_gunboat")
+						_show_toast(str(res.get("msg", "")))
+						if bool(res.get("ok", false)) and res.has("encounter"):
+							_show_encounter_modal(res["encounter"] as Dictionary)
+						_refresh_all(true)
+						queue_redraw()
+					)
+					inspector_actions_box.add_child(sk_btn)
 	if owner_id == "neutral" and MinorPolitiesType.is_minor_polity(sys_id):
 		var mp_act := MinorPolitiesType.get_polity(state, sys_id)
 		var is_sub_hostile := MinorPolitiesType.is_subjugation_hostile(state, pf, sys_id)
@@ -6980,6 +7029,22 @@ func _draw() -> void:
 			var c_col := Color(1.0, 0.65, 0.25, 0.92) if bool(cp.get("paused", false)) else Color(0.40, 1.0, 0.82, 0.95)
 			draw_arc(sp, base_r + 10.5, -PI * 0.5, -PI * 0.5 + TAU * c_frac, 24, c_col, 2.4)
 			draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), "CLAIM %d%%" % roundi(c_frac * 100.0), HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(9), c_col)
+		if MonopoleSystemType.has_active_deposit(state, str(sid)):
+			var m_dep_map: Dictionary = MonopoleSystemType.get_deposit(state, str(sid))
+			var m_prog_m: float = float(m_dep_map.get("progress_days", 0.0))
+			var m_req_m: float = maxf(1.0, float(m_dep_map.get("required_days", MonopoleSystemType.HARVEST_DAYS)))
+			var m_pulse: float = 0.72 + 0.28 * sin(anim_t * 3.4)
+			var m_col := Color(0.45, 0.96, 1.0, 0.95) if m_prog_m > 0.01 else Color(1.0, 0.88, 0.35, 0.90 * m_pulse)
+			var d_pt := sp + Vector2(base_r + 7.5, -base_r - 2.0)
+			var d_r: float = 4.2
+			var diamond := PackedVector2Array([d_pt + Vector2(0, -d_r), d_pt + Vector2(d_r, 0), d_pt + Vector2(0, d_r), d_pt + Vector2(-d_r, 0)])
+			draw_colored_polygon(diamond, m_col)
+			if m_prog_m > 0.01:
+				var m_frac: float = clampf(m_prog_m / m_req_m, 0.02, 1.0)
+				draw_arc(sp, base_r + 12.5, -PI * 0.5, -PI * 0.5 + TAU * m_frac, 24, m_col, 2.2)
+				draw_string(font, sp + Vector2(-40.0, -base_r - 22.0), "MONO %d%%" % roundi(m_frac * 100.0), HORIZONTAL_ALIGNMENT_CENTER, 80.0, GameSettingsType.scaled_px(8), m_col)
+			else:
+				draw_string(font, sp + Vector2(-40.0, -base_r - 22.0), "MONOPOLE", HORIZONTAL_ALIGNMENT_CENTER, 80.0, GameSettingsType.scaled_px(8), m_col)
 		if bool(s.get("pirate_base_alive", false)) and bool(s.get("den_discovered", false)):
 			var p_pulse := 0.65 + 0.35 * sin(anim_t * 4.5)
 			var pr := base_r + 7.5 + 2.0 * sin(anim_t * 4.5)

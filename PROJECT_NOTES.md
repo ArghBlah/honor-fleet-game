@@ -5,7 +5,18 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 379 (**Build 379: Narrative & Worldbuilding Pass Phase 2 — All 12 Branching Chains**; `BUILD_LABEL` in `scripts/playtest.gd` reads `379`).
+- Latest build: 380 (**Build 380: Narrative & Worldbuilding Pass Phase 3 — Gravitic Monopole Harvesting & Peacetime Gunboat Diplomacy**; `BUILD_LABEL` in `scripts/playtest.gd` reads `380`).
+
+### Build 380 — Narrative & Worldbuilding Pass Phase 3: Gravitic Monopole Harvesting & Peacetime Gunboat Diplomacy
+- **Gravitic Monopole Harvesting (`scripts/strategic/monopole_system.gd`, `bulog_system.gd`, `bures_system.gd`, `strategic_state.gd`, `strategic_map_ui.gd`):**
+  - Deterministically seeds 6 finite **Gravitic Monopole** seams in far-flung neutral/unclaimed frontier systems furthest from major capitals (`manticore`, `haven`, `new_berlin`, `sol`).
+  - Single-fleet exclusivity: requires **60 continuous days** stationed in-system to harvest; **hard-resets to 0.0** if the claiming fleet departs, is destroyed, or is driven off in battle.
+  - Individual deposit windfall (`+180 Cr`, `+75 Spares`, `+80 Missiles`) plus tiered empire bonuses: **Tier 0** (`0–1` deposits: windfall only), **Tier I** (`2–3` deposits: `+8%` Navy/Merchant bloc burst + passive `+5% Econ`, `+6% Missiles`, `+6% Research`), **Tier II** (`4+` deposits: `+14%` Navy/Reformers/Crown burst + passive `+12% Econ`, `+15% Missiles`, `+15% Research`, `+8% Combat`).
+- **Peacetime Gunboat Diplomacy (`scripts/strategic/gunboat_diplomacy.gd`, `strategic_state.gd`, `strategic_map_ui.gd`):**
+  - Active in all **neutral/unclaimed systems** AND all **6 Minor Polity systems** (`grayson`, `erewhon`, `zanzibar`, `alizon`, `trevors_star`, `torch`).
+  - Allows initiating **Drive-Off ROE** peacetime skirmishes (`encounter_kind == "skirmish"`) that do **not** declare war, but significantly raise bilateral war inclination (`-14` relations, `+18` grievance) and escalate further commensurate with hull class if any ships are killed (`LAC/PT` to `SD/CLAC`).
+  - Auto-resolve lethality reduced (`~32%` Drive-Off ROE); losing fleet is displaced to an adjacent system, hard-resetting any active Monopole harvest timer.
+  - Low-probability AI skirmishes in Gunboat Zones triggered by Admiralty hostility OR rogue COs/Admirals with reckless personalities (`glory` Glory-seeker / `hardline` Hard-liner).
 
 ### Build 379 — Narrative & Worldbuilding Pass Phase 2: All 12 Branching Chains
 - **12 Multi-Act Branching Narrative Chains (`scripts/strategic/narrative_chains.gd`, `scripts/strategic/galactic_events.gd`):**

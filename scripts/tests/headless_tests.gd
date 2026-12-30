@@ -174,6 +174,7 @@ func _initialize() -> void:
 	_test_build_360_heard_enemy_ping_interrupt()
 	_test_build_378_event_engine_upgrade()
 	_test_build_379_branching_chains()
+	_test_build_380_monopoles_and_gunboat()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4055,6 +4056,93 @@ func _test_build_379_branching_chains() -> void:
 	var second_duel_blocked: bool = not GalacticEventsType.trigger_officers_duel(st)
 	_check(bool(res_d3.get("finished", false)) and kia_after == kia_before + 1 and second_duel_blocked,
 		"Build 379 Field of Dishonor: Act III kills losing officer in BuPers KIA and enforces once-per-campaign limit")
+
+
+func _test_build_380_monopoles_and_gunboat() -> void:
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore")
+	var MonoType = StrategicStateType.MonopoleSystemType
+	var GbType = StrategicStateType.GunboatDiplomacyType
+	var m_data: Dictionary = MonoType.ensure_monopoles(st)
+	var deps: Dictionary = m_data.get("deposits", {}) as Dictionary
+	_check(deps.size() == MonoType.DEPOSIT_COUNT,
+		"Build 380 Monopoles: deterministically seeds %d neutral frontier deposits (got %d)" % [MonoType.DEPOSIT_COUNT, deps.size()])
+
+	# Pick first seeded deposit and station a player fleet there
+	var dep_sid: String = str(deps.keys()[0])
+	var p_flt: Dictionary = {}
+	for f_v in st.fleets.values():
+		var fd: Dictionary = f_v
+		if str(fd.get("faction", "")) == "manticore":
+			p_flt = fd
+			break
+	var orig_sys: String = str(p_flt.get("system_id", "manticore"))
+	p_flt["system_id"] = dep_sid
+	p_flt["in_transit"] = false
+	p_flt["route"] = []
+	MonoType.step_days(st, 25.0)
+	var d_mid: Dictionary = MonoType.get_deposit(st, dep_sid)
+	_check(float(d_mid.get("progress_days", 0.0)) >= 24.9 and str(d_mid.get("claiming_fleet_id", "")) == str(p_flt["id"]),
+		"Build 380 Monopoles: continuous stationing advances harvest timer (got %.1fd)" % float(d_mid.get("progress_days", 0.0)))
+
+	# Departing system hard-resets timer to 0.0
+	p_flt["system_id"] = orig_sys
+	MonoType.step_days(st, 1.0)
+	var d_rst: Dictionary = MonoType.get_deposit(st, dep_sid)
+	_check(float(d_rst.get("progress_days", 99.0)) <= 0.001 and str(d_rst.get("claiming_fleet_id", "x")) == "",
+		"Build 380 Monopoles: leaving system hard-resets harvest progress to 0.0")
+
+	# Return and complete 60 continuous days -> windfall + Tier 0 (1 deposit)
+	p_flt["system_id"] = dep_sid
+	var cr_before: float = float((st.empires["manticore"] as Dictionary).get("treasury", 0.0))
+	MonoType.step_days(st, 60.0)
+	var d_done: Dictionary = MonoType.get_deposit(st, dep_sid)
+	var cr_after: float = float((st.empires["manticore"] as Dictionary).get("treasury", 0.0))
+	_check(bool(d_done.get("depleted", false)) and MonoType.collected_count(st, "manticore") == 1 and MonoType.tier_for_count(1) == 0 and cr_after >= cr_before + MonoType.DEPOSIT_REWARD_CR - 0.1,
+		"Build 380 Monopoles: 60d continuous harvest claims deposit, awards windfall, and Tier 0 gives no extra empire bonus")
+
+	# Verify Tier I (2 deposits) and Tier II (4 deposits) passive multipliers
+	(m_data["collected_by_faction"] as Dictionary)["manticore"] = 2
+	var b_t1: Dictionary = MonoType.tier_bonuses(st, "manticore")
+	var rp_t1: float = BuResType.effective_monthly_rp_pool(st, st.empires["manticore"] as Dictionary, "manticore")
+	(m_data["collected_by_faction"] as Dictionary)["manticore"] = 4
+	var b_t2: Dictionary = MonoType.tier_bonuses(st, "manticore")
+	var rp_t2: float = BuResType.effective_monthly_rp_pool(st, st.empires["manticore"] as Dictionary, "manticore")
+	_check(int(b_t1["tier"]) == 1 and float(b_t1["econ_mult"]) > 1.04 and int(b_t2["tier"]) == 2 and float(b_t2["combat_mult"]) > 1.07 and rp_t2 > rp_t1,
+		"Build 380 Monopoles: Tier I & Tier II bonuses scale econ, research, and combat power")
+
+	# Gunboat Diplomacy zones: neutral + all 6 Minor Polities (incl. Grayson & Torch), NOT Manticore capital
+	_check(GbType.is_gunboat_zone(st, dep_sid) and GbType.is_gunboat_zone(st, "grayson") and GbType.is_gunboat_zone(st, "torch") and (not GbType.is_gunboat_zone(st, "manticore")),
+		"Build 380 Gunboat Diplomacy: active in neutral frontier and Minor Polity systems (Grayson, Torch), inactive in major capitals")
+
+	# Rogue officer detection & hull-class war inclination weight scaling
+	var rogue_flt: Dictionary = {"ships": [{"name": "HMS Hotspur", "captain": {"name": "Capt. Reckless", "personality": "glory"}}]}
+	var rf_res: Dictionary = GbType.find_rogue_officer(rogue_flt)
+	_check(bool(rf_res.get("found", false)) and GbType.hull_class_war_weight("SD") > GbType.hull_class_war_weight("DD") and GbType.hull_class_war_weight("DD") > GbType.hull_class_war_weight("LAC"),
+		"Build 380 Gunboat Diplomacy: detects reckless CO/Admiral traits and scales war inclination by hull class")
+
+	# Peacetime skirmish in Grayson: does NOT declare war, raises bilateral grievance, and drives off losing fleet
+	var h_flt: Dictionary = {}
+	for f_v2 in st.fleets.values():
+		var fd2: Dictionary = f_v2
+		if str(fd2.get("faction", "")) == "haven":
+			h_flt = fd2
+			break
+	var dep_sid2: String = str(deps.keys()[1])
+	p_flt["system_id"] = dep_sid2
+	h_flt["system_id"] = dep_sid2
+	h_flt["in_transit"] = false
+	h_flt["route"] = []
+	MonoType.step_days(st, 15.0)
+	var rel_before: int = DiplomacySystemType.get_relation(st, "manticore", "haven")
+	var sk_res: Dictionary = GbType.start_skirmish(st, "manticore", "haven", dep_sid2, "test_gunboat")
+	var rel_after_init: int = DiplomacySystemType.get_relation(st, "manticore", "haven")
+	var still_peace: bool = DiplomacySystemType.get_treaty(st, "manticore", "haven") != "war"
+	var enc_sk: Dictionary = sk_res.get("encounter", {}) as Dictionary
+	GbType.apply_skirmish_aftermath(st, enc_sk, true, [], ["BC"], [p_flt], [h_flt])
+	var rel_after_kill: int = DiplomacySystemType.get_relation(st, "manticore", "haven")
+	_check(bool(sk_res.get("ok", false)) and still_peace and rel_after_init < rel_before and rel_after_kill < rel_after_init and str(h_flt.get("system_id", "")) != dep_sid2,
+		"Build 380 Gunboat Diplomacy: skirmish keeps peace, escalates war inclination on hull kills, and drives off losing fleet")
 
 
 

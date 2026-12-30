@@ -809,8 +809,15 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var is_wh_hub: bool = bool(sys.get("wormhole_hub", false))
 	var wh_mult: float = 1.28 if is_wh_hub else 1.0
 	var wh_tolls_cr: float = (18.0 * status_mult) if is_wh_hub else 0.0
-	var mod_econ_mult: float = _system_modifier_mult(sys, "econ_mult") * _empire_relic_mult(state, faction_id, "econ_mult")
-	var mod_msl_mult: float = _system_modifier_mult(sys, "msl_mult") * _empire_relic_mult(state, faction_id, "msl_mult")
+	var mono_cnt: int = 0
+	if state != null and typeof(state.monopoles) == TYPE_DICTIONARY:
+		var m_by_f = state.monopoles.get("collected_by_faction", {})
+		if typeof(m_by_f) == TYPE_DICTIONARY:
+			mono_cnt = int((m_by_f as Dictionary).get(faction_id, 0))
+	var mono_econ_mult: float = 1.12 if mono_cnt >= 4 else (1.05 if mono_cnt >= 2 else 1.0)
+	var mono_msl_mult: float = 1.15 if mono_cnt >= 4 else (1.06 if mono_cnt >= 2 else 1.0)
+	var mod_econ_mult: float = _system_modifier_mult(sys, "econ_mult") * _empire_relic_mult(state, faction_id, "econ_mult") * mono_econ_mult
+	var mod_msl_mult: float = _system_modifier_mult(sys, "msl_mult") * _empire_relic_mult(state, faction_id, "msl_mult") * mono_msl_mult
 	var mod_spr_mult: float = _system_modifier_mult(sys, "spares_mult") * _empire_relic_mult(state, faction_id, "spares_mult")
 	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0)) * wh_mult * mod_econ_mult) + wh_tolls_cr + lane_cr_eff
 	var fp_b: float = EmpireIdentityType.get_float(faction_id, "free_port_transit_bonus", 0.0)

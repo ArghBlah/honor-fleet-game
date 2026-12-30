@@ -39,6 +39,8 @@ const EmpireAiType = preload("res://scripts/strategic/empire_ai.gd")
 const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
 const CampaignBookmarksType = preload("res://scripts/strategic/campaign_bookmarks.gd")
 const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
+const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
+const GunboatDiplomacyType = preload("res://scripts/strategic/gunboat_diplomacy.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -364,6 +366,8 @@ var civilian_ships: Array = []          # Build 112: Autonomous civilian traders
 var convoys: Dictionary = {}            # Build 112: convoy_id -> Dictionary (physical military logistics convoys)
 var claim_projects: Dictionary = {}     # Build 112: sys_id -> Dictionary (Claim Space Stations under construction)
 var minor_polities: Dictionary = {}     # Build 119: sys_id -> Dictionary (Neutral Minor Polities / City-States)
+var monopoles: Dictionary = {}          # Build 380: Gravitic Monopole frontier deposits & empire tallies
+var gunboat_state: Dictionary = {}      # Build 380: Peacetime Gunboat Diplomacy skirmish state
 var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat state & conquest tallies
 var naval_history: Array = []           # Build 141: Chronological Campaign Naval History Ledger
 var chronicle: Dictionary = {}          # Build 149: Admiralty Chronicle Slice B (Spotlight Cast, Nemeses, Inquiries)
@@ -659,6 +663,8 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	convoys.clear()
 	claim_projects.clear()
 	minor_polities.clear()
+	monopoles.clear()
+	gunboat_state.clear()
 	victory_state.clear()
 	naval_history.clear()
 	chronicle.clear()
@@ -730,6 +736,7 @@ func _init_slice2_systems() -> void:
 	MinorPolitiesType.init_polities(self)
 	ConquestSystemType.init_conquest(self)
 	SensorNetSystemType.init_system_nets(self)
+	MonopoleSystemType.init_monopoles(self)
 	FogOfWarType.sanitize_state(self)
 	var init_orr_cache: Dictionary = {}
 	for init_fid in fleets.keys():
@@ -1455,7 +1462,8 @@ func fleet_power(flt: Dictionary) -> float:
 		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m * shake_m * fat_m
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var fsl_p: float = float(HighCommandType.fsl_bonuses(self, fid).get("power_mult", 1.0))
-	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p
+	var mono_p: float = float(MonopoleSystemType.tier_bonuses(self, fid).get("combat_mult", 1.0))
+	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p * mono_p
 
 
 func neighbors_of(sys_id: String) -> Array:
@@ -1943,6 +1951,8 @@ func step_days(dt_days: float) -> Dictionary:
 	OniSystemType.step_days(self, dt_days)
 	PirateOpsType.step_days(self, dt_days)
 	MinorPolitiesType.step_days(self, dt_days)
+	MonopoleSystemType.step_days(self, dt_days)
+	GunboatDiplomacyType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
 	SensorNetSystemType.step_days(self, dt_days)
 	_step_false_flag_fleets(dt_days)
@@ -2478,6 +2488,7 @@ func _resolve_ai_skirmish(a: Dictionary, b: Dictionary, sys_id: String) -> void:
 func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) -> Dictionary:
 	var kept: Array = []
 	var lost_names: Array = []
+	var lost_classes: Array = []
 	for sh in (flt["ships"] as Array):
 		var dmg := rng.randf_range(severity * 45.0, severity * 105.0)
 		var new_hp := float(sh["hull_pct"]) - dmg
@@ -2485,12 +2496,13 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 		sh["cm_pct"] = maxf(10.0, float(sh["cm_pct"]) - rng.randf_range(15.0, 45.0))
 		if new_hp <= 0.0 and allow_losses:
 			lost_names.append(str(sh["name"]))
+			lost_classes.append(str(sh.get("class_id", "")))
 			HighCommandType.handle_flagship_destroyed(self, flt, str(sh.get("uid", "")), str(sh["name"]))
 		else:
 			sh["hull_pct"] = maxf(12.0, new_hp)
 			kept.append(sh)
 	flt["ships"] = kept
-	return {"lost": lost_names, "survivors": kept.size()}
+	return {"lost": lost_names, "lost_classes": lost_classes, "survivors": kept.size()}
 
 
 func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
@@ -2767,8 +2779,13 @@ func auto_resolve_pending() -> Dictionary:
 	var won := roll >= 1.0
 	var p_sev := clampf(0.32 / maxf(0.4, roll), 0.08, 0.55) if won else clampf(0.55 + 0.25 / maxf(0.2, roll), 0.55, 0.95)
 	var h_sev := clampf(0.60 + 0.25 * minf(2.0, roll), 0.55, 1.15) if won else clampf(0.28 * roll, 0.08, 0.48)
+	if enc_kind == "skirmish":
+		p_sev *= 0.32
+		h_sev *= 0.32
 	var p_lost: Array = []
 	var h_lost: Array = []
+	var p_lost_classes: Array = []
+	var h_lost_classes: Array = []
 	var p_surv := 0
 	var h_surv := 0
 	var enc_sys_name := str(enc.get("system_name", "Deep Space"))
@@ -2780,6 +2797,7 @@ func auto_resolve_pending() -> Dictionary:
 		FleetSyncType.cancel_fleet_sync(pf)
 		var p_res := _damage_fleet_auto(pf, p_sev, true)
 		p_lost.append_array(p_res["lost"] as Array)
+		p_lost_classes.append_array(p_res.get("lost_classes", []) as Array)
 		if (pf["ships"] as Array).is_empty():
 			_handle_fleet_wiped_admiral(pf)
 			fleets.erase(str(pf["id"]))
@@ -2792,6 +2810,7 @@ func auto_resolve_pending() -> Dictionary:
 		var hf: Dictionary = hf_item
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
 		h_lost.append_array(h_res["lost"] as Array)
+		h_lost_classes.append_array(h_res.get("lost_classes", []) as Array)
 		if (hf["ships"] as Array).is_empty():
 			_handle_fleet_wiped_admiral(hf)
 			fleets.erase(str(hf["id"]))
@@ -2804,18 +2823,21 @@ func auto_resolve_pending() -> Dictionary:
 	BuShipsType.cleanup_orphaned_jobs(self)
 	if not p_flts.is_empty() and p_surv == 0:
 		won = false
-	elif enc_kind == "fleet" and h_surv == 0:
+	elif (enc_kind == "fleet" or enc_kind == "skirmish") and h_surv == 0:
 		won = true
-	if won:
-		for fid in hf_ids:
-			if fleets.has(fid):
-				_retreat_fleet(fleets[fid], str(enc["system_id"]))
-	else:
-		for fid in pf_ids:
-			if fleets.has(fid):
-				_retreat_fleet(fleets[fid], str(enc["system_id"]))
+	if enc_kind != "skirmish":
+		if won:
+			for fid in hf_ids:
+				if fleets.has(fid):
+					_retreat_fleet(fleets[fid], str(enc["system_id"]))
+		else:
+			for fid in pf_ids:
+				if fleets.has(fid):
+					_retreat_fleet(fleets[fid], str(enc["system_id"]))
 	var extra_note := ""
-	if enc_kind == "convoy_ambush":
+	if enc_kind == "skirmish":
+		extra_note = GunboatDiplomacyType.apply_skirmish_aftermath(self, enc, won, p_lost_classes, h_lost_classes, p_flts, h_flts)
+	elif enc_kind == "convoy_ambush":
 		var c_surv := won if str(enc.get("convoy_side", "hostile")) == "friendly" else (not won)
 		extra_note = LogisticsConvoysType.resolve_convoy_after_battle(self, enc, c_surv)
 	elif enc_kind == "pirate_base" and won:
@@ -2891,6 +2913,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var h_status: Dictionary = result.get("hostile_status", {})
 	var p_lost := 0
 	var h_lost := 0
+	var p_lost_classes: Array = []
+	var h_lost_classes: Array = []
 	for pf_id in pf_ids:
 		var pf: Dictionary = fleets.get(pf_id, {})
 		if pf.is_empty():
@@ -2920,6 +2944,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					updated_p.append(sh)
 				else:
 					p_lost += 1
+					p_lost_classes.append(str(sh.get("class_id", "")))
 					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
 					var p_won_chk: bool = str(result.get("outcome", "lost")) == "won"
 					var hf_captor: String = str(enc_d.get("hostile_faction", ""))
@@ -3027,6 +3052,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					updated_h.append(sh)
 				else:
 					h_lost += 1
+					h_lost_classes.append(str(sh.get("class_id", "")))
 			else:
 				updated_h.append(sh)
 		hf["ships"] = updated_h
@@ -3056,18 +3082,29 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				var pr_d: Dictionary = pr_i as Dictionary
 				prize_note += PirateOpsType.on_pirate_ship_captured(self, str(pr_d.get("name", "Pirate Raider")), str(enc_d.get("system_id", "")))
 	var enc_sid: String = str(enc_d.get("system_id", ""))
-	if won:
-		for hf_id in hf_ids:
-			if fleets.has(hf_id) and enc_sid != "":
-				_retreat_fleet(fleets[hf_id], enc_sid)
-	else:
-		for pf_id in pf_ids:
-			if fleets.has(pf_id) and enc_sid != "":
-				_retreat_fleet(fleets[pf_id], enc_sid)
-	var special_note := ""
 	var enc_kind := str(enc_d.get("encounter_kind", "fleet"))
+	if enc_kind != "skirmish":
+		if won:
+			for hf_id in hf_ids:
+				if fleets.has(hf_id) and enc_sid != "":
+					_retreat_fleet(fleets[hf_id], enc_sid)
+		else:
+			for pf_id in pf_ids:
+				if fleets.has(pf_id) and enc_sid != "":
+					_retreat_fleet(fleets[pf_id], enc_sid)
+	var special_note := ""
 	var pirate_cleared := false
-	if enc_kind == "convoy_ambush":
+	if enc_kind == "skirmish":
+		var p_flts_sk: Array = []
+		for pf_id_sk in pf_ids:
+			if fleets.has(pf_id_sk):
+				p_flts_sk.append(fleets[pf_id_sk])
+		var h_flts_sk: Array = []
+		for hf_id_sk in hf_ids:
+			if fleets.has(hf_id_sk):
+				h_flts_sk.append(fleets[hf_id_sk])
+		special_note = GunboatDiplomacyType.apply_skirmish_aftermath(self, enc_d, won, p_lost_classes, h_lost_classes, p_flts_sk, h_flts_sk)
+	elif enc_kind == "convoy_ambush":
 		var c_side := str(enc_d.get("convoy_side", "hostile"))
 		var status_map: Dictionary = p_status if c_side == "friendly" else h_status
 		var c_surv := false
@@ -3399,6 +3436,8 @@ func to_dict() -> Dictionary:
 		"convoys": cnv_out,
 		"claim_projects": claim_projects.duplicate(true),
 		"minor_polities": minor_polities.duplicate(true),
+		"monopoles": monopoles.duplicate(true),
+		"gunboat_state": gunboat_state.duplicate(true),
 		"victory_state": victory_state.duplicate(true),
 		"naval_history": naval_history.duplicate(true),
 		"chronicle": chronicle.duplicate(true),
@@ -3612,6 +3651,10 @@ func from_dict(d: Dictionary) -> bool:
 	var raw_clm = d.get("claim_projects", {})
 	claim_projects = FrontierOpsType.sanitize_claims(self, raw_clm as Dictionary) if typeof(raw_clm) == TYPE_DICTIONARY else {}
 	minor_polities = MinorPolitiesType.sanitize_dict(self, d.get("minor_polities", {}))
+	var raw_mono = d.get("monopoles", {})
+	monopoles = (raw_mono as Dictionary).duplicate(true) if typeof(raw_mono) == TYPE_DICTIONARY else {}
+	var raw_gb = d.get("gunboat_state", {})
+	gunboat_state = (raw_gb as Dictionary).duplicate(true) if typeof(raw_gb) == TYPE_DICTIONARY else {}
 	var raw_vs = d.get("victory_state", {})
 	victory_state = (raw_vs as Dictionary).duplicate(true) if typeof(raw_vs) == TYPE_DICTIONARY else {}
 	var raw_ic = d.get("intel_intercepts", [])

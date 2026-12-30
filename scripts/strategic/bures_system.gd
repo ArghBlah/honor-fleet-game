@@ -312,11 +312,19 @@ static func effective_monthly_rp_pool(state, emp: Dictionary, faction_id: String
 	var ga_rd_m: float = SolarianCrisisType.grand_alliance_rd_mult(state, faction_id) if state != null else 1.0
 	var relic_rd_m: float = 1.0
 	var sys_rd_bonus: float = 0.0
+	var mono_rd_m: float = 1.0
 	if state != null:
 		if faction_id == str(state.player_faction) and (state.chronicle is Dictionary):
 			for r_item in (state.chronicle.get("empire_relics", []) as Array):
 				if typeof(r_item) == TYPE_DICTIONARY:
 					relic_rd_m *= maxf(0.2, float((r_item as Dictionary).get("research_mult", 1.0)))
+		if state.monopoles is Dictionary:
+			var m_cdict: Dictionary = state.monopoles.get("collected_by_faction", {}) as Dictionary
+			var m_cnt: int = int(m_cdict.get(faction_id, 0))
+			if m_cnt >= 4:
+				mono_rd_m = 1.15
+			elif m_cnt >= 2:
+				mono_rd_m = 1.06
 		for s_item in state.systems.values():
 			if typeof(s_item) != TYPE_DICTIONARY:
 				continue
@@ -326,7 +334,7 @@ static func effective_monthly_rp_pool(state, emp: Dictionary, faction_id: String
 			for m_item in (sd.get("modifiers", []) as Array):
 				if typeof(m_item) == TYPE_DICTIONARY:
 					sys_rd_bonus += float((m_item as Dictionary).get("research_bonus", 0.0))
-	return (raw_pool + sys_rd_bonus) * f_mult * s_mult * diff_mult * bures_doc_m * ga_rd_m * relic_rd_m
+	return (raw_pool + sys_rd_bonus) * f_mult * s_mult * diff_mult * bures_doc_m * ga_rd_m * relic_rd_m * mono_rd_m
 
 
 static func next_level_threshold(current_level: int, cost_mult: float = 1.0) -> float:
