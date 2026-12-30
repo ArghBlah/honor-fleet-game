@@ -4226,22 +4226,25 @@ func _test_build_384_tactical_lod_clustering() -> void:
 	var LodType = preload("res://scripts/ui/tactical_lod_cluster.gd")
 	var SettingsType = preload("res://scripts/ui/game_settings.gd")
 
-	# 1. Verify unified 0..100 logarithmic zoom meter & 3-tier LOD hysteresis deadbands (Build 385)
+	# 1. Verify unified 0..100 logarithmic zoom meter, zoom-55 overlay gate & 3-tier LOD hysteresis deadbands (Build 386)
 	var m_min: float = LodType.zoom_to_meter(0.03, 0.03, 240.0)
 	var m_max: float = LodType.zoom_to_meter(240.0, 0.03, 240.0)
 	var m_def: float = LodType.zoom_to_meter(1.0, 0.03, 240.0)
-	var t1: int = LodType.resolve_lod_tier_from_meter(39.0, LodType.TIER_MODELS)
-	var t2: int = LodType.resolve_lod_tier_from_meter(27.0, t1)
-	var t2_hold: int = LodType.resolve_lod_tier_from_meter(29.0, t2)
-	var t1_back: int = LodType.resolve_lod_tier_from_meter(31.0, t2_hold)
-	var t3: int = LodType.resolve_lod_tier_from_meter(15.0, t2_hold)
-	var t3_hold: int = LodType.resolve_lod_tier_from_meter(17.0, t3)
-	var t2_back: int = LodType.resolve_lod_tier_from_meter(19.0, t3_hold)
+	var ovl_on: bool = LodType.show_ship_overlays(56.0)
+	var ovl_off: bool = not LodType.show_ship_overlays(54.0)
+	var t1: int = LodType.resolve_lod_tier_from_meter(54.0, LodType.TIER_MODELS)
+	var t2: int = LodType.resolve_lod_tier_from_meter(49.0, t1)
+	var t2_hold: int = LodType.resolve_lod_tier_from_meter(50.8, t2)
+	var t1_back: int = LodType.resolve_lod_tier_from_meter(52.0, t2_hold)
+	var t3: int = LodType.resolve_lod_tier_from_meter(39.0, t2_hold)
+	var t3_hold: int = LodType.resolve_lod_tier_from_meter(40.8, t3)
+	var t2_back: int = LodType.resolve_lod_tier_from_meter(42.0, t3_hold)
 	_check(absf(m_min - 0.0) < 0.01 and absf(m_max - 100.0) < 0.01 and m_def > 37.0 and m_def < 41.0
+		and ovl_on and ovl_off
 		and t1 == LodType.TIER_MODELS and t2 == LodType.TIER_ICONS and t2_hold == LodType.TIER_ICONS
 		and t1_back == LodType.TIER_MODELS and t3 == LodType.TIER_CLUSTERS and t3_hold == LodType.TIER_CLUSTERS
 		and t2_back == LodType.TIER_ICONS and LodType.should_draw_individual_icon(t2) and not LodType.should_draw_individual_icon(t1),
-		"Build 384/385 LOD Clustering: 0-100 log zoom meter and 3-tier LOD hysteresis deadbands prevent flicker")
+		"Build 384-386 LOD Clustering: 0-100 log zoom meter, zoom-55 overlay gate, and 50/40 LOD hysteresis deadbands")
 
 	# 2. Verify Hybrid Clustering: Control Groups cluster with split-group safety, Hostiles cluster spatially, Stations never cluster
 	var entries: Array = [

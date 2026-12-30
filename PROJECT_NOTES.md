@@ -5,7 +5,14 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 385 (**Build 385: Tactical LOD Hotfix, Later Model→Icon Thresholds & Toggleable 0–100 Zoom Meter**; `BUILD_LABEL` in `scripts/playtest.gd` reads `385`).
+- Latest build: 386 (**Build 386: Tuned 55/50/40 Zoom LOD Thresholds & Clean-Model Overlay Cutoff**; `BUILD_LABEL` in `scripts/playtest.gd` reads `386`).
+
+### Build 386 — Tuned 55/50/40 Zoom LOD Thresholds & Clean-Model Overlay Cutoff
+- **4-Stage Graduated Tactical Zoom (`scripts/ui/tactical_lod_cluster.gd`, `scripts/ui/tactical_map_draw_ops.gd`):**
+  - Added `HIDE_OVERLAYS_METER := 55.0` and `show_ship_overlays()` so zooming out past **55** hides close-up ship overlays (selection rings/brackets, launch-group rings, sidewall/wedge arcs, GPU impeller wedges, 3D grounding halos, drift vectors, selection web links, and flagship aura rings) while keeping ship models cleanly visible.
+  - Tuned LOD transitions to **`50`** for Individual Class Icons (`EXIT_ICONS_METER := 51.5`) and **`40`** for Control-Group / Spatial Contact Cluster Badges (`EXIT_GROUPS_METER := 41.5`, tight-overlap auto-clustering below `47.0`).
+  - Updated the left-side CIC Zoom Meter rail to display 4 color-coded zones (`3D+` / `3D` / `ICN` / `GRP`) with **`OVL 55`**, **`ICN 50`**, and **`GRP 40`** horizontal threshold ticks.
+  - Updated `_test_build_384_tactical_lod_clustering()` to verify the `55` overlay cutoff and `50`/`40` hysteresis deadbands (`790/790` headless tests passing).
 
 ### Build 385 — Tactical LOD Hotfix, Later Model→Icon Thresholds & Toggleable 0–100 Zoom Meter
 - **Hotfix & Unified 0–100 Logarithmic LOD Scale (`scripts/ui/tactical_map_draw_ops.gd`, `scripts/ui/tactical_lod_cluster.gd`):**

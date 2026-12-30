@@ -232,7 +232,9 @@ func draw_map() -> void:
 	var v_margin: float = float(g.VIEW_MARGIN)
 	var view: Rect2 = Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
 
-	if bool(g.map_overlay.layer_enabled("selection_web")) and lg.size() > 1 and screen.has(str(lg[0])):
+	_zoom_meter_val = TacticalLodClusterType.zoom_to_meter(float(g.zoom), float(g.ZOOM_MIN), float(g.ZOOM_MAX))
+	var show_ship_ovl: bool = TacticalLodClusterType.show_ship_overlays(_zoom_meter_val)
+	if show_ship_ovl and bool(g.map_overlay.layer_enabled("selection_web")) and lg.size() > 1 and screen.has(str(lg[0])):
 		for i in range(1, lg.size()):
 			if screen.has(str(lg[i])):
 				_draw_dotted_link(Vector2(screen[str(lg[0])]), Vector2(screen[str(lg[i])]), Color(0.9, 0.75, 0.2, 0.9))
@@ -1199,10 +1201,11 @@ func draw_map() -> void:
 
 	if bool(g.map_overlay.show_firing_arcs(is_aiming_now, peek_rings)) and not ringed.is_empty() and (not bool(g._is_hostile(ringed)) or bool(g._detected_ship(ringed))):
 		_draw_arcs(ringed, Vector2(screen[str(ringed["id"])]), px, Color(g._ship_color(ringed)))
-	for s_w in fleet_arr:
-		var sw: Dictionary = s_w
-		if not bool(g._is_hostile(sw)) or bool(g._detected_ship(sw)):
-			_draw_wedge(sw, Vector2(screen[str(sw["id"])]))
+	if show_ship_ovl:
+		for s_w in fleet_arr:
+			var sw: Dictionary = s_w
+			if not bool(g._is_hostile(sw)) or bool(g._detected_ship(sw)):
+				_draw_wedge(sw, Vector2(screen[str(sw["id"])]))
 	if cur_state == "plan" and bool(active.get("alive", false)) and not ringed.is_empty() and not bool(g._is_hostile(ringed)):
 		var helm_s: Dictionary = g._helm_ship()
 		if not helm_s.is_empty() and helm_s.has("pos"):
@@ -1570,7 +1573,8 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 						"is_station": tier in ["platform", "station"],
 					}
 					if g.vector_vfx.ship_3d_layer.add_ship(m3d_path, sc, facing, r_deg, draw_len, hull_frac, hit_flash, vfx_3d):
-						_draw_3d_grounding_halo(sc, facing, half_len, tint_col, str(g.selected_ship) == str(s.get("id", "")))
+						if TacticalLodClusterType.show_ship_overlays(_zoom_meter_val):
+							_draw_3d_grounding_halo(sc, facing, half_len, tint_col, str(g.selected_ship) == str(s.get("id", "")))
 						return true
 			var roll_tex: Texture2D = ShipSpriteLibraryType.load_roll3d_sheet(fac, tier, cid)
 			if roll_tex != null:
@@ -1834,12 +1838,12 @@ func _paint_cluster_hover_card(canvas: CanvasItem, cl: Dictionary, font: Font) -
 
 
 func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
-	# Build 385: Toggleable left-side 0-100 tactical zoom gauge with LOD threshold marks & live camera needle.
+	# Build 385/386: Toggleable left-side 0-100 tactical zoom gauge with OVL/ICN/GRP threshold marks & live camera needle.
 	if map_h < 220.0:
 		return
 	var panel_x: float = 14.0
-	var panel_w: float = 74.0
-	var track_h: float = clampf((map_h - 140.0) * 0.54, 150.0, 260.0)
+	var panel_w: float = 76.0
+	var track_h: float = clampf((map_h - 120.0) * 0.60, 190.0, 290.0)
 	var panel_h: float = track_h + 48.0
 	var top_bound: float = 56.0
 	var avail_h: float = maxf(panel_h, map_h - top_bound - 16.0)
@@ -1848,7 +1852,7 @@ func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
 	canvas.draw_rect(panel_rect, Color(0.03, 0.05, 0.09, 0.86), true)
 	canvas.draw_rect(panel_rect, Color(0.32, 0.54, 0.78, 0.55), false, 1.0)
 	# Title
-	canvas.draw_string(font, Vector2(panel_x + 19.0, panel_y + 14.0), "ZOOM", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.88, 0.98, 0.92))
+	canvas.draw_string(font, Vector2(panel_x + 20.0, panel_y + 14.0), "ZOOM", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.88, 0.98, 0.92))
 	var rail_x: float = panel_x + 25.0
 	var rail_w: float = 5.0
 	var rail_top: float = panel_y + 24.0
@@ -1856,10 +1860,13 @@ func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
 	# Rail background
 	canvas.draw_rect(Rect2(rail_x, rail_top, rail_w, track_h), Color(0.10, 0.14, 0.22, 0.95), true)
 	# Color-coded LOD zones along the 0..100 vertical rail (0 = bottom, 100 = top)
+	var y_ovl: float = rail_bot - (TacticalLodClusterType.HIDE_OVERLAYS_METER / 100.0) * track_h
 	var y_icn: float = rail_bot - (TacticalLodClusterType.ENTER_ICONS_METER / 100.0) * track_h
 	var y_grp: float = rail_bot - (TacticalLodClusterType.ENTER_GROUPS_METER / 100.0) * track_h
-	# Models zone (ICN..100): emerald/teal
-	canvas.draw_rect(Rect2(rail_x, rail_top, rail_w, maxf(1.0, y_icn - rail_top)), Color(0.24, 0.78, 0.56, 0.72), true)
+	# Full Models + Overlays zone (OVL..100): emerald/teal
+	canvas.draw_rect(Rect2(rail_x, rail_top, rail_w, maxf(1.0, y_ovl - rail_top)), Color(0.24, 0.78, 0.56, 0.76), true)
+	# Clean Models zone (ICN..OVL): mint/steel-teal
+	canvas.draw_rect(Rect2(rail_x, y_ovl, rail_w, maxf(1.0, y_icn - y_ovl)), Color(0.42, 0.84, 0.78, 0.76), true)
 	# Icons zone (GRP..ICN): cyan
 	canvas.draw_rect(Rect2(rail_x, y_icn, rail_w, maxf(1.0, y_grp - y_icn)), Color(0.26, 0.78, 0.98, 0.85), true)
 	# Groups zone (0..GRP): amber/gold
@@ -1876,10 +1883,15 @@ func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
 			var lbl_s: String = str(step)
 			var lbl_x: float = panel_x + (3.0 if step == 100 else (7.0 if step == 50 else 12.0))
 			canvas.draw_string(font, Vector2(lbl_x, ty + 3.0), lbl_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.68, 0.78, 0.88, 0.82))
-	# Horizontal threshold tick marks & labels for Icons (ICN) and Groups (GRP)
+	# Horizontal threshold tick marks & labels for Overlays (OVL), Icons (ICN), and Groups (GRP)
+	var ovl_col := Color(0.62, 0.96, 0.82, 0.95)
+	var ovl_lbl_y: float = y_ovl + (1.0 if (y_icn - y_ovl) < 12.0 else 3.0)
+	canvas.draw_line(Vector2(rail_x - 2.0, y_ovl), Vector2(rail_x + rail_w + 6.0, y_ovl), ovl_col, 1.5, true)
+	canvas.draw_string(font, Vector2(rail_x + rail_w + 8.0, ovl_lbl_y), "OVL %d" % int(round(TacticalLodClusterType.HIDE_OVERLAYS_METER)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ovl_col)
 	var icn_col := Color(0.38, 0.90, 1.0, 0.96)
+	var icn_lbl_y: float = y_icn + (5.0 if (y_icn - y_ovl) < 12.0 else 3.0)
 	canvas.draw_line(Vector2(rail_x - 2.0, y_icn), Vector2(rail_x + rail_w + 6.0, y_icn), icn_col, 1.6, true)
-	canvas.draw_string(font, Vector2(rail_x + rail_w + 8.0, y_icn + 3.0), "ICN %d" % int(round(TacticalLodClusterType.ENTER_ICONS_METER)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, icn_col)
+	canvas.draw_string(font, Vector2(rail_x + rail_w + 8.0, icn_lbl_y), "ICN %d" % int(round(TacticalLodClusterType.ENTER_ICONS_METER)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, icn_col)
 	var grp_col := Color(1.0, 0.76, 0.32, 0.96)
 	canvas.draw_line(Vector2(rail_x - 2.0, y_grp), Vector2(rail_x + rail_w + 6.0, y_grp), grp_col, 1.6, true)
 	canvas.draw_string(font, Vector2(rail_x + rail_w + 8.0, y_grp + 3.0), "GRP %d" % int(round(TacticalLodClusterType.ENTER_GROUPS_METER)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, grp_col)
@@ -1887,7 +1899,7 @@ func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
 	var cur_m: float = clampf(_zoom_meter_val, 0.0, 100.0)
 	var cur_y: float = rail_bot - (cur_m / 100.0) * track_h
 	var needle_col: Color = Color(0.45, 0.96, 0.72, 1.0)
-	var tier_tag: String = "3D"
+	var tier_tag: String = "3D+" if TacticalLodClusterType.show_ship_overlays(cur_m) else "3D"
 	if _lod_tier == TacticalLodClusterType.TIER_ICONS:
 		needle_col = Color(0.45, 0.92, 1.0, 1.0)
 		tier_tag = "ICN"
@@ -3142,7 +3154,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	else:
 		_draw_wedge_glow(s, tons, sc, half_len)
 		_draw_silhouette(tons, sc, use_facing, half_len, col)
-	if not use_zoom_lod and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and half_len >= 9.0 and not is_q_disg and not bool(s.get("is_lac_squadron", false)) and not StealthType.is_dark(s):
+	var show_ship_ovl_s: bool = TacticalLodClusterType.show_ship_overlays(_zoom_meter_val)
+	if show_ship_ovl_s and not use_zoom_lod and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and half_len >= 9.0 and not is_q_disg and not bool(s.get("is_lac_squadron", false)) and not StealthType.is_dark(s):
 		var wedge_val: float = float(g._wedge_strength(s))
 		if wedge_val > 0.05:
 			var is_ot: bool = bool(s.get("overthrust", false))
@@ -3157,8 +3170,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
 	if cad_hull_frac < 0.84 and half_len >= 12.0:
 		_draw_hull_damage_plumes(s, sc, use_facing, half_len, cad_hull_frac)
-	# Build 343: subtle dashed Newtonian drift-vector indicator when heading diverges from velocity
-	if lag_s < 1.0 and bool(s.get("alive", false)) and not StealthType.is_dark(s):
+	# Build 343/386: subtle dashed Newtonian drift-vector indicator (hidden below zoom 55)
+	if show_ship_ovl_s and lag_s < 1.0 and bool(s.get("alive", false)) and not StealthType.is_dark(s):
 		var sv: Vector2 = Vector2(s.get("vel", Vector2.ZERO))
 		var spd: float = sv.length()
 		if spd > 0.35 and absf(wrapf(sv.angle() - use_facing, -PI, PI)) > deg_to_rad(10.0):
@@ -3178,14 +3191,14 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				g.draw_line(tip, tip - vdir * 5.0 + v_perp * 3.0, vcol, 1.3, true)
 				g.draw_line(tip, tip - vdir * 5.0 - v_perp * 3.0, vcol, 1.3, true)
 	var ring: float = maxf(14.0, half_len + 4.0)
-	if int(s.get("q_alpha_cycles", 0)) > 0:
+	if show_ship_ovl_s and int(s.get("q_alpha_cycles", 0)) > 0:
 		g.draw_arc(sc, ring + 2.5, 0.0, TAU, 36, Color(1.0, 0.86, 0.25, 0.90), 2.0)
-	if lag_s >= 1.0:
+	if show_ship_ovl_s and lag_s >= 1.0:
 		g.draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
 	var close_zoom_brackets: bool = (half_len >= 42.0)
-	if ship_key in lg and not close_zoom_brackets:
+	if show_ship_ovl_s and ship_key in lg and not close_zoom_brackets:
 		g.draw_arc(sc, ring + (0.0 if use_cad else 4.0), 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-	if sel_ship == ship_key or (ship_key in lg and close_zoom_brackets):
+	if show_ship_ovl_s and (sel_ship == ship_key or (ship_key in lg and close_zoom_brackets)):
 		var is_primary: bool = (sel_ship == ship_key)
 		var ret_col := Color(0.56, 0.96, 0.96, 0.96) if is_primary else Color(1.0, 0.80, 0.25, 0.85)
 		var ret_glow := Color(ret_col.r, ret_col.g, ret_col.b, 0.24)
@@ -3368,7 +3381,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	# Build 257: Contextual Flagship Command Aura ring (when flagship selected/hovered) & active Command Moment badge.
 	if not is_host:
 		var faura_d: Dictionary = g._flagship_aura_for(s)
-		if bool(faura_d.get("active", false)) and bool(faura_d.get("is_flagship", false)) and (sel_ship == ship_key or is_hov_s):
+		if show_ship_ovl_s and bool(faura_d.get("active", false)) and bool(faura_d.get("is_flagship", false)) and (sel_ship == ship_key or is_hov_s):
 			var aura_px: float = OfficerPersonalityType.FLAGSHIP_AURA_RANGE * l_px
 			if aura_px >= 18.0 and aura_px <= 2600.0:
 				var aura_col := Color(0.98, 0.84, 0.36, 0.34)

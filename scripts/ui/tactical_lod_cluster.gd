@@ -11,16 +11,19 @@ const TIER_MODELS := 1
 const TIER_ICONS := 2
 const TIER_CLUSTERS := 3
 
-# Build 385: Unified 0..100 logarithmic zoom-meter thresholds with hysteresis deadbands.
-# Default battle zoom (1.0) sits at ~39 on the 0..100 meter, keeping 3D ship models visible
-# until you intentionally zoom further out past 28 (Class Icons) and 16 (Group/Contact Badges).
-const ENTER_ICONS_METER := 28.0
-const EXIT_ICONS_METER := 30.0
-const ENTER_GROUPS_METER := 16.0
-const EXIT_GROUPS_METER := 18.0
+# Build 386: Unified 0..100 logarithmic zoom-meter thresholds with hysteresis deadbands.
+# 100..55: Ship models + full close-up overlays (selection shapes, sidewalls, wedges).
+#  55..50: Clean ship models only (close-up overlays hidden).
+#  50..40: Individual Honorverse/NATO class icons (hysteresis exit at 51.5).
+#  40..0 : Control-Group & spatial contact cluster badges (hysteresis exit at 41.5).
+const HIDE_OVERLAYS_METER := 55.0
+const ENTER_ICONS_METER := 50.0
+const EXIT_ICONS_METER := 51.5
+const ENTER_GROUPS_METER := 40.0
+const EXIT_GROUPS_METER := 41.5
 
 # Close-formation auto-clustering inside Tier 2 when ships physically stack on screen.
-const TIGHT_OVERLAP_MAX_METER := 24.0
+const TIGHT_OVERLAP_MAX_METER := 47.0
 const TIGHT_OVERLAP_RADIUS_PX := 24.0
 
 # Legacy px thresholds retained for fallback callers.
@@ -50,6 +53,10 @@ static func zoom_to_meter(zoom: float, zoom_min: float = 0.03, zoom_max: float =
 	if denom <= 0.0001:
 		return 50.0
 	return clampf((log(z_clamped / z_lo) / denom) * 100.0, 0.0, 100.0)
+
+
+static func show_ship_overlays(meter_val: float) -> bool:
+	return meter_val >= HIDE_OVERLAYS_METER
 
 
 static func resolve_lod_tier_from_meter(meter_val: float, prev_tier: int = TIER_MODELS) -> int:
