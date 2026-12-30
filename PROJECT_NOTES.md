@@ -5,7 +5,15 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 378 (**Build 378: Narrative & Worldbuilding Pass Phase 1 — Event Engine & Modal Upgrade**; `BUILD_LABEL` in `scripts/playtest.gd` reads `378`).
+- Latest build: 379 (**Build 379: Narrative & Worldbuilding Pass Phase 2 — All 12 Branching Chains**; `BUILD_LABEL` in `scripts/playtest.gd` reads `379`).
+
+### Build 379 — Narrative & Worldbuilding Pass Phase 2: All 12 Branching Chains
+- **12 Multi-Act Branching Narrative Chains (`scripts/strategic/narrative_chains.gd`, `scripts/strategic/galactic_events.gd`):**
+  - **4 System Anomalies** (triggered on first player survey of neutral/unclaimed frontier systems): *The Medusa Signal* (`basilisk_terminus`), *Derelict of the Zealot* (`masadan_hulk`), *The Silent Beacon of the Verge* (`enigma_beacon`), and *The Monopole Rush* (`monopole_rush`).
+  - **4 Post-Battle "Leviathan" Chains** (triggered after player victories): *Wreck of the Corsair Flagship* (`thunder_of_gregor`), *The Frontier Fleet Telemetry Core* (`solarian_blackbox`), *The Ghost Courier's Manifesto* (`mesan_courier_intercept`), and *Aftermath of the Salvo Storm* (`podnought_trials`).
+  - **3 Strategic/Faction Chains** (merged into calendar arc pool): *The Grayson Technical Accord* (`grayson_covenant`), *The Silesian Cartel Reckoning* (`silesian_syndicate_audit`), and *The Jeune École White Paper* (`admiralty_white_paper`).
+  - **1 Once-Per-Campaign Officers' Duel** (*Field of Dishonor*, `field_of_dishonor`): pulls 2 live valuable officers from `BuPersSystem`, lets the player back Officer A, back Officer B, or Abstain, sets seconds/grounds in Act II, and resolves at dawn in Act III (killing the loser into `bp["kia"]` + Spotlight Cast KIA, awarding `+40 XP` to the survivor, applying win/loss bloc fallout, or zero benefits on abstention; strictly once per campaign).
+- **Verification (`scripts/tests/headless_tests.gd`):** Added `_test_build_379_branching_chains()` verifying all 12×3 act briefs & effect chips, System Anomaly spawning, flag-gated Act III lock/unlock, Post-Battle Leviathan spawning, and *Field of Dishonor* live officer KIA + once-per-campaign enforcement.
 
 ### Build 378 — Narrative & Worldbuilding Pass Phase 1: Event Engine & Modal Upgrade
 - **Event Engine Upgrade (`scripts/strategic/galactic_events.gd`, `scripts/strategic/strategic_state.gd`, `scripts/strategic/spotlight_chronicle.gd`):**

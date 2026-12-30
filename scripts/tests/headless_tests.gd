@@ -173,6 +173,7 @@ func _initialize() -> void:
 	_test_build_359_missile_momentum_and_polity_convoys()
 	_test_build_360_heard_enemy_ping_interrupt()
 	_test_build_378_event_engine_upgrade()
+	_test_build_379_branching_chains()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3984,8 +3985,76 @@ func _test_build_378_event_engine_upgrade() -> void:
 		GalacticEventsType.on_system_entered(st, {"id": "flt_test", "name": "Survey Force"}, neutral_sid)
 		_check(bool((st.chronicle["surveyed_anomaly_systems"] as Dictionary).get(neutral_sid, false)),
 			"Build 378 Event Engine: on_system_entered marks unclaimed frontier system as surveyed")
-	_check(not GalacticEventsType.on_battle_resolved(st, "manticore", "pirates", true, {"encounter_kind": "pirate_base", "h_lost": 3}),
-		"Build 378 Event Engine: on_battle_resolved executes cleanly with empty Build 378 leviathan registry")
+	# Clear any anomaly spawned above so on_battle_resolved can be checked cleanly
+	(st.chronicle as Dictionary)["galactic_event"] = {}
+	_check(not GalacticEventsType.on_battle_resolved(st, "manticore", "pirates", false, {"encounter_kind": "pirate_base", "h_lost": 3}),
+		"Build 378 Event Engine: on_battle_resolved ignores defeats cleanly")
+
+
+func _test_build_379_branching_chains() -> void:
+	var GalacticEventsType = load("res://scripts/strategic/galactic_events.gd")
+	var NarrativeChainsType = load("res://scripts/strategic/narrative_chains.gd")
+	var BuPersType = load("res://scripts/strategic/bupers_system.gd")
+	# 1. Verify all 12 chains return valid Act I/II/III briefs with explicit effect chips
+	_check(NarrativeChainsType.ALL_CHAIN_IDS.size() == 12,
+		"Build 379 Narrative Chains: exactly 12 new branching chains registered")
+	var all_briefs_ok := true
+	for aid in NarrativeChainsType.ALL_CHAIN_IDS:
+		for act_n in [1, 2, 3]:
+			var ev_b: Dictionary = {"arc_id": str(aid), "act": act_n, "system_name": "Basilisk", "chain_flags": {}, "context": {"a_name": "Capt. A", "a_ship": "HMS Fearless", "a_bloc": "navy", "b_name": "Capt. B", "b_ship": "HMS Nike", "b_bloc": "crown"}}
+			var br: Dictionary = GalacticEventsType.get_act_brief(ev_b)
+			var chs: Array = br.get("choices", []) as Array
+			if br.is_empty() or chs.is_empty() or ((chs[0] as Dictionary).get("chips", []) as Array).is_empty():
+				all_briefs_ok = false
+	_check(all_briefs_ok,
+		"Build 379 Narrative Chains: all 12 chains x 3 acts produce valid briefs with structured effect chips")
+	# 2. System Anomaly trigger + chain_flags Act III gating
+	var st = StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var neutral_sid := ""
+	for sid_k in st.systems.keys():
+		var own_s: String = str((st.systems[sid_k] as Dictionary).get("owner", ""))
+		if own_s == "" or own_s == "neutral":
+			neutral_sid = str(sid_k)
+			break
+	var anom_ok: bool = GalacticEventsType.on_system_entered(st, {"id": "flt_1", "name": "Home Fleet"}, neutral_sid)
+	var ev_a: Dictionary = GalacticEventsType.active_event(st)
+	_check(anom_ok and not ev_a.is_empty() and str(ev_a.get("category", "")) == "anomaly",
+		"Build 379 System Anomaly: first player survey of neutral system spawns a System Anomaly arc")
+	# Test flag-gated Act III lock/unlock on basilisk_terminus
+	var ev_lock_test: Dictionary = {"arc_id": "basilisk_terminus", "act": 3, "system_name": "Basilisk", "chain_flags": {}}
+	var br_locked: Dictionary = GalacticEventsType.get_act_brief(ev_lock_test)
+	var locked_flag: bool = bool(((br_locked["choices"] as Array)[0] as Dictionary).get("locked", false))
+	GalacticEventsType.set_flag(ev_lock_test, "oni_sting", true)
+	var br_unlocked: Dictionary = GalacticEventsType.get_act_brief(ev_lock_test)
+	var unlocked_flag: bool = not bool(((br_unlocked["choices"] as Array)[0] as Dictionary).get("locked", true))
+	_check(locked_flag and unlocked_flag,
+		"Build 379 Branching Memory: Act III relic choice is locked without chain_flag and unlocks when flag is set")
+	# 3. Post-Battle Leviathan trigger
+	(st.chronicle as Dictionary)["galactic_event"] = {}
+	var lev_ok: bool = GalacticEventsType.on_battle_resolved(st, "silesia", "pirates", true, {"encounter_kind": "pirate_base", "h_lost": 2})
+	var ev_l: Dictionary = GalacticEventsType.active_event(st)
+	_check(lev_ok and not ev_l.is_empty() and str(ev_l.get("category", "")) == "leviathan",
+		"Build 379 Post-Battle Leviathan: pirate victory triggers a Leviathan after-action chain")
+	# 4. Field of Dishonor — once-per-campaign Officers' Duel with live BuPers officers
+	(st.chronicle as Dictionary)["galactic_event"] = {}
+	var bp_before: Dictionary = BuPersType.ensure_empire_bupers(st, "manticore")
+	var kia_before: int = (bp_before.get("kia", []) as Array).size()
+	var duel_ok: bool = GalacticEventsType.trigger_officers_duel(st)
+	var ev_d: Dictionary = GalacticEventsType.active_event(st)
+	var d_ctx: Dictionary = ev_d.get("context", {}) if typeof(ev_d.get("context", null)) == TYPE_DICTIONARY else {}
+	_check(duel_ok and str(ev_d.get("arc_id", "")) == "field_of_dishonor" and str(d_ctx.get("a_id", "")) != "" and str(d_ctx.get("b_id", "")) != "",
+		"Build 379 Field of Dishonor: duel pulls 2 live valuable officers from BuPersSystem")
+	# Walk through Act I -> Act II -> Act III
+	GalacticEventsType.choose_option(st, "back_a", false)
+	(st.chronicle["galactic_event"] as Dictionary)["awaiting_choice"] = true
+	GalacticEventsType.choose_option(st, "private_grounds", false)
+	(st.chronicle["galactic_event"] as Dictionary)["awaiting_choice"] = true
+	var res_d3: Dictionary = GalacticEventsType.choose_option(st, "resolve_duel", false)
+	var kia_after: int = (BuPersType.ensure_empire_bupers(st, "manticore").get("kia", []) as Array).size()
+	var second_duel_blocked: bool = not GalacticEventsType.trigger_officers_duel(st)
+	_check(bool(res_d3.get("finished", false)) and kia_after == kia_before + 1 and second_duel_blocked,
+		"Build 379 Field of Dishonor: Act III kills losing officer in BuPers KIA and enforces once-per-campaign limit")
 
 
 

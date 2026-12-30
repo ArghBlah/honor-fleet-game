@@ -12,6 +12,7 @@ const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
+const NarrativeChainsType = preload("res://scripts/strategic/narrative_chains.gd")
 
 const FIRST_ELIGIBLE_DAY := 120.0
 const COOLDOWN_MIN_DAYS := 240.0
@@ -27,10 +28,10 @@ const CAT_ANOMALY := "anomaly"
 const CAT_LEVIATHAN := "leviathan"
 const CAT_DUEL := "duel"
 
-# Populated in Build 379 with bespoke System Anomaly & Post-Battle Leviathan chains.
-const ANOMALY_ARC_DEFS: Array = []
-const LEVIATHAN_ARC_DEFS: Array = []
-const DUEL_ARC_DEFS: Array = []
+# Build 379: Populated from NarrativeChainsType (4 Anomalies, 4 Leviathans, 1 Once-Per-Campaign Duel).
+const ANOMALY_ARC_DEFS: Array = NarrativeChainsType.ANOMALY_ARC_DEFS
+const LEVIATHAN_ARC_DEFS: Array = NarrativeChainsType.LEVIATHAN_ARC_DEFS
+const DUEL_ARC_DEFS: Array = [NarrativeChainsType.DUEL_ARC_DEF]
 
 const ARC_DEFS := [
 	{
@@ -140,10 +141,29 @@ static func step_days(state, dt_days: float) -> void:
 				roman, str(ev.get("title", "Crisis")), str(ev.get("system_name", "the Frontier"))], "politics")
 		return
 
-	# No active event: check spawn timer
+	# No active event: check once-per-campaign Field of Dishonor duel first, then calendar arc timer
+	if float(state.day_float) >= NarrativeChainsType.DUEL_MIN_DAY:
+		var trig_d: Array = ch.get("triggered_event_arcs", [])
+		if not trig_d.has("field_of_dishonor") and state.rng.randf() < (0.012 * dt_days):
+			if trigger_officers_duel(state):
+				return
 	var next_day: float = float(ch.get("next_galactic_event_day", FIRST_ELIGIBLE_DAY))
 	if float(state.day_float) >= next_day:
 		_spawn_arc(state, ch)
+
+
+static func trigger_officers_duel(state) -> bool:
+	if state == null or not active_event(state).is_empty():
+		return false
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var trig: Array = ch.get("triggered_event_arcs", [])
+	if trig.has("field_of_dishonor"):
+		return false
+	var duel_ctx: Dictionary = NarrativeChainsType.build_duel_context(state)
+	if duel_ctx.is_empty():
+		return false
+	var cap_sid: String = BuPersType.capital_of(state, str(state.player_faction))
+	return spawn_specific_arc(state, NarrativeChainsType.DUEL_ARC_DEF, cap_sid, duel_ctx)
 
 
 static func _act_roman(act: int) -> String:
@@ -161,15 +181,20 @@ static func _pick_arc_def(state, ch: Dictionary) -> Dictionary:
 		if typeof(h_item) == TYPE_DICTIONARY:
 			done_ids.append(str((h_item as Dictionary).get("arc_id", "")))
 	var late_war_ready: bool = float(state.day_float) >= 180.0 or SolarianCrisisType.get_pressure(state) >= 25.0
+	var all_strat: Array = []
+	for a0 in ARC_DEFS:
+		all_strat.append(a0)
+	for a1 in NarrativeChainsType.STRATEGIC_ARC_DEFS:
+		all_strat.append(a1)
 	var fresh: Array = []
-	for a_item in ARC_DEFS:
+	for a_item in all_strat:
 		var ad: Dictionary = a_item
 		var aid: String = str(ad["arc_id"])
 		if (aid == "talbott_annexation_crisis" or aid == "grand_alliance_summit") and not late_war_ready:
 			continue
 		if not done_ids.has(aid):
 			fresh.append(ad)
-	var pool: Array = fresh if not fresh.is_empty() else ARC_DEFS
+	var pool: Array = fresh if not fresh.is_empty() else all_strat
 	var idx: int = int(state.rng.randi_range(0, pool.size() - 1))
 	return pool[idx] as Dictionary
 
@@ -543,6 +568,8 @@ static func get_act_brief(ev: Dictionary) -> Dictionary:
 
 static func _raw_act_brief(ev: Dictionary) -> Dictionary:
 	var arc_id: String = str(ev.get("arc_id", "torch_liberation"))
+	if NarrativeChainsType.handles_arc(arc_id):
+		return NarrativeChainsType.get_act_brief(ev)
 	var act: int = int(ev.get("act", 1))
 	var sys_n: String = str(ev.get("system_name", "the Frontier"))
 	var c1: String = str(ev.get("act1_choice", ""))
@@ -948,7 +975,9 @@ static func _adjust_neutral_relations(state, pf: String, delta: int) -> void:
 			DiplomacySystemType.adjust_relation(state, pf, os, delta)
 
 
-static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: String, act: int, cid: String, _ev: Dictionary = {}) -> String:
+static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: String, act: int, cid: String, ev: Dictionary = {}) -> String:
+	if NarrativeChainsType.handles_arc(arc_id):
+		return NarrativeChainsType.apply_choice_effects(state, pf, emp, arc_id, act, cid, ev)
 	if arc_id == "torch_liberation":
 		if act == 1:
 			if cid == "open_back":
