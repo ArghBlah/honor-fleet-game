@@ -58,6 +58,15 @@ class NebulaBackdropCanvas:
 		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
 
 
+class BackdropCompositeCanvas:
+	extends Node2D
+	var draw_cb: Callable = Callable()
+
+	func _draw() -> void:
+		if draw_cb.is_valid():
+			draw_cb.call(self)
+
+
 class LabelOverlayCanvas:
 	extends Node2D
 	var host_ctrl: Control = null
@@ -78,12 +87,18 @@ var vignette_canvas: VignetteCanvas
 var nebula_vp: SubViewport = null
 var nebula_sprite: Sprite2D = null
 var nebula_canvas: NebulaBackdropCanvas
+var backdrop_vp: SubViewport = null
+var backdrop_canvas: BackdropCompositeCanvas = null
+var backdrop_sprite: Sprite2D = null
 var label_overlay_canvas: LabelOverlayCanvas
 var shockwave_mat: ShaderMaterial
 var vignette_mat: ShaderMaterial
 var vignette_tex: ImageTexture = null
 var nebula_mat: ShaderMaterial
 var _last_neb_vp_size := Vector2i.ZERO
+var _nebula_gen: int = 0
+var _last_backdrop_sig: String = ""
+var _last_backdrop_vp_size := Vector2i.ZERO
 var breakup_vfx: ShipBreakupVfxType = ShipBreakupVfxType.new()
 var bloom_enabled := true
 var warp_grid_enabled := true
@@ -156,6 +171,7 @@ func reset() -> void:
 	puff_cursor = 0
 	_shake_time = 0.0
 	_last_nebula_sig = ""
+	_last_backdrop_sig = ""
 	_last_vignette_size = Vector2.ZERO
 	_last_neon_sig = ""
 	if breakup_vfx != null:
@@ -193,7 +209,14 @@ func shutdown() -> void:
 	nebula_mat = null
 	nebula_sprite = null
 	nebula_vp = null
+	if backdrop_canvas != null:
+		backdrop_canvas.draw_cb = Callable()
+	backdrop_canvas = null
+	backdrop_sprite = null
+	backdrop_vp = null
 	_last_neb_vp_size = Vector2i.ZERO
+	_last_backdrop_vp_size = Vector2i.ZERO
+	_last_backdrop_sig = ""
 	_last_nebula_sig = ""
 	_last_vignette_size = Vector2.ZERO
 	_last_neon_sig = ""
@@ -216,10 +239,15 @@ static func _build_vignette_texture() -> ImageTexture:
 
 
 func set_nebula_visible(on: bool) -> void:
+	if backdrop_sprite != null:
+		backdrop_sprite.visible = on
 	if nebula_sprite != null:
 		nebula_sprite.visible = on
-	if not on and nebula_vp != null:
-		nebula_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if not on:
+		if nebula_vp != null:
+			nebula_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if backdrop_vp != null:
+			backdrop_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
 # ---------- GPU HDR 2D Bloom & Additive Neon Layer Setup ----------
@@ -314,6 +342,17 @@ func setup_gpu_bloom() -> void:
 		nebula_mat.shader = SPACE_NEBULA_SHADER
 		nebula_canvas.material = nebula_mat
 		nebula_vp.add_child(nebula_canvas)
+	if backdrop_vp == null:
+		backdrop_vp = SubViewport.new()
+		backdrop_vp.name = "BattlespaceBackdropSubViewport"
+		backdrop_vp.transparent_bg = false
+		backdrop_vp.use_hdr_2d = false
+		backdrop_vp.msaa_2d = Viewport.MSAA_DISABLED
+		backdrop_vp.handle_input_locally = false
+		backdrop_vp.gui_disable_input = true
+		backdrop_vp.size = Vector2i(1280, 720)
+		backdrop_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		g.add_child(backdrop_vp)
 	if nebula_sprite == null:
 		nebula_sprite = Sprite2D.new()
 		nebula_sprite.name = "SpaceNebulaComposite"
@@ -321,21 +360,37 @@ func setup_gpu_bloom() -> void:
 		nebula_sprite.position = Vector2.ZERO
 		nebula_sprite.texture = nebula_vp.get_texture()
 		nebula_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-		nebula_sprite.show_behind_parent = true
-		nebula_sprite.z_index = -10
-		nebula_sprite.visible = false
-		g.add_child(nebula_sprite)
+		nebula_sprite.visible = true
+		backdrop_vp.add_child(nebula_sprite)
+	if backdrop_canvas == null:
+		backdrop_canvas = BackdropCompositeCanvas.new()
+		backdrop_canvas.name = "BattlespaceBackdropCanvas"
+		backdrop_vp.add_child(backdrop_canvas)
+	if backdrop_sprite == null:
+		backdrop_sprite = Sprite2D.new()
+		backdrop_sprite.name = "BattlespaceBackdropComposite"
+		backdrop_sprite.centered = false
+		backdrop_sprite.position = Vector2.ZERO
+		backdrop_sprite.texture = backdrop_vp.get_texture()
+		backdrop_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		backdrop_sprite.show_behind_parent = true
+		backdrop_sprite.z_index = -10
+		backdrop_sprite.visible = false
+		g.add_child(backdrop_sprite)
 	if label_overlay_canvas == null:
 		label_overlay_canvas = LabelOverlayCanvas.new()
 		label_overlay_canvas.name = "TacticalLabelOverlay"
 		label_overlay_canvas.host_ctrl = g
 		g.add_child(label_overlay_canvas)
 	# Deterministic z-order strictly behind all HUD Controls:
-	# 0: nebula_sprite (z=-10, behind playtest._draw) | 1: ship_sprite_layer | 2: ship_3d_layer | 3: titanic_vfx_layer | 4: neon_canvas | 5: BackBufferCopy | 6: ShockwaveOverlay | 7: VignetteOverlay | 8: LabelOverlayCanvas
-	g.move_child(nebula_sprite, 0)
-	g.move_child(ship_sprite_layer, 1)
-	g.move_child(ship_3d_layer, 2)
-	var next_idx: int = 3
+	# 0: backdrop_sprite (z=-10, behind playtest._draw) | nebula_vp before backdrop_vp for same-frame texture dependency
+	# 1: ship_sprite_layer | 2: ship_3d_layer | 3: titanic_vfx_layer | 4: neon_canvas | 5: BackBufferCopy | 6: ShockwaveOverlay | 7: VignetteOverlay | 8: LabelOverlayCanvas
+	g.move_child(backdrop_sprite, 0)
+	g.move_child(nebula_vp, 1)
+	g.move_child(backdrop_vp, 2)
+	g.move_child(ship_sprite_layer, 3)
+	g.move_child(ship_3d_layer, 4)
+	var next_idx: int = 5
 	if g.titanic_vfx_layer != null and g.titanic_vfx_layer.get_parent() == g:
 		g.move_child(g.titanic_vfx_layer, next_idx)
 		next_idx += 1
@@ -420,13 +475,12 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 			label_overlay_canvas.queue_redraw()
 
 
-func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2, sim_time: float, intensity: float) -> void:
+func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2, sim_time: float, intensity: float) -> bool:
 	if nebula_vp == null or nebula_canvas == null or nebula_sprite == null or nebula_mat == null:
-		return
+		return false
 	var sz := Vector2(maxf(64.0, vp_size.x), maxf(64.0, vp_size.y))
 	var target_vp := Vector2i(clampi(roundi(sz.x * 0.5), 480, 960), clampi(roundi(sz.y * 0.5), 270, 540))
 	nebula_sprite.visible = true
-	nebula_sprite.scale = Vector2(sz.x / float(target_vp.x), sz.y / float(target_vp.y))
 	var seed_f: float = float(absi(int(spec.get("seed", 1905))) % 10000)
 	var void_col: Color = spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
 	var neb_a: Color = spec.get("neb_col_a", Color(0.09, 0.22, 0.34, 1.0)) as Color
@@ -451,8 +505,9 @@ func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2
 	]
 	if neb_sig == _last_nebula_sig and target_vp == _last_neb_vp_size:
 		nebula_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		return
+		return false
 	_last_nebula_sig = neb_sig
+	_nebula_gen += 1
 	if target_vp != _last_neb_vp_size:
 		_last_neb_vp_size = target_vp
 		nebula_vp.size = target_vp
@@ -473,6 +528,30 @@ func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2
 	nebula_mat.set_shader_parameter("u_band_offset", 0.36 + fmod(seed_f * 0.037, 0.28))
 	nebula_canvas.queue_redraw()
 	nebula_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	return true
+
+
+func sync_battlespace_backdrop(vp_size: Vector2, sig: String, draw_cb: Callable) -> bool:
+	if backdrop_vp == null or backdrop_canvas == null or backdrop_sprite == null:
+		return false
+	var sz := Vector2(maxf(64.0, vp_size.x), maxf(64.0, vp_size.y))
+	var target_vp := Vector2i(clampi(roundi(sz.x), 480, 1920), clampi(roundi(sz.y), 270, 1080))
+	backdrop_sprite.visible = true
+	backdrop_sprite.scale = Vector2(sz.x / float(target_vp.x), sz.y / float(target_vp.y))
+	if nebula_sprite != null and nebula_vp != null and nebula_vp.size.x > 0 and nebula_vp.size.y > 0:
+		nebula_sprite.scale = Vector2(float(target_vp.x) / float(nebula_vp.size.x), float(target_vp.y) / float(nebula_vp.size.y))
+	var full_sig: String = "%dx%d|%d|%s" % [target_vp.x, target_vp.y, _nebula_gen, sig]
+	if full_sig == _last_backdrop_sig and target_vp == _last_backdrop_vp_size:
+		backdrop_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return true
+	_last_backdrop_sig = full_sig
+	if target_vp != _last_backdrop_vp_size:
+		_last_backdrop_vp_size = target_vp
+		backdrop_vp.size = target_vp
+	backdrop_canvas.draw_cb = draw_cb
+	backdrop_canvas.queue_redraw()
+	backdrop_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	return true
 
 
 func has_wreck(ship_id: String) -> bool:

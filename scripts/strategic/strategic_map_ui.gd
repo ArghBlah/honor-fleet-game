@@ -85,8 +85,12 @@ var _box_selecting := false
 var _box_start := Vector2.ZERO
 var _box_end := Vector2.ZERO
 # Build 401 (Packet 08): GPU barred-spiral galaxy shader, build/commission pulses & 0.35s battle star-zoom.
+var _galaxy_bg_vp: SubViewport = null
+var _galaxy_bg_tex_rect: TextureRect = null
 var _galaxy_bg_rect: ColorRect = null
 var _galaxy_bg_mat: ShaderMaterial = null
+var _last_galaxy_bg_sig: String = ""
+var _last_galaxy_vp_size := Vector2i.ZERO
 var _strategic_map_pulses: Array = []
 var _pulse_seen_forts: Dictionary = {}
 var _pulse_seen_yards: Dictionary = {}
@@ -370,22 +374,49 @@ func _init() -> void:
 
 func _ready() -> void:
 	_build_hud()
+	if _galaxy_bg_vp == null:
+		_galaxy_bg_vp = SubViewport.new()
+		_galaxy_bg_vp.name = "GalaxyBackdropSubViewport"
+		_galaxy_bg_vp.transparent_bg = false
+		_galaxy_bg_vp.use_hdr_2d = false
+		_galaxy_bg_vp.msaa_2d = Viewport.MSAA_DISABLED
+		_galaxy_bg_vp.handle_input_locally = false
+		_galaxy_bg_vp.gui_disable_input = true
+		_galaxy_bg_vp.size = Vector2i(960, 540)
+		_galaxy_bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(_galaxy_bg_vp)
 	if _galaxy_bg_rect == null:
 		_galaxy_bg_rect = ColorRect.new()
 		_galaxy_bg_rect.name = "GalaxyBackdropRect"
-		_galaxy_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_galaxy_bg_rect.position = Vector2.ZERO
+		_galaxy_bg_rect.size = Vector2(960.0, 540.0)
 		_galaxy_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_galaxy_bg_rect.show_behind_parent = true
 		_galaxy_bg_mat = ShaderMaterial.new()
 		_galaxy_bg_mat.shader = GALAXY_BACKDROP_SHADER
 		_galaxy_bg_rect.material = _galaxy_bg_mat
-		add_child(_galaxy_bg_rect)
-		move_child(_galaxy_bg_rect, 0)
+		_galaxy_bg_vp.add_child(_galaxy_bg_rect)
+	if _galaxy_bg_tex_rect == null:
+		_galaxy_bg_tex_rect = TextureRect.new()
+		_galaxy_bg_tex_rect.name = "GalaxyBackdropComposite"
+		_galaxy_bg_tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_galaxy_bg_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_galaxy_bg_tex_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		_galaxy_bg_tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_galaxy_bg_tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_galaxy_bg_tex_rect.show_behind_parent = true
+		_galaxy_bg_tex_rect.texture = _galaxy_bg_vp.get_texture()
+		add_child(_galaxy_bg_tex_rect)
+		move_child(_galaxy_bg_tex_rect, 0)
 	visible = false
 
 
 func _exit_tree() -> void:
 	_galaxy_bg_mat = null
+	_galaxy_bg_rect = null
+	_galaxy_bg_tex_rect = null
+	_galaxy_bg_vp = null
+	_last_galaxy_bg_sig = ""
+	_last_galaxy_vp_size = Vector2i.ZERO
 	_neb_a_tex = null
 	_neb_b_tex = null
 	_dust_c_tex = null
@@ -6586,8 +6617,10 @@ func _draw() -> void:
 	_quest_charm_rects.clear()
 	_flashpoint_charm_rect = Rect2()
 	if not visible or state == null or (system_view_active and not _dive_active):
-		if _galaxy_bg_rect != null:
-			_galaxy_bg_rect.visible = false
+		if _galaxy_bg_tex_rect != null:
+			_galaxy_bg_tex_rect.visible = false
+		if _galaxy_bg_vp != null:
+			_galaxy_bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	if _pending_initial_fit and size.x > 120.0 and size.y > 120.0:
 		_pending_initial_fit = false
@@ -6596,18 +6629,40 @@ func _draw() -> void:
 	var font_bold: Font = CicThemeType.mono_bold_font()
 	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
 	var dive_fade: float = clampf(_galaxy_dive_fade, 0.0, 1.0)
-	# Build 401 (Packet 08): Lightweight GPU barred-spiral galaxy & dust-lane shader backdrop
+	# Build 404: Cached half-res dirty SubViewport for the GPU barred-spiral galaxy backdrop
 	var bg_col_g: Color = CicThemeType.token("bg_space")
-	if _galaxy_bg_rect != null and _galaxy_bg_mat != null and size.y > 1.0:
-		_galaxy_bg_rect.visible = true
-		_galaxy_bg_mat.set_shader_parameter("u_vp_size", size)
-		_galaxy_bg_mat.set_shader_parameter("u_cam_offset", cam_world)
-		_galaxy_bg_mat.set_shader_parameter("u_zoom", map_zoom)
-		_galaxy_bg_mat.set_shader_parameter("u_aspect", size.x / size.y)
-		_galaxy_bg_mat.set_shader_parameter("u_anim_t", anim_t)
-		_galaxy_bg_mat.set_shader_parameter("u_dive_fade", dive_fade)
-		_galaxy_bg_mat.set_shader_parameter("u_frontier_mix", 1.0 if is_frontier else 0.0)
-		_galaxy_bg_mat.set_shader_parameter("u_bg_col", bg_col_g)
+	if _galaxy_bg_vp != null and _galaxy_bg_tex_rect != null and _galaxy_bg_rect != null and _galaxy_bg_mat != null and size.y > 1.0:
+		var target_gvp := Vector2i(clampi(roundi(size.x * 0.5), 480, 960), clampi(roundi(size.y * 0.5), 270, 540))
+		_galaxy_bg_tex_rect.visible = true
+		var g_anim_q: float = snappedf(anim_t, 0.05)
+		var g_sig: String = "%dx%d|%.1f,%.1f|%.3f|%.2f|%.2f|%d|%s" % [
+			target_gvp.x,
+			target_gvp.y,
+			cam_world.x,
+			cam_world.y,
+			map_zoom,
+			g_anim_q,
+			dive_fade,
+			1 if is_frontier else 0,
+			bg_col_g.to_html(false),
+		]
+		if g_sig != _last_galaxy_bg_sig or target_gvp != _last_galaxy_vp_size:
+			_last_galaxy_bg_sig = g_sig
+			if target_gvp != _last_galaxy_vp_size:
+				_last_galaxy_vp_size = target_gvp
+				_galaxy_bg_vp.size = target_gvp
+				_galaxy_bg_rect.size = Vector2(target_gvp)
+			_galaxy_bg_mat.set_shader_parameter("u_vp_size", Vector2(target_gvp))
+			_galaxy_bg_mat.set_shader_parameter("u_cam_offset", cam_world)
+			_galaxy_bg_mat.set_shader_parameter("u_zoom", map_zoom)
+			_galaxy_bg_mat.set_shader_parameter("u_aspect", size.x / size.y)
+			_galaxy_bg_mat.set_shader_parameter("u_anim_t", g_anim_q)
+			_galaxy_bg_mat.set_shader_parameter("u_dive_fade", dive_fade)
+			_galaxy_bg_mat.set_shader_parameter("u_frontier_mix", 1.0 if is_frontier else 0.0)
+			_galaxy_bg_mat.set_shader_parameter("u_bg_col", bg_col_g)
+			_galaxy_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		else:
+			_galaxy_bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	else:
 		draw_rect(Rect2(Vector2.ZERO, size), bg_col_g)
 	_draw_galaxy_parallax_stars(dive_fade)

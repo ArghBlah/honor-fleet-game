@@ -278,7 +278,8 @@ static func _set_bus_lpf_state(bus_name: String, active: bool, cutoff_hz: float)
 		var eff: AudioEffect = AudioServer.get_bus_effect(idx, ei)
 		if eff is AudioEffectLowPassFilter:
 			(eff as AudioEffectLowPassFilter).cutoff_hz = cutoff_hz
-			AudioServer.set_bus_effect_enabled(idx, ei, active)
+			if AudioServer.is_bus_effect_enabled(idx, ei) != active:
+				AudioServer.set_bus_effect_enabled(idx, ei, active)
 			return
 
 
@@ -308,10 +309,10 @@ static func ensure_audio_buses() -> void:
 				break
 		if not has_comp:
 			var comp := AudioEffectCompressor.new()
-			comp.threshold = -10.0
-			comp.ratio = 3.0
-			comp.attack_us = 15.0
-			comp.release_ms = 140.0
+			comp.threshold = -8.0
+			comp.ratio = 2.5
+			comp.attack_us = 8000.0
+			comp.release_ms = 180.0
 			AudioServer.add_bus_effect(wpn_idx, comp)
 	_ensure_bus_lpf(wpn_idx)
 	var exp_idx: int = _ensure_bus(BUS_SFX_EXPLOSIONS, BUS_MASTER)
@@ -567,7 +568,8 @@ func step_mix(delta: float, is_paused: bool, in_battle: bool) -> void:
 	if absf(_pause_lpf_blend - target_pause) < 0.004:
 		_pause_lpf_blend = target_pause
 	var lpf_on: bool = _pause_lpf_blend > 0.01
-	if _applied_lpf_blend < 0.0 or lpf_on != _applied_lpf_on or absf(_pause_lpf_blend - _applied_lpf_blend) >= 0.003:
+	var at_lpf_endpoint: bool = is_equal_approx(_pause_lpf_blend, target_pause) and not is_equal_approx(_applied_lpf_blend, _pause_lpf_blend)
+	if _applied_lpf_blend < 0.0 or lpf_on != _applied_lpf_on or at_lpf_endpoint or absf(_pause_lpf_blend - _applied_lpf_blend) >= 0.025:
 		_applied_lpf_on = lpf_on
 		_applied_lpf_blend = _pause_lpf_blend
 		_set_bus_lpf_state(BUS_MUSIC, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1250.0))

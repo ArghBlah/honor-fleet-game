@@ -47,7 +47,7 @@ const LOOP_XFADE_SEC := 2.4
 const MANUAL_XFADE_SEC := 0.45
 const MUSIC_MAX_LINEAR := 0.72
 const STINGER_DUCK_GAIN := 0.56
-const STREAM_CACHE_MAX := 3
+const STREAM_CACHE_MAX := 8
 
 var g: Control
 var _deck_a: AudioStreamPlayer
@@ -79,6 +79,11 @@ var _deck_b_gain: float = 0.0
 var _history: Array[String] = []
 var _shuffle_bags: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
+var _prefetch_task_id: int = -1
+var _prefetch_tid: String = ""
+var _prefetch_result: Dictionary = {}
+var _prefetched_next_id: String = ""
+var _shutdown_requested: bool = false
 
 
 func _init(host: Control = null) -> void:
@@ -687,7 +692,95 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 	return true
 
 
+func _poll_prefetch() -> void:
+	if _prefetch_task_id < 0:
+		return
+	if not WorkerThreadPool.is_task_completed(_prefetch_task_id):
+		return
+	WorkerThreadPool.wait_for_task_completion(_prefetch_task_id)
+	_prefetch_task_id = -1
+	var tid: String = _prefetch_tid
+	var res: Dictionary = _prefetch_result
+	_prefetch_tid = ""
+	_prefetch_result = {}
+	if _shutdown_requested or tid == "":
+		return
+	var stream: AudioStream = res.get("stream", null) as AudioStream
+	if stream == null:
+		return
+	var real_len: float = float(res.get("duration", 0.0))
+	if real_len > 0.1:
+		for i in range(_tracks.size()):
+			if str(_tracks[i]["id"]) == tid:
+				_tracks[i]["duration"] = real_len
+				break
+	_stream_cache[tid] = stream
+	_stream_lru.erase(tid)
+	_stream_lru.append(tid)
+	while _stream_lru.size() > STREAM_CACHE_MAX:
+		var old_id: String = _stream_lru.pop_front()
+		if old_id != _current_track_id and _stream_cache.has(old_id):
+			_stream_cache.erase(old_id)
+
+
+func _request_prefetch(tr_d: Dictionary) -> void:
+	if tr_d.is_empty() or _prefetch_task_id >= 0 or _shutdown_requested or DisplayServer.get_name() == "headless":
+		return
+	var tid: String = str(tr_d["id"])
+	if _stream_cache.has(tid):
+		return
+	var res_path: String = str(tr_d["path"])
+	var ext: String = str(tr_d["ext"])
+	if not FileAccess.file_exists(res_path):
+		return
+	var out_d: Dictionary = {}
+	_prefetch_tid = tid
+	_prefetch_result = out_d
+	_prefetch_task_id = WorkerThreadPool.add_task(func() -> void:
+		if _shutdown_requested:
+			return
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
+		if bytes.is_empty() or _shutdown_requested:
+			return
+		var stream: AudioStream = null
+		if ext == "ogg":
+			var ogg: AudioStreamOggVorbis = AudioStreamOggVorbis.load_from_buffer(bytes)
+			if ogg != null:
+				ogg.loop = false
+				stream = ogg
+		else:
+			var mp3: AudioStreamMP3 = AudioStreamMP3.new()
+			mp3.data = bytes
+			mp3.loop = false
+			stream = mp3
+		if stream != null:
+			out_d["stream"] = stream
+			out_d["duration"] = stream.get_length()
+	)
+
+
+func _peek_next_track(pool: Array[Dictionary], bag_key: String, avoid_id: String) -> Dictionary:
+	if pool.is_empty():
+		return {}
+	if pool.size() == 1:
+		return pool[0]
+	var pool_by_id: Dictionary = {}
+	for tr_d in pool:
+		pool_by_id[str(tr_d["id"])] = tr_d
+	var bag: Array = _shuffle_bags.get(bag_key, []) as Array
+	for raw_id in bag:
+		var sid: String = str(raw_id)
+		if pool_by_id.has(sid) and sid != avoid_id:
+			return pool_by_id[sid] as Dictionary
+	for tr_d in pool:
+		var tid: String = str(tr_d["id"])
+		if tid != avoid_id:
+			return tr_d
+	return pool[0]
+
+
 func step(delta: float, active_context: String, active_substate: String = "") -> void:
+	_poll_prefetch()
 	if _tracks.is_empty() or _deck_a == null or _deck_b == null:
 		return
 	# Build 387: Smooth music-bed ducking while orchestral stingers speak.
@@ -783,6 +876,15 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 		_advance_auto(LOOP_XFADE_SEC)
 	elif not _xfade_active and dur > LOOP_XFADE_SEC * 2.5:
 		var pos: float = act_p.get_playback_position()
+		if pos >= dur - 10.0 and _prefetch_task_id < 0:
+			var eff_ctx_p: String = _current_context if not _manual_context_override else ""
+			var eff_sub_p: String = _current_substate if not _manual_context_override else ""
+			var pool_p: Array[Dictionary] = _eligible_pool(eff_ctx_p, eff_sub_p)
+			if not pool_p.is_empty() and not GameSettingsType.music_repeat_one() and pool_p.size() > 1:
+				var next_cand: Dictionary = _peek_next_track(pool_p, _bag_key(eff_ctx_p, eff_sub_p), _current_track_id)
+				if not next_cand.is_empty():
+					_prefetched_next_id = str(next_cand["id"])
+					_request_prefetch(next_cand)
 		if pos >= dur - LOOP_XFADE_SEC:
 			_advance_auto(LOOP_XFADE_SEC)
 
@@ -799,6 +901,15 @@ func _advance_auto(xfade_sec: float) -> void:
 			_start_track(same, xfade_sec, false)
 			return
 		_start_track(pool[0], xfade_sec, false)
+		return
+	var pref_d: Dictionary = _find_track(_prefetched_next_id) if _prefetched_next_id != "" else {}
+	_prefetched_next_id = ""
+	if not pref_d.is_empty() and _stream_cache.has(str(pref_d["id"])) and GameSettingsType.is_music_track_enabled(str(pref_d["id"])) and str(pref_d["id"]) != _current_track_id:
+		var bkey: String = _bag_key(eff_ctx, eff_sub)
+		var bag_arr: Array = _shuffle_bags.get(bkey, []) as Array
+		bag_arr.erase(str(pref_d["id"]))
+		_shuffle_bags[bkey] = bag_arr
+		_start_track(pref_d, xfade_sec, true)
 		return
 	var pick_next: Dictionary = _pick_shuffled_track(pool, _bag_key(eff_ctx, eff_sub), _current_track_id)
 	_start_track(pick_next, xfade_sec, true)
@@ -944,6 +1055,13 @@ func stop_all() -> void:
 
 
 func shutdown() -> void:
+	_shutdown_requested = true
+	if _prefetch_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_prefetch_task_id)
+		_prefetch_task_id = -1
+	_prefetch_tid = ""
+	_prefetch_result.clear()
+	_prefetched_next_id = ""
 	stop_all()
 	if _deck_a != null and is_instance_valid(_deck_a):
 		_deck_a.stream = null

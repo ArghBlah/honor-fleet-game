@@ -45,6 +45,7 @@ var _bake_task_id: int = -1
 var _bake_key: String = ""
 var _bake_result: Dictionary = {}
 var _shutdown_requested: bool = false
+var _bake_gen: int = 0
 
 
 func shutdown() -> void:
@@ -95,24 +96,40 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 		_rebuild_for_context(g)
 
 	var bi_mult: float = GameSettingsType.backdrop_intensity_mult()
-	var vista_mod := Color(1.0, 1.0, 1.0, clampf(0.65 + 0.35 * bi_mult, 0.55, 1.18))
+	var gt_cur: float = float(g.game_time)
 	var has_gpu_neb: bool = (g.vector_vfx != null and g.vector_vfx.nebula_canvas != null)
 
-	# 1. Deep void base fill & 2. Full-res GPU domain-warped fBM nebula (CPU fallback only if vector_vfx absent)
+	# Build 404: Composite nebula + stars + planets + vistas + asteroids + dust into one cached <=1080p SubViewport
+	if has_gpu_neb and g.vector_vfx.backdrop_vp != null:
+		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mid_world, gt_cur, bi_mult)
+		var c_sz := Vector2(clampi(roundi(g_size.x), 480, 1920), clampi(roundi(map_h), 270, 1080))
+		var mw_q := Vector2(snappedf(mid_world.x, 0.25), snappedf(mid_world.y, 0.25))
+		var gt_q: float = snappedf(gt_cur, 0.05)
+		var bd_sig: String = "%s|%d|%.2f,%.2f|%.2f|%.2f" % [_context_key, _bake_gen, mw_q.x, mw_q.y, bi_mult, gt_q]
+		g.vector_vfx.sync_battlespace_backdrop(Vector2(g_size.x, map_h), bd_sig, func(c: CanvasItem) -> void:
+			_draw_backdrop_layers(c, c_sz, c_sz.y, mw_q, bi_mult, gt_q, false)
+		)
+		return
+
 	if has_gpu_neb:
-		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mid_world, float(g.game_time), bi_mult)
-	else:
+		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mid_world, gt_cur, bi_mult)
+	_draw_backdrop_layers(g, g_size, map_h, mid_world, bi_mult, gt_cur, not has_gpu_neb)
+
+
+func _draw_backdrop_layers(canvas: CanvasItem, g_size: Vector2, map_h: float, mid_world: Vector2, bi_mult: float, gt_d: float, draw_fallback_neb: bool) -> void:
+	var vista_mod := Color(1.0, 1.0, 1.0, clampf(0.65 + 0.35 * bi_mult, 0.55, 1.18))
+	if draw_fallback_neb:
 		var void_col: Color = _spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
-		g.draw_rect(Rect2(0.0, 0.0, g_size.x, map_h), void_col, true)
+		canvas.draw_rect(Rect2(0.0, 0.0, g_size.x, map_h), void_col, true)
 		if _nebula_tex != null:
 			var neb_mod := Color(1.0, 1.0, 1.0, clampf(bi_mult, 0.45, 1.38))
 			var neb_ox: float = clampf(-mid_world.x * 0.03, -g_size.x * 0.06, g_size.x * 0.06)
 			var neb_oy: float = clampf(-mid_world.y * 0.03, -map_h * 0.06, map_h * 0.06)
 			var neb_rect := Rect2(-g_size.x * 0.07 + neb_ox, -map_h * 0.07 + neb_oy, g_size.x * 1.14, map_h * 1.14)
-			g.draw_texture_rect(_nebula_tex, neb_rect, false, neb_mod)
+			canvas.draw_texture_rect(_nebula_tex, neb_rect, false, neb_mod)
 
 	# 3. Far spectral star dust layer (slow parallax)
-	_draw_tiled_layer(g, _star_far_tex, g_size.x, map_h, mid_world * 0.14)
+	_draw_tiled_layer(canvas, _star_far_tex, g_size.x, map_h, mid_world * 0.14)
 
 	# 4. Distant sun / binary companion corona glow (+ subtle binary accretion bridge)
 	var min_dim: float = minf(g_size.x, map_h)
@@ -124,17 +141,17 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.x * 0.022, -g_size.x * 0.08, g_size.x * 0.08),
 			clampf(-mid_world.y * 0.022, -map_h * 0.08, map_h * 0.08)
 		)
-		g.draw_texture_rect(_sun_tex, Rect2(sun_pos - Vector2(sun_diam * 0.5, sun_diam * 0.5), Vector2(sun_diam, sun_diam)), false, vista_mod)
+		canvas.draw_texture_rect(_sun_tex, Rect2(sun_pos - Vector2(sun_diam * 0.5, sun_diam * 0.5), Vector2(sun_diam, sun_diam)), false, vista_mod)
 		if _sun2_tex != null:
 			var s2_off: Vector2 = _spec.get("sun2_offset", Vector2(-0.07, 0.05)) as Vector2
 			var s2_diam: float = sun_diam * 0.56
 			var s2_pos: Vector2 = sun_pos + Vector2(g_size.x * s2_off.x, map_h * s2_off.y)
 			var bridge_col: Color = (_spec.get("sun_color", Color(1.0, 0.88, 0.72)) as Color).lerp(_spec.get("sun2_color", Color(0.74, 0.88, 1.0)) as Color, 0.5)
-			g.draw_line(sun_pos, s2_pos, Color(bridge_col.r, bridge_col.g, bridge_col.b, clampf(0.11 * bi_mult, 0.04, 0.18)), maxf(2.0, min_dim * 0.012), true)
-			g.draw_texture_rect(_sun2_tex, Rect2(s2_pos - Vector2(s2_diam * 0.5, s2_diam * 0.5), Vector2(s2_diam, s2_diam)), false, vista_mod)
+			canvas.draw_line(sun_pos, s2_pos, Color(bridge_col.r, bridge_col.g, bridge_col.b, clampf(0.11 * bi_mult, 0.04, 0.18)), maxf(2.0, min_dim * 0.012), true)
+			canvas.draw_texture_rect(_sun2_tex, Rect2(s2_pos - Vector2(s2_diam * 0.5, s2_diam * 0.5), Vector2(s2_diam, s2_diam)), false, vista_mod)
 
 	# 5. Mid spectral star layer
-	_draw_tiled_layer(g, _star_mid_tex, g_size.x, map_h, mid_world * 0.34)
+	_draw_tiled_layer(canvas, _star_mid_tex, g_size.x, map_h, mid_world * 0.34)
 
 	# 5b. Honorverse Wormhole Junction grav-lensing shimmer vista (when near a wormhole terminus)
 	if _vista_wh_tex != null:
@@ -144,14 +161,14 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.x * 0.038, -g_size.x * 0.10, g_size.x * 0.10),
 			clampf(-mid_world.y * 0.038, -map_h * 0.10, map_h * 0.10)
 		)
-		g.draw_texture_rect(_vista_wh_tex, Rect2(wh_center - Vector2(wh_diam * 0.5, wh_diam * 0.5), Vector2(wh_diam, wh_diam)), false, vista_mod)
+		canvas.draw_texture_rect(_vista_wh_tex, Rect2(wh_center - Vector2(wh_diam * 0.5, wh_diam * 0.5), Vector2(wh_diam, wh_diam)), false, vista_mod)
 
 	# 6. Scale-appropriate celestial backdrop (ring horizon vista OR orbital planet limb / mid-system planet)
 	if _vista_ring_tex != null:
 		var rh_ox: float = clampf(-mid_world.x * 0.032, -g_size.x * 0.07, g_size.x * 0.07)
 		var rh_oy: float = clampf(-mid_world.y * 0.028, -map_h * 0.06, map_h * 0.06)
 		var rh_rect := Rect2(-g_size.x * 0.06 + rh_ox, -map_h * 0.05 + rh_oy, g_size.x * 1.12, map_h * 1.10)
-		g.draw_texture_rect(_vista_ring_tex, rh_rect, false, vista_mod)
+		canvas.draw_texture_rect(_vista_ring_tex, rh_rect, false, vista_mod)
 
 	if _planet_tex != null:
 		var p_anchor: Vector2 = _spec.get("planet_anchor", Vector2(0.18, 0.85)) as Vector2
@@ -165,7 +182,7 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.y * p_parallax, -max_shift_y, max_shift_y)
 		)
 		var p_rect := Rect2(p_center - Vector2(p_diam * 0.5, p_diam * 0.5), Vector2(p_diam, p_diam))
-		g.draw_texture_rect(_planet_tex, p_rect, false, vista_mod)
+		canvas.draw_texture_rect(_planet_tex, p_rect, false, vista_mod)
 
 	if _moon_tex != null:
 		var m_anchor: Vector2 = _spec.get("moon_anchor", Vector2(0.32, 0.24)) as Vector2
@@ -175,7 +192,7 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.x * m_parallax, -g_size.x * 0.20, g_size.x * 0.20),
 			clampf(-mid_world.y * m_parallax, -map_h * 0.20, map_h * 0.20)
 		)
-		g.draw_texture_rect(_moon_tex, Rect2(m_center - Vector2(m_diam * 0.5, m_diam * 0.5), Vector2(m_diam, m_diam)), false, vista_mod)
+		canvas.draw_texture_rect(_moon_tex, Rect2(m_center - Vector2(m_diam * 0.5, m_diam * 0.5), Vector2(m_diam, m_diam)), false, vista_mod)
 	if _moon2_tex != null:
 		var m2_anchor: Vector2 = _spec.get("moon2_anchor", Vector2(0.68, 0.72)) as Vector2
 		var m2_diam: float = min_dim * float(_spec.get("moon2_diam_frac", 0.048))
@@ -184,24 +201,23 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.x * m2_parallax, -g_size.x * 0.22, g_size.x * 0.22),
 			clampf(-mid_world.y * m2_parallax, -map_h * 0.22, map_h * 0.22)
 		)
-		g.draw_texture_rect(_moon2_tex, Rect2(m2_center - Vector2(m2_diam * 0.5, m2_diam * 0.5), Vector2(m2_diam, m2_diam)), false, vista_mod)
+		canvas.draw_texture_rect(_moon2_tex, Rect2(m2_center - Vector2(m2_diam * 0.5, m2_diam * 0.5), Vector2(m2_diam, m2_diam)), false, vista_mod)
 
 	# 6b. Subtle distant orbital traffic corridor & station beacons in close-orbit inhabited systems
 	if not _ambient_traffic.is_empty():
-		_draw_ambient_traffic(g, g_size, map_h, mid_world, bi_mult)
+		_draw_ambient_traffic(canvas, g_size, map_h, mid_world, bi_mult, gt_d)
 
 	# 7. Subtle background parallax asteroid belt depth (suppressing blurry near-layer wash)
 	if _asteroid_far_tex != null:
-		_draw_tiled_layer(g, _asteroid_far_tex, g_size.x, map_h, mid_world * 0.12, Color(1.0, 1.0, 1.0, clampf(0.45 * bi_mult, 0.22, 0.62)))
+		_draw_tiled_layer(canvas, _asteroid_far_tex, g_size.x, map_h, mid_world * 0.12, Color(1.0, 1.0, 1.0, clampf(0.45 * bi_mult, 0.22, 0.62)))
 	if _asteroid_tex != null:
-		_draw_tiled_layer(g, _asteroid_tex, g_size.x, map_h, mid_world * 0.24, Color(1.0, 1.0, 1.0, clampf(0.38 * bi_mult, 0.18, 0.55)))
+		_draw_tiled_layer(canvas, _asteroid_tex, g_size.x, map_h, mid_world * 0.24, Color(1.0, 1.0, 1.0, clampf(0.38 * bi_mult, 0.18, 0.55)))
 
 	# 8. Near hero star layer (crisp foreground parallax stars with subtle diffraction)
-	_draw_tiled_layer(g, _star_near_tex, g_size.x, map_h, mid_world * 0.64)
+	_draw_tiled_layer(canvas, _star_near_tex, g_size.x, map_h, mid_world * 0.64)
 
 	# 9. Build 399 (Packet 06): Subtle foreground drifting parallax space dust motes (1.15x-1.35x parallax)
 	if not _dust_motes.is_empty():
-		var gt_d: float = float(g.game_time)
 		var dust_a_scale: float = clampf(bi_mult, 0.45, 1.25)
 		for mote_v in _dust_motes:
 			var mote: Dictionary = mote_v as Dictionary
@@ -210,7 +226,7 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			var mx: float = fposmod(float(mote["x"]) * g_size.x - mid_world.x * dep * 0.85 + dv.x * gt_d, g_size.x)
 			var my: float = fposmod(float(mote["y"]) * map_h - mid_world.y * dep * 0.85 + dv.y * gt_d, map_h)
 			var mc: Color = Color(0.95, 0.88, 0.74) if bool(mote["warm"]) else Color(0.68, 0.86, 1.0)
-			g.draw_circle(Vector2(mx, my), float(mote["r"]), Color(mc.r, mc.g, mc.b, float(mote["alpha"]) * dust_a_scale))
+			canvas.draw_circle(Vector2(mx, my), float(mote["r"]), Color(mc.r, mc.g, mc.b, float(mote["alpha"]) * dust_a_scale))
 
 
 func _compute_context_key(g: Control) -> String:
@@ -303,11 +319,13 @@ func _poll_pending_bake(g: Control) -> void:
 	}
 	_apply_cached_bundle(bundle)
 	_store_cached_bundle(done_key, bundle)
+	_bake_gen += 1
 	if is_instance_valid(g):
 		g.queue_redraw()
 
 
 func _rebuild_for_context(g: Control) -> void:
+	_bake_gen += 1
 	_spec = _classify_context(g)
 	var seed_val: int = int(_spec.get("seed", 1905))
 
@@ -428,8 +446,7 @@ func _build_ambient_traffic(seed_val: int) -> void:
 		})
 
 
-func _draw_ambient_traffic(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, bi_mult: float) -> void:
-	var t_s: float = float(g.get("game_time")) if g != null and g.get("game_time") != null else 0.0
+func _draw_ambient_traffic(canvas: CanvasItem, g_size: Vector2, map_h: float, mid_world: Vector2, bi_mult: float, t_s: float) -> void:
 	var alpha_cap: float = clampf(0.28 * bi_mult, 0.12, 0.36)
 	var par_x: float = clampf(-mid_world.x * 0.04, -g_size.x * 0.08, g_size.x * 0.08)
 	var par_y: float = clampf(-mid_world.y * 0.04, -map_h * 0.08, map_h * 0.08)
@@ -487,22 +504,22 @@ func _draw_ambient_traffic(g: Control, g_size: Vector2, map_h: float, mid_world:
 				])
 			# Soft ion engine plume trail behind stern
 			var stern_p: Vector2 = p - fwd * (hl * 0.78)
-			g.draw_line(stern_p, stern_p - fwd * (8.5 * sc), Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.55), maxf(1.2, 1.8 * sc), true)
-			g.draw_colored_polygon(pts, body_col)
+			canvas.draw_line(stern_p, stern_p - fwd * (8.5 * sc), Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.55), maxf(1.2, 1.8 * sc), true)
+			canvas.draw_colored_polygon(pts, body_col)
 			var loop_pts: PackedVector2Array = pts.duplicate()
 			loop_pts.append(pts[0])
-			g.draw_polyline(loop_pts, rim_col, 1.0, true)
+			canvas.draw_polyline(loop_pts, rim_col, 1.0, true)
 			# Tiny bow nav/cockpit glint and stern thruster core
-			g.draw_circle(p + fwd * (hl * 0.65), maxf(0.9, 1.1 * sc), Color(0.92, 0.97, 1.0, alpha_cap * 0.90))
-			g.draw_circle(stern_p, maxf(1.1, 1.3 * sc), Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.95))
+			canvas.draw_circle(p + fwd * (hl * 0.65), maxf(0.9, 1.1 * sc), Color(0.92, 0.97, 1.0, alpha_cap * 0.90))
+			canvas.draw_circle(stern_p, maxf(1.1, 1.3 * sc), Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.95))
 		else:
 			var bx: float = float(item["x0"]) * g_size.x + par_x
 			var by: float = float(item["y0"]) * map_h + par_y
 			var pulse: float = pow(0.5 + 0.5 * sin(t_s * (TAU / float(item["period"])) + float(item["phase"])), 4.0)
 			if pulse > 0.12:
 				var ba: float = alpha_cap * pulse * 0.75
-				g.draw_circle(Vector2(bx, by), 2.8, Color(0.45, 0.85, 1.0, ba * 0.45))
-				g.draw_circle(Vector2(bx, by), 1.2, Color(0.85, 0.96, 1.0, ba))
+				canvas.draw_circle(Vector2(bx, by), 2.8, Color(0.45, 0.85, 1.0, ba * 0.45))
+				canvas.draw_circle(Vector2(bx, by), 1.2, Color(0.85, 0.96, 1.0, ba))
 
 
 func _classify_context(g: Control) -> Dictionary:
@@ -1678,15 +1695,15 @@ func _alpha_over(src: Color, dst: Color) -> Color:
 	)
 
 
-func _draw_tiled_layer(g: Control, tex: ImageTexture, w: float, h: float, scroll: Vector2, modulate_col: Color = Color.WHITE) -> void:
+func _draw_tiled_layer(canvas: CanvasItem, tex: ImageTexture, w: float, h: float, scroll: Vector2, modulate_col: Color = Color.WHITE) -> void:
 	if tex == null or w <= 1.0 or h <= 1.0:
 		return
 	var ox: float = fposmod(-scroll.x, w)
 	var oy: float = fposmod(-scroll.y, h)
-	g.draw_texture_rect(tex, Rect2(ox - w, oy - h, w, h), false, modulate_col)
-	g.draw_texture_rect(tex, Rect2(ox, oy - h, w, h), false, modulate_col)
-	g.draw_texture_rect(tex, Rect2(ox - w, oy, w, h), false, modulate_col)
-	g.draw_texture_rect(tex, Rect2(ox, oy, w, h), false, modulate_col)
+	canvas.draw_texture_rect(tex, Rect2(ox - w, oy - h, w, h), false, modulate_col)
+	canvas.draw_texture_rect(tex, Rect2(ox, oy - h, w, h), false, modulate_col)
+	canvas.draw_texture_rect(tex, Rect2(ox - w, oy, w, h), false, modulate_col)
+	canvas.draw_texture_rect(tex, Rect2(ox, oy, w, h), false, modulate_col)
 
 
 static func _map_orrery_planet_style(ptype: String, ringed: bool) -> String:

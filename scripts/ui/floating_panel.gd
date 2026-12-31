@@ -47,6 +47,7 @@ var _last_layout_size := Vector2(-1.0, -1.0)
 var _last_layout_min := false
 var _last_layout_lock := false
 var _last_layout_th := -1.0
+var _fit_poll_accum: int = 0
 
 
 func _title_h() -> float:
@@ -240,6 +241,10 @@ func _process(_delta: float) -> void:
 	if minimized:
 		want.y = th
 	elif not user_sized:
+		if not need_fit:
+			_fit_poll_accum = (_fit_poll_accum + 1) % 6
+			if _fit_poll_accum != 0:
+				return
 		var c := _content_size()
 		want.x = maxf(default_w, c.x + 4.0)
 		want.y = minf(th + c.y + 4.0, max_auto_h)
