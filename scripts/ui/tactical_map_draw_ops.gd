@@ -215,7 +215,7 @@ func draw_map() -> void:
 			if g.vector_vfx.vignette_canvas != null:
 				g.vector_vfx.vignette_canvas.visible = false
 			if g.vector_vfx.nebula_canvas != null:
-				g.vector_vfx.nebula_canvas.visible = false
+				g.vector_vfx.set_nebula_visible(false)
 			if g.vector_vfx.ship_sprite_layer != null:
 				g.vector_vfx.ship_sprite_layer.visible = false
 			if g.vector_vfx.ship_3d_layer != null:
@@ -238,7 +238,7 @@ func draw_map() -> void:
 			if g.vector_vfx.vignette_canvas != null:
 				g.vector_vfx.vignette_canvas.visible = false
 			if g.vector_vfx.nebula_canvas != null:
-				g.vector_vfx.nebula_canvas.visible = false
+				g.vector_vfx.set_nebula_visible(false)
 	var bd_spec: Dictionary = _backdrop.get_spec() if _backdrop != null else {}
 	var l_dir: Vector2 = _backdrop.get_light_dir() if _backdrop != null else Vector2(0.75, -0.55).normalized()
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null:
@@ -292,7 +292,7 @@ func draw_map() -> void:
 			if g.vector_vfx.shockwave_canvas != null:
 				g.vector_vfx.shockwave_canvas.visible = false
 			if g.vector_vfx.nebula_canvas != null:
-				g.vector_vfx.nebula_canvas.visible = false
+				g.vector_vfx.set_nebula_visible(false)
 			if g.vector_vfx.ship_3d_layer != null:
 				g.vector_vfx.ship_3d_layer.clear_all()
 		if g.titanic_vfx_layer != null:

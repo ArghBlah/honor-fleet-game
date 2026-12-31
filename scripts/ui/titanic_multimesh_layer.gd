@@ -370,18 +370,32 @@ func add_fireball(
 func commit_frame() -> void:
 	if _smoke_mm != null:
 		_smoke_mm.visible_instance_count = _smoke_count
+	if smoke_mm_node != null:
+		smoke_mm_node.visible = _smoke_count > 0
 	if _impeller_mm != null:
 		_impeller_mm.visible_instance_count = _impeller_count
+	if impeller_mm_node != null:
+		impeller_mm_node.visible = _impeller_count > 0
 	if _wedge_mm != null:
 		_wedge_mm.visible_instance_count = _wedge_count
+	if wedge_mm_node != null:
+		wedge_mm_node.visible = _wedge_count > 0
 	if _salvo_mm != null:
 		_salvo_mm.visible_instance_count = _salvo_count
+	if salvo_mm_node != null:
+		salvo_mm_node.visible = _salvo_count > 0
 	if _missile_mm != null:
 		_missile_mm.visible_instance_count = _missile_count
+	if missile_mm_node != null:
+		missile_mm_node.visible = _missile_count > 0
 	if _sidewall_mm != null:
 		_sidewall_mm.visible_instance_count = _sidewall_count
+	if sidewall_mm_node != null:
+		sidewall_mm_node.visible = _sidewall_count > 0
 	if _fireball_mm != null:
 		_fireball_mm.visible_instance_count = _fireball_count
+	if fireball_mm_node != null:
+		fireball_mm_node.visible = _fireball_count > 0
 
 
 func clear_all() -> void:

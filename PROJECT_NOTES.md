@@ -5,7 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 402 (**Build 402 [Antigravity]: Diffused 4X Spiral Galaxy Backdrop & Paused Mid-Battle UI Responsiveness Fix**; `BUILD_LABEL` in `scripts/playtest.gd` reads `402`).
+- Latest build: 403 (**Build 403 [Antigravity]: 4K GPU Frame-Time Overhaul & Instant Paused Battle UI Responsiveness**; `BUILD_LABEL` in `scripts/playtest.gd` reads `403`).
+
+### Build 403 — 4K GPU Frame-Time Overhaul & Instant Paused Battle UI Responsiveness (`[Antigravity]`)
+- **Cached Half-Res Nebula `SubViewport`, Baked Vignette & Optimized 4K Bloom (`vector_vfx.gd`, `tactical_map_draw_ops.gd`, `titanic_multimesh_layer.gd`):** Forensic `3840×2160 @ 75 Hz` profiling showed full-screen 4K `space_nebula_backdrop.gdshader` + 5-mip HDR glow saturating the Apple M3 GPU (`gpu_ms = 17.71 ms`, above the `13.33 ms` VSync budget, spiking to `27.22 ms` in `state == "pause"`). Moved `SpaceNebulaBackdrop` into a dirty-checked half-res `SubViewport` (`UPDATE_DISABLED` when paused — **`0.00 ms` GPU cost**); baked `TacticalVignetteOverlay` into a `128×128` `ImageTexture`; dropped `glow_bloom` (`0.06 → 0.0`) and mips `0/4` while lifting mips `1–3` for crisper HDR beams; and hid empty `TitanicMultiMeshLayer` nodes. Cut 4K paused GPU `17.71 → 9.68 ms`, unpaused GPU `17.89 → 9.47 ms`, `PAUSED_STATE_PAUSE` GPU `27.22 → 10.64 ms`, and draw calls `1105 → 933`.
+- **Instant Dropdowns, Tighter Drawer Tween & Cached Ambient Writes (`tactical_hud_ops.gd`, `tactical_audio.gd`):** Configured tactical `OptionButton`s with `ACTION_MODE_BUTTON_PRESS` and `FOCUS_NONE` for zero-delay open on mouse-down, tightened drawer slide-in from `0.12s / +18 px` to `0.07s / +10 px`, and cached `sync_ambient()` player volume/pitch writes (`POINT DEF` click `21.12 ms / 0 frames`, `CM` dropdown open `6.97 ms / 0 frames`, `CM heavy` select `6.93 ms / 0 frames`).
 
 ### Build 402 — Diffused 4X Spiral Galaxy Backdrop & Paused Mid-Battle UI Responsiveness Fix (`[Antigravity]`)
 - **Diffused 4X Galaxy Backdrop (`shaders/galaxy_backdrop.gdshader`):** Softened and widened the barred-spiral galaxy wash (core falloff `11.5 → 2.1`, arm exponent `2.2 → 1.35`, broadened envelope, `core_warm` lowered `0.26 → 0.085`, dust-lane carving softened `0.56 → 0.36`, linear ceiling lowered `0.36 → 0.16`) so star nodes, neutral labels, hyper-lanes, and empire borders dominate cleanly.

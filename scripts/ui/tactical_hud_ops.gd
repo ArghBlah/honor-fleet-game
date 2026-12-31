@@ -185,6 +185,8 @@ func _style_cmd(btn: Button, icon_name: String, color: Color) -> void:
 
 
 func _style_option(opt: OptionButton, color: Color) -> void:
+	opt.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	opt.focus_mode = Control.FOCUS_NONE
 	opt.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
 	opt.add_theme_constant_override("h_separation", 5)
 	opt.get_popup().add_theme_constant_override("icon_max_width", CMD_ICON_PX)
@@ -2369,11 +2371,11 @@ func open_orders_drawer(key: String) -> void:
 			_drawer_tween.kill()
 		g.orders_drawer_panel.modulate.a = 0.0
 		var target_pos_d: Vector2 = g.orders_drawer_panel.position
-		g.orders_drawer_panel.position = target_pos_d + Vector2(18.0, 0.0)
+		g.orders_drawer_panel.position = target_pos_d + Vector2(10.0, 0.0)
 		_drawer_tween = g.create_tween()
 		_drawer_tween.set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		_drawer_tween.tween_property(g.orders_drawer_panel, "modulate:a", 1.0, 0.12)
-		_drawer_tween.tween_property(g.orders_drawer_panel, "position", target_pos_d, 0.12)
+		_drawer_tween.tween_property(g.orders_drawer_panel, "modulate:a", 1.0, 0.07)
+		_drawer_tween.tween_property(g.orders_drawer_panel, "position", target_pos_d, 0.07)
 	_sync_order_tile_styles()
 
 

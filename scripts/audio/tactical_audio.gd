@@ -216,6 +216,8 @@ var _applied_lpf_blend: float = -1.0
 var _applied_music_db: float = -999.0
 var _applied_wpn_db: float = -999.0
 var _applied_amb_db: float = -999.0
+var _applied_amb_player_db: float = -999.0
+var _applied_amb_player_pitch: float = -1.0
 
 
 static func priority_of(kind: String) -> int:
@@ -340,6 +342,8 @@ func setup() -> void:
 	_applied_music_db = -999.0
 	_applied_wpn_db = -999.0
 	_applied_amb_db = -999.0
+	_applied_amb_player_db = -999.0
+	_applied_amb_player_pitch = -1.0
 	sync_volumes_from_settings()
 	if g == null:
 		return
@@ -502,8 +506,14 @@ func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0,
 	if should_play or _ambient_fade > 0.01:
 		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if in_battle else 0.085
 		var eff_gain: float = maxf(0.001, amb_gain * maxf(eff_sfx, 0.001) * _ambient_fade)
-		ambient_player.volume_db = linear_to_db(clampf(eff_gain, 0.001, 0.28))
-		ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity) if in_battle else 0.965
+		var target_amb_db: float = linear_to_db(clampf(eff_gain, 0.001, 0.28))
+		var target_amb_pitch: float = lerpf(0.985, 1.045, _ambient_intensity) if in_battle else 0.965
+		if absf(target_amb_db - _applied_amb_player_db) >= 0.08:
+			_applied_amb_player_db = target_amb_db
+			ambient_player.volume_db = target_amb_db
+		if absf(target_amb_pitch - _applied_amb_player_pitch) >= 0.005:
+			_applied_amb_player_pitch = target_amb_pitch
+			ambient_player.pitch_scale = target_amb_pitch
 		if should_play and not ambient_player.playing:
 			ambient_player.play()
 	elif ambient_player.playing:
@@ -596,6 +606,8 @@ func stop_all() -> void:
 	_applied_music_db = -999.0
 	_applied_wpn_db = -999.0
 	_applied_amb_db = -999.0
+	_applied_amb_player_db = -999.0
+	_applied_amb_player_pitch = -1.0
 	if ambient_player != null and ambient_player.playing:
 		ambient_player.stop()
 	if chatter_bg_player != null and chatter_bg_player.playing:

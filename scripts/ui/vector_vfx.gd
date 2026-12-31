@@ -43,9 +43,11 @@ class ShockwaveCanvas:
 class VignetteCanvas:
 	extends Node2D
 	var vp_size := Vector2(1920.0, 1080.0)
+	var vignette_tex: Texture2D = null
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
+		if vignette_tex != null:
+			draw_texture_rect(vignette_tex, Rect2(Vector2.ZERO, vp_size), false)
 
 
 class NebulaBackdropCanvas:
@@ -73,11 +75,15 @@ var neon_canvas: NeonCanvas
 var back_buffer_copy: BackBufferCopy
 var shockwave_canvas: ShockwaveCanvas
 var vignette_canvas: VignetteCanvas
+var nebula_vp: SubViewport = null
+var nebula_sprite: Sprite2D = null
 var nebula_canvas: NebulaBackdropCanvas
 var label_overlay_canvas: LabelOverlayCanvas
 var shockwave_mat: ShaderMaterial
 var vignette_mat: ShaderMaterial
+var vignette_tex: ImageTexture = null
 var nebula_mat: ShaderMaterial
+var _last_neb_vp_size := Vector2i.ZERO
 var breakup_vfx: ShipBreakupVfxType = ShipBreakupVfxType.new()
 var bloom_enabled := true
 var warp_grid_enabled := true
@@ -164,8 +170,7 @@ func reset() -> void:
 		shockwave_canvas.visible = false
 	if vignette_canvas != null:
 		vignette_canvas.visible = false
-	if nebula_canvas != null:
-		nebula_canvas.visible = false
+	set_nebula_visible(false)
 	if label_overlay_canvas != null:
 		label_overlay_canvas.queue_redraw()
 
@@ -184,11 +189,37 @@ func shutdown() -> void:
 		label_overlay_canvas.host_ctrl = null
 	shockwave_mat = null
 	vignette_mat = null
+	vignette_tex = null
 	nebula_mat = null
+	nebula_sprite = null
+	nebula_vp = null
+	_last_neb_vp_size = Vector2i.ZERO
 	_last_nebula_sig = ""
 	_last_vignette_size = Vector2.ZERO
 	_last_neon_sig = ""
 	g = null
+
+
+static func _build_vignette_texture() -> ImageTexture:
+	const SZ := 128
+	var img: Image = Image.create_empty(SZ, SZ, false, Image.FORMAT_RGBA8)
+	var inv_max: float = 1.0 / float(SZ - 1)
+	for py in range(SZ):
+		var vy: float = float(py) * inv_max * 2.0 - 1.0
+		for px in range(SZ):
+			var vx: float = (float(px) * inv_max * 2.0 - 1.0) * 1.15
+			var d: float = sqrt(vx * vx + vy * vy)
+			var t: float = clampf((d - 0.68) / (1.48 - 0.68), 0.0, 1.0)
+			var vig: float = t * t * (3.0 - 2.0 * t)
+			img.set_pixel(px, py, Color(0.012, 0.022, 0.042, vig * 0.26))
+	return ImageTexture.create_from_image(img)
+
+
+func set_nebula_visible(on: bool) -> void:
+	if nebula_sprite != null:
+		nebula_sprite.visible = on
+	if not on and nebula_vp != null:
+		nebula_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
 # ---------- GPU HDR 2D Bloom & Additive Neon Layer Setup ----------
@@ -212,14 +243,14 @@ func setup_gpu_bloom() -> void:
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 		env.glow_hdr_threshold = 1.12
 		env.glow_hdr_scale = 1.5
-		env.glow_intensity = 0.48
-		env.glow_strength = 0.80
-		env.glow_bloom = 0.06
-		env.set_glow_level(0, 0.25)
-		env.set_glow_level(1, 0.55)
-		env.set_glow_level(2, 0.80)
+		env.glow_intensity = 0.56
+		env.glow_strength = 0.88
+		env.glow_bloom = 0.0
+		env.set_glow_level(0, 0.0)
+		env.set_glow_level(1, 0.60)
+		env.set_glow_level(2, 0.85)
 		env.set_glow_level(3, 0.45)
-		env.set_glow_level(4, 0.20)
+		env.set_glow_level(4, 0.0)
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.02
 		env.adjustment_contrast = 1.06
@@ -258,42 +289,50 @@ func setup_gpu_bloom() -> void:
 	if vignette_canvas == null:
 		vignette_canvas = VignetteCanvas.new()
 		vignette_canvas.name = "TacticalVignetteOverlay"
-		var vsh := Shader.new()
-		vsh.code = """
-shader_type canvas_item;
-render_mode unshaded, blend_mix;
-
-void fragment() {
-	vec2 uv = UV * 2.0 - vec2(1.0);
-	uv.x *= 1.15;
-	float d = length(uv);
-	float vig = smoothstep(0.68, 1.48, d);
-	COLOR = vec4(0.012, 0.022, 0.042, vig * 0.26);
-}
-"""
-		vignette_mat = ShaderMaterial.new()
-		vignette_mat.shader = vsh
-		vignette_canvas.material = vignette_mat
+		vignette_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		if vignette_tex == null:
+			vignette_tex = _build_vignette_texture()
+		vignette_canvas.vignette_tex = vignette_tex
 		vignette_canvas.visible = false
 		g.add_child(vignette_canvas)
+	if nebula_vp == null:
+		nebula_vp = SubViewport.new()
+		nebula_vp.name = "SpaceNebulaSubViewport"
+		nebula_vp.transparent_bg = false
+		nebula_vp.use_hdr_2d = false
+		nebula_vp.msaa_2d = Viewport.MSAA_DISABLED
+		nebula_vp.handle_input_locally = false
+		nebula_vp.gui_disable_input = true
+		nebula_vp.size = Vector2i(960, 540)
+		nebula_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		g.add_child(nebula_vp)
 	if nebula_canvas == null:
 		nebula_canvas = NebulaBackdropCanvas.new()
 		nebula_canvas.name = "SpaceNebulaBackdrop"
-		nebula_canvas.show_behind_parent = true
-		nebula_canvas.z_index = -10
+		nebula_canvas.vp_size = Vector2(960.0, 540.0)
 		nebula_mat = ShaderMaterial.new()
 		nebula_mat.shader = SPACE_NEBULA_SHADER
 		nebula_canvas.material = nebula_mat
-		nebula_canvas.visible = false
-		g.add_child(nebula_canvas)
+		nebula_vp.add_child(nebula_canvas)
+	if nebula_sprite == null:
+		nebula_sprite = Sprite2D.new()
+		nebula_sprite.name = "SpaceNebulaComposite"
+		nebula_sprite.centered = false
+		nebula_sprite.position = Vector2.ZERO
+		nebula_sprite.texture = nebula_vp.get_texture()
+		nebula_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		nebula_sprite.show_behind_parent = true
+		nebula_sprite.z_index = -10
+		nebula_sprite.visible = false
+		g.add_child(nebula_sprite)
 	if label_overlay_canvas == null:
 		label_overlay_canvas = LabelOverlayCanvas.new()
 		label_overlay_canvas.name = "TacticalLabelOverlay"
 		label_overlay_canvas.host_ctrl = g
 		g.add_child(label_overlay_canvas)
 	# Deterministic z-order strictly behind all HUD Controls:
-	# 0: nebula_canvas (z=-10, behind playtest._draw) | 1: ship_sprite_layer | 2: ship_3d_layer | 3: titanic_vfx_layer | 4: neon_canvas | 5: BackBufferCopy | 6: ShockwaveOverlay | 7: VignetteOverlay | 8: LabelOverlayCanvas
-	g.move_child(nebula_canvas, 0)
+	# 0: nebula_sprite (z=-10, behind playtest._draw) | 1: ship_sprite_layer | 2: ship_3d_layer | 3: titanic_vfx_layer | 4: neon_canvas | 5: BackBufferCopy | 6: ShockwaveOverlay | 7: VignetteOverlay | 8: LabelOverlayCanvas
+	g.move_child(nebula_sprite, 0)
 	g.move_child(ship_sprite_layer, 1)
 	g.move_child(ship_3d_layer, 2)
 	var next_idx: int = 3
@@ -373,8 +412,8 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 				_last_vignette_size = vp_sz_v
 				vignette_canvas.vp_size = vp_sz_v
 				vignette_canvas.queue_redraw()
-	if nebula_canvas != null:
-		nebula_canvas.visible = show_battle_vfx
+	if nebula_sprite != null:
+		set_nebula_visible(show_battle_vfx)
 	if label_overlay_canvas != null:
 		label_overlay_canvas.visible = show_battle_vfx
 		if label_overlay_canvas.visible:
@@ -382,9 +421,12 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 
 
 func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2, sim_time: float, intensity: float) -> void:
-	if nebula_canvas == null or nebula_mat == null:
+	if nebula_vp == null or nebula_canvas == null or nebula_sprite == null or nebula_mat == null:
 		return
 	var sz := Vector2(maxf(64.0, vp_size.x), maxf(64.0, vp_size.y))
+	var target_vp := Vector2i(clampi(roundi(sz.x * 0.5), 480, 960), clampi(roundi(sz.y * 0.5), 270, 540))
+	nebula_sprite.visible = true
+	nebula_sprite.scale = Vector2(sz.x / float(target_vp.x), sz.y / float(target_vp.y))
 	var seed_f: float = float(absi(int(spec.get("seed", 1905))) % 10000)
 	var void_col: Color = spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
 	var neb_a: Color = spec.get("neb_col_a", Color(0.09, 0.22, 0.34, 1.0)) as Color
@@ -394,8 +436,8 @@ func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2
 	var clamped_int: float = clampf(intensity, 0.45, 1.35)
 	var cam_off := Vector2(mid_world.x * 0.00055, mid_world.y * 0.00055)
 	var neb_sig: String = "%dx%d|%.0f|%.3f|%.3f|%.4f,%.4f|%.3f|%s|%s|%s|%s" % [
-		roundi(sz.x),
-		roundi(sz.y),
+		target_vp.x,
+		target_vp.y,
 		seed_f,
 		clamped_int,
 		sim_time,
@@ -407,11 +449,15 @@ func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2
 		neb_b.to_html(false),
 		neb_band.to_html(false),
 	]
-	if nebula_canvas.visible and neb_sig == _last_nebula_sig:
+	if neb_sig == _last_nebula_sig and target_vp == _last_neb_vp_size:
+		nebula_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	_last_nebula_sig = neb_sig
-	nebula_canvas.vp_size = sz
-	nebula_canvas.visible = true
+	if target_vp != _last_neb_vp_size:
+		_last_neb_vp_size = target_vp
+		nebula_vp.size = target_vp
+	var target_vp_f := Vector2(target_vp)
+	nebula_canvas.vp_size = target_vp_f
 	nebula_mat.set_shader_parameter("u_void_col", void_col)
 	nebula_mat.set_shader_parameter("u_neb_a", neb_a)
 	nebula_mat.set_shader_parameter("u_neb_b", neb_b)
@@ -422,10 +468,11 @@ func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2
 	nebula_mat.set_shader_parameter("u_sim_time", sim_time)
 	nebula_mat.set_shader_parameter("u_cam_offset", cam_off)
 	nebula_mat.set_shader_parameter("u_aspect", sz.x / sz.y)
-	nebula_mat.set_shader_parameter("u_vp_size", sz)
+	nebula_mat.set_shader_parameter("u_vp_size", target_vp_f)
 	nebula_mat.set_shader_parameter("u_band_slope", clampf(sin(seed_f * 0.17) * 0.42, -0.45, 0.45))
 	nebula_mat.set_shader_parameter("u_band_offset", 0.36 + fmod(seed_f * 0.037, 0.28))
 	nebula_canvas.queue_redraw()
+	nebula_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func has_wreck(ship_id: String) -> bool:
