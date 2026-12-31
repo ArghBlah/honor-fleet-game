@@ -9,10 +9,12 @@ const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const ShipSpriteLayerType = preload("res://scripts/ui/ship_sprite_layer.gd")
 const Ship3DLayerType = preload("res://scripts/ui/ship_3d_layer.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const StealthType = preload("res://scripts/combat/stealth.gd")
 const SHOCKWAVE_SHADER = preload("res://shaders/shockwave_overlay.gdshader")
+const SPACE_NEBULA_SHADER = preload("res://shaders/space_nebula_backdrop.gdshader")
 
 const MAX_BREACHES_PER_SHIP := 14
-const MAX_EMBERS := 420
+const MAX_EMBERS := 800
 const MAX_VENT_BODIES := 90
 const MAX_WRECK_CHUNKS := 80
 const MAX_WARP_WAVES := 16
@@ -46,6 +48,14 @@ class VignetteCanvas:
 		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
 
 
+class NebulaBackdropCanvas:
+	extends Node2D
+	var vp_size := Vector2(1920.0, 1080.0)
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
+
+
 class LabelOverlayCanvas:
 	extends Node2D
 	var host_ctrl: Control = null
@@ -63,9 +73,11 @@ var neon_canvas: NeonCanvas
 var back_buffer_copy: BackBufferCopy
 var shockwave_canvas: ShockwaveCanvas
 var vignette_canvas: VignetteCanvas
+var nebula_canvas: NebulaBackdropCanvas
 var label_overlay_canvas: LabelOverlayCanvas
 var shockwave_mat: ShaderMaterial
 var vignette_mat: ShaderMaterial
+var nebula_mat: ShaderMaterial
 var breakup_vfx: ShipBreakupVfxType = ShipBreakupVfxType.new()
 var bloom_enabled := true
 var warp_grid_enabled := true
@@ -146,6 +158,8 @@ func reset() -> void:
 		shockwave_canvas.visible = false
 	if vignette_canvas != null:
 		vignette_canvas.visible = false
+	if nebula_canvas != null:
+		nebula_canvas.visible = false
 	if label_overlay_canvas != null:
 		label_overlay_canvas.queue_redraw()
 
@@ -164,6 +178,7 @@ func shutdown() -> void:
 		label_overlay_canvas.host_ctrl = null
 	shockwave_mat = null
 	vignette_mat = null
+	nebula_mat = null
 	g = null
 
 
@@ -252,16 +267,27 @@ void fragment() {
 		vignette_canvas.material = vignette_mat
 		vignette_canvas.visible = false
 		g.add_child(vignette_canvas)
+	if nebula_canvas == null:
+		nebula_canvas = NebulaBackdropCanvas.new()
+		nebula_canvas.name = "SpaceNebulaBackdrop"
+		nebula_canvas.show_behind_parent = true
+		nebula_canvas.z_index = -10
+		nebula_mat = ShaderMaterial.new()
+		nebula_mat.shader = SPACE_NEBULA_SHADER
+		nebula_canvas.material = nebula_mat
+		nebula_canvas.visible = false
+		g.add_child(nebula_canvas)
 	if label_overlay_canvas == null:
 		label_overlay_canvas = LabelOverlayCanvas.new()
 		label_overlay_canvas.name = "TacticalLabelOverlay"
 		label_overlay_canvas.host_ctrl = g
 		g.add_child(label_overlay_canvas)
-	# Deterministic z-order strictly behind all HUD Controls (all z_index = 0):
-	# 0: ship_sprite_layer | 1: ship_3d_layer | 2: titanic_vfx_layer | 3: neon_canvas | 4: BackBufferCopy | 5: ShockwaveOverlay | 6: VignetteOverlay | 7: LabelOverlayCanvas
-	g.move_child(ship_sprite_layer, 0)
-	g.move_child(ship_3d_layer, 1)
-	var next_idx: int = 2
+	# Deterministic z-order strictly behind all HUD Controls:
+	# 0: nebula_canvas (z=-10, behind playtest._draw) | 1: ship_sprite_layer | 2: ship_3d_layer | 3: titanic_vfx_layer | 4: neon_canvas | 5: BackBufferCopy | 6: ShockwaveOverlay | 7: VignetteOverlay | 8: LabelOverlayCanvas
+	g.move_child(nebula_canvas, 0)
+	g.move_child(ship_sprite_layer, 1)
+	g.move_child(ship_3d_layer, 2)
+	var next_idx: int = 3
 	if g.titanic_vfx_layer != null and g.titanic_vfx_layer.get_parent() == g:
 		g.move_child(g.titanic_vfx_layer, next_idx)
 		next_idx += 1
@@ -311,10 +337,35 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 		if vignette_canvas.visible:
 			vignette_canvas.vp_size = g.size
 			vignette_canvas.queue_redraw()
+	if nebula_canvas != null:
+		nebula_canvas.visible = show_battle_vfx
 	if label_overlay_canvas != null:
 		label_overlay_canvas.visible = show_battle_vfx
 		if label_overlay_canvas.visible:
 			label_overlay_canvas.queue_redraw()
+
+
+func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2, sim_time: float, intensity: float) -> void:
+	if nebula_canvas == null or nebula_mat == null:
+		return
+	var sz := Vector2(maxf(64.0, vp_size.x), maxf(64.0, vp_size.y))
+	nebula_canvas.vp_size = sz
+	nebula_canvas.visible = true
+	var seed_f: float = float(absi(int(spec.get("seed", 1905))) % 10000)
+	nebula_mat.set_shader_parameter("u_void_col", spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color)
+	nebula_mat.set_shader_parameter("u_neb_a", spec.get("neb_col_a", Color(0.09, 0.22, 0.34, 1.0)) as Color)
+	nebula_mat.set_shader_parameter("u_neb_b", spec.get("neb_col_b", Color(0.24, 0.16, 0.30, 1.0)) as Color)
+	nebula_mat.set_shader_parameter("u_neb_band", spec.get("neb_col_band", Color(0.32, 0.28, 0.24, 1.0)) as Color)
+	nebula_mat.set_shader_parameter("u_neb_strength", float(spec.get("neb_strength", 0.48)))
+	nebula_mat.set_shader_parameter("u_intensity", clampf(intensity, 0.45, 1.35))
+	nebula_mat.set_shader_parameter("u_seed", seed_f)
+	nebula_mat.set_shader_parameter("u_sim_time", sim_time)
+	nebula_mat.set_shader_parameter("u_cam_offset", Vector2(mid_world.x * 0.00055, mid_world.y * 0.00055))
+	nebula_mat.set_shader_parameter("u_aspect", sz.x / sz.y)
+	nebula_mat.set_shader_parameter("u_vp_size", sz)
+	nebula_mat.set_shader_parameter("u_band_slope", clampf(sin(seed_f * 0.17) * 0.42, -0.45, 0.45))
+	nebula_mat.set_shader_parameter("u_band_offset", 0.36 + fmod(seed_f * 0.037, 0.28))
+	nebula_canvas.queue_redraw()
 
 
 func has_wreck(ship_id: String) -> bool:
@@ -1235,44 +1286,167 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	if GameSettingsType.reduce_flashes():
 		hdr_boost = minf(hdr_boost, 1.05)
 
-	# A. Additive HDR Beams & Muzzle Flares (batched into 2 draw_multiline_colors calls)
+	# 0. Homeworld Tapered HDR Stern Engine Contrails (drawn beneath beams/flares)
+	_draw_hdr_ship_contrails(canvas, mid_world, mid_screen, px, view, hdr_boost)
+
+	# A. Theatrical 3-Phase Flank-Anchored Beams (beam-perpendicular multi-barrel offsets)
 	var beam_halo_pts := PackedVector2Array()
 	var beam_halo_cols := PackedColorArray()
 	var beam_core_pts := PackedVector2Array()
 	var beam_core_cols := PackedColorArray()
+	var beam_punch_pts := PackedVector2Array()
+	var beam_punch_cols := PackedColorArray()
 	for effect in g.beam_effects:
 		var from_ship: Dictionary = effect["from"]
 		var to_ship: Dictionary = effect["to"]
 		var a: Vector2 = mid_screen + (Vector2(from_ship["pos"]) - mid_world) * px
-		var b: Vector2 = mid_screen + (Vector2(to_ship["pos"]) - mid_world) * px
-		if not view.intersects(Rect2(a, Vector2.ZERO).expand(b)):
+		var b_center: Vector2 = mid_screen + (Vector2(to_ship["pos"]) - mid_world) * px
+		if not view.intersects(Rect2(a, Vector2.ZERO).expand(b_center)):
 			continue
+		var dur_b: float = maxf(0.05, float(effect.get("duration", 0.45)))
+		var age_b: float = float(effect.get("age", 0.0))
+		var t_norm: float = clampf(age_b / dur_b, 0.0, 1.0)
 		var shooter_half: float = float(g._ship_screen_half_length(from_ship, px))
 		a = g._muzzle_screen(from_ship, Vector2(to_ship["pos"]), a, float(from_ship["facing"]), shooter_half, int(g._ship_tons(from_ship)))
-		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
+		# Anchor onto the struck flank/sidewall with subtle longitudinal hull-walk drift
+		var tgt_hl: float = float(g._ship_screen_half_length(to_ship, px))
+		var t_fwd: Vector2 = Vector2.from_angle(float(to_ship.get("facing", 0.0)))
+		var t_right := Vector2(-t_fwd.y, t_fwd.x)
+		var side_sign: float = 1.0 if (a - b_center).dot(t_right) >= 0.0 else -1.0
+		var walk_seed: float = float(absi(hash(str(from_ship.get("id", "")))) & 31)
+		var b: Vector2 = b_center + t_right * (side_sign * minf(tgt_hl * 0.34, 24.0)) + t_fwd * (sin(t_norm * 4.5 + walk_seed) * minf(tgt_hl * 0.24, 18.0))
+		var b_dir: Vector2 = (b - a).normalized() if a.distance_squared_to(b) > 1.0 else Vector2.RIGHT
+		var b_perp := Vector2(-b_dir.y, b_dir.x)
+		# 3-phase beam envelope: ignition punch -> sustained plasma lance -> cooling filament
+		var is_punch: bool = (age_b < 0.05)
+		var alpha: float = 1.0
+		var env_hdr: float = hdr_boost
+		if is_punch:
+			alpha = 1.0
+			env_hdr = hdr_boost * 1.15
+		elif age_b < 0.28:
+			var p2_t: float = clampf((age_b - 0.05) / 0.23, 0.0, 1.0)
+			alpha = lerpf(1.0, 0.84, p2_t)
+			env_hdr = hdr_boost * (0.86 + 0.10 * sin(age_b * 75.0))
+		else:
+			var p3_t: float = clampf((age_b - 0.28) / maxf(0.05, dur_b - 0.28), 0.0, 1.0)
+			alpha = (1.0 - p3_t) * 0.80
+			env_hdr = hdr_boost * lerpf(0.84, 0.42, p3_t)
 		var is_graser := bool(effect.get("graser", false))
 		var is_et: bool = bool(effect.get("energy_torpedo", false))
 		var is_gl: bool = bool(effect.get("grav_lance", false))
-		var core_col: Color = Color(2.15 * hdr_boost, 0.55 * hdr_boost, 2.35 * hdr_boost, alpha) if is_et else (Color(1.45 * hdr_boost, 2.25 * hdr_boost, 2.45 * hdr_boost, alpha) if is_gl else (Color(2.1 * hdr_boost, 1.85 * hdr_boost, 0.95 * hdr_boost, alpha) if is_graser else Color(0.75 * hdr_boost, 1.55 * hdr_boost, 2.2 * hdr_boost, alpha)))
-		var halo_col: Color = Color(1.45 * hdr_boost, 0.25 * hdr_boost, 1.85 * hdr_boost, 0.52 * alpha) if is_et else (Color(0.55 * hdr_boost, 1.65 * hdr_boost, 2.15 * hdr_boost, 0.52 * alpha) if is_gl else (Color(1.65 * hdr_boost, 0.95 * hdr_boost, 0.25 * hdr_boost, 0.48 * alpha) if is_graser else Color(0.22 * hdr_boost, 0.85 * hdr_boost, 1.65 * hdr_boost, 0.45 * alpha)))
-		for bi in range(mini(5, int(effect["count"]))):
-			var off := Vector2(0.0, float(bi - 2) * 2.0)
+		var core_col: Color = Color(1.65 * env_hdr, 0.46 * env_hdr, 1.85 * env_hdr, alpha) if is_et else (Color(1.15 * env_hdr, 1.75 * env_hdr, 1.95 * env_hdr, alpha) if is_gl else (Color(1.65 * env_hdr, 1.45 * env_hdr, 0.78 * env_hdr, alpha) if is_graser else Color(0.62 * env_hdr, 1.25 * env_hdr, 1.75 * env_hdr, alpha)))
+		var halo_col: Color = Color(1.15 * env_hdr, 0.22 * env_hdr, 1.45 * env_hdr, 0.36 * alpha) if is_et else (Color(0.42 * env_hdr, 1.25 * env_hdr, 1.65 * env_hdr, 0.36 * alpha) if is_gl else (Color(1.25 * env_hdr, 0.72 * env_hdr, 0.20 * env_hdr, 0.34 * alpha) if is_graser else Color(0.18 * env_hdr, 0.68 * env_hdr, 1.28 * env_hdr, 0.32 * alpha)))
+		if is_punch:
+			core_col = core_col.lerp(Color(1.9 * env_hdr, 1.9 * env_hdr, 1.9 * env_hdr, 1.0), 0.48)
+		var beam_n: int = mini(5, maxi(1, int(effect["count"])))
+		var sep_px: float = clampf(px * 0.16, 1.8, 4.4)
+		for bi in range(beam_n):
+			var off: Vector2 = b_perp * ((float(bi) - float(beam_n - 1) * 0.5) * sep_px)
+			if is_punch:
+				beam_punch_pts.append(a + off)
+				beam_punch_pts.append(b + off)
+				beam_punch_cols.append(core_col)
 			beam_halo_pts.append(a + off)
 			beam_halo_pts.append(b + off)
 			beam_halo_cols.append(halo_col)
 			beam_core_pts.append(a + off)
 			beam_core_pts.append(b + off)
 			beam_core_cols.append(core_col)
-		# Directional turret muzzle light-splash & tight contained impact flash
-		var b_dir: Vector2 = (b - a).normalized() if a.distance_squared_to(b) > 1.0 else Vector2.RIGHT
-		var muzzle_r: float = clampf(shooter_half * 0.28, 3.5, 11.0) * alpha
-		canvas.draw_circle(a, muzzle_r * 1.45, Color(halo_col.r, halo_col.g, halo_col.b, 0.34 * alpha))
-		canvas.draw_circle(a + b_dir * (muzzle_r * 0.5), muzzle_r * 0.62, core_col)
-		canvas.draw_circle(b, 7.0 * alpha, Color(halo_col.r, halo_col.g, halo_col.b, 0.42 * alpha))
-		canvas.draw_circle(b, 4.2 * alpha, core_col)
+		# Directional turret muzzle light-splash & tight contained flank impact flash
+		var muzzle_r: float = clampf(shooter_half * 0.24, 3.0, 9.5) * alpha
+		canvas.draw_circle(a, muzzle_r * (1.45 if is_punch else 1.25), Color(halo_col.r, halo_col.g, halo_col.b, 0.30 * alpha))
+		canvas.draw_circle(a + b_dir * (muzzle_r * 0.42), muzzle_r * 0.55, core_col)
+		canvas.draw_circle(b, (8.2 if is_punch else 5.8) * alpha, Color(halo_col.r, halo_col.g, halo_col.b, 0.36 * alpha))
+		canvas.draw_circle(b, (4.8 if is_punch else 3.2) * alpha, core_col)
 	if not beam_halo_pts.is_empty():
-		canvas.draw_multiline_colors(beam_halo_pts, beam_halo_cols, 7.5)
-		canvas.draw_multiline_colors(beam_core_pts, beam_core_cols, 2.3)
+		canvas.draw_multiline_colors(beam_halo_pts, beam_halo_cols, 5.2)
+		canvas.draw_multiline_colors(beam_core_pts, beam_core_cols, 1.9)
+	if not beam_punch_pts.is_empty():
+		canvas.draw_multiline_colors(beam_punch_pts, beam_punch_cols, 3.4)
+
+	# A2. Build 399 (Packet 06): HDR Laser-Head Pinch Flashes & Bomb-Pumped X-Ray Lances
+	var lh_list: Array = g.laser_head_effects
+	if not lh_list.is_empty():
+		var lh_hdr: float = (1.8 if bloom_enabled else 1.15)
+		if GameSettingsType.reduce_flashes():
+			lh_hdr = minf(lh_hdr, 1.05)
+		var lh_glow_pts := PackedVector2Array()
+		var lh_glow_cols := PackedColorArray()
+		var lh_core_pts := PackedVector2Array()
+		var lh_core_cols := PackedColorArray()
+		var pinch_pts := PackedVector2Array()
+		var pinch_cols := PackedColorArray()
+		for lh_raw in lh_list:
+			var lh: Dictionary = lh_raw as Dictionary
+			var tgt_lh: Dictionary = lh.get("target", {}) as Dictionary
+			if tgt_lh.is_empty():
+				continue
+			if bool(g._is_hostile(tgt_lh)) and not bool(g._detected_ship(tgt_lh)):
+				continue
+			var tc_lh: Vector2 = mid_screen + (Vector2(tgt_lh.get("pos", Vector2.ZERO)) - mid_world) * px
+			if not view.has_point(tc_lh):
+				continue
+			var ship_hl_lh: float = maxf(12.0, float(g._ship_screen_half_length(tgt_lh, px)))
+			var from_dir_lh: Vector2 = Vector2(lh.get("from_dir", Vector2.RIGHT))
+			if from_dir_lh.length_squared() < 0.0001:
+				from_dir_lh = Vector2.RIGHT
+			var is_host_lh: bool = bool(lh.get("hostile", false))
+			var beam_tint: Color = Color(1.0, 0.78, 0.34) if is_host_lh else Color(0.42, 0.96, 1.0)
+			var pen_n_lh: int = int(lh.get("penetrated", 0))
+			var age_lh: float = float(lh.get("age", 0.0))
+			var det_n_lh: int = clampi(int(lh.get("hits", 1)), 1, 10)
+			var lh_rng := RandomNumberGenerator.new()
+			lh_rng.seed = absi(int(lh.get("seed", 17)) * 41)
+			for hi in range(det_n_lh):
+				var stagger: float = float(hi) * 0.032
+				var lt: float = clampf((age_lh - stagger) / 0.62, 0.0, 1.0)
+				if age_lh < stagger or lt >= 1.0:
+					continue
+				var ang_off: float = lh_rng.randf_range(-0.62, 0.62)
+				var stand_r: float = ship_hl_lh * lh_rng.randf_range(1.45, 2.65)
+				var pinch_dir: Vector2 = from_dir_lh.rotated(ang_off)
+				var pinch_s: Vector2 = tc_lh + pinch_dir * stand_r
+				var perp_p := Vector2(-pinch_dir.y, pinch_dir.x)
+				if lt < 0.38:
+					var pf_lh: float = 1.0 - lt / 0.38
+					var star_r: float = lerpf(6.0, 22.0, 1.0 - pf_lh) * clampf(px / 10.0, 0.85, 1.65)
+					var pcol_hdr := Color(beam_tint.r * lh_hdr, beam_tint.g * lh_hdr, beam_tint.b * lh_hdr, 0.92 * pf_lh)
+					var dcol_hdr := Color(1.0 * lh_hdr, 1.0 * lh_hdr, 0.96 * lh_hdr, 0.90 * pf_lh)
+					pinch_pts.append(pinch_s + Vector2(-star_r, 0.0))
+					pinch_pts.append(pinch_s + Vector2(star_r, 0.0))
+					pinch_cols.append(pcol_hdr)
+					pinch_pts.append(pinch_s + Vector2(0.0, -star_r))
+					pinch_pts.append(pinch_s + Vector2(0.0, star_r))
+					pinch_cols.append(pcol_hdr)
+					var diag_r: float = star_r * 0.62
+					pinch_pts.append(pinch_s + Vector2(-diag_r, -diag_r))
+					pinch_pts.append(pinch_s + Vector2(diag_r, diag_r))
+					pinch_cols.append(dcol_hdr)
+					pinch_pts.append(pinch_s + Vector2(-diag_r, diag_r))
+					pinch_pts.append(pinch_s + Vector2(diag_r, -diag_r))
+					pinch_cols.append(dcol_hdr)
+					canvas.draw_circle(pinch_s, maxf(3.0, star_r * 0.42), dcol_hdr)
+				if lt >= 0.03 and lt <= 0.72:
+					var bf_lh: float = sin(clampf((lt - 0.03) / 0.69, 0.0, 1.0) * PI)
+					for li in range(4):
+						var aim_lat: float = (float(li) - 1.5) * ship_hl_lh * 0.24 + lh_rng.randf_range(-2.5, 2.5)
+						var hit_depth: float = ship_hl_lh * (0.28 if hi < pen_n_lh else 0.78)
+						var aim_s: Vector2 = tc_lh + pinch_dir * hit_depth + perp_p * aim_lat
+						lh_glow_pts.append(pinch_s)
+						lh_glow_pts.append(aim_s)
+						lh_glow_cols.append(Color(beam_tint.r * lh_hdr, beam_tint.g * lh_hdr, beam_tint.b * lh_hdr, 0.62 * bf_lh))
+						lh_core_pts.append(pinch_s)
+						lh_core_pts.append(aim_s)
+						lh_core_cols.append(Color(1.0 * lh_hdr, 1.0 * lh_hdr, 0.98 * lh_hdr, 0.98 * bf_lh))
+						if lt >= 0.08:
+							var imp_col: Color = Color(1.0 * lh_hdr, 0.74 * lh_hdr, 0.30 * lh_hdr, 0.90 * bf_lh) if hi < pen_n_lh else Color(0.42 * lh_hdr, 0.96 * lh_hdr, 1.0 * lh_hdr, 0.85 * bf_lh)
+							canvas.draw_circle(aim_s, maxf(1.8, 3.8 * bf_lh), imp_col)
+		if not lh_glow_pts.is_empty():
+			canvas.draw_multiline_colors(lh_glow_pts, lh_glow_cols, 3.8)
+			canvas.draw_multiline_colors(lh_core_pts, lh_core_cols, 1.25)
+		if not pinch_pts.is_empty():
+			canvas.draw_multiline_colors(pinch_pts, pinch_cols, 1.8)
 
 	# B. Additive HDR Missile Drive Flares & Overthrust Impeller Surges
 	var msl_pts := PackedVector2Array()
@@ -1576,20 +1750,21 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		if sf > 0.01:
 			canvas.draw_circle(b_pt, clampf(hl_c * 0.45 * sf, 4.0, 26.0), Color(2.6 * hdr_boost, 1.45 * hdr_boost, 0.35 * hdr_boost, sf))
 
-	# Trailing fire embers & sparks from damaged ships and burning wrecks
-	for e in embers:
-		var es: Vector2 = mid_screen + (Vector2(e["pos"]) - mid_world) * px
-		if not view.has_point(es):
-			continue
-		var fade_e := 1.0 - clampf(float(e["age"]) / float(e["life"]), 0.0, 1.0)
-		var ev := Vector2(e["vel"])
-		var edir := ev.normalized() if ev.length_squared() > 0.001 else Vector2.RIGHT
-		var ec: Color = e["col"]
-		flame_pts.append(es)
-		flame_pts.append(es - edir * clampf(4.0 + px * 0.11, 4.0, 14.0))
-		flame_cols.append(Color(ec.r, ec.g, ec.b, 0.90 * fade_e))
-		if fade_e > 0.55:
-			canvas.draw_circle(es, clampf(1.2 + px * 0.02, 1.2, 2.6), Color(1.0, 0.96, 0.84, 0.88 * fade_e))
+	# Trailing fire embers & sparks from damaged ships and burning wrecks (micro-particle culled at px < 1.5)
+	if px >= 1.5:
+		for e in embers:
+			var es: Vector2 = mid_screen + (Vector2(e["pos"]) - mid_world) * px
+			if not view.has_point(es):
+				continue
+			var fade_e := 1.0 - clampf(float(e["age"]) / float(e["life"]), 0.0, 1.0)
+			var ev := Vector2(e["vel"])
+			var edir := ev.normalized() if ev.length_squared() > 0.001 else Vector2.RIGHT
+			var ec: Color = e["col"]
+			flame_pts.append(es)
+			flame_pts.append(es - edir * clampf(4.0 + px * 0.11, 4.0, 14.0))
+			flame_cols.append(Color(ec.r, ec.g, ec.b, 0.90 * fade_e))
+			if fade_e > 0.55:
+				canvas.draw_circle(es, clampf(1.2 + px * 0.02, 1.2, 2.6), Color(1.0, 0.96, 0.84, 0.88 * fade_e))
 
 	if not flame_pts.is_empty():
 		canvas.draw_multiline_colors(flame_pts, flame_cols, 2.2)
@@ -1653,3 +1828,90 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 				canvas.draw_circle(vs, puff_r, Color(0.75, 0.90, 1.0, 0.16 * fade_v))
 		if not body_pts.is_empty():
 			canvas.draw_multiline_colors(body_pts, body_cols, 1.2)
+
+
+# Build 399 (Packet 06): Homeworld-style tapered HDR stern engine contrails reacting to thrust/overthrust/stealth.
+func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, hdr_boost: float) -> void:
+	if g == null or px < 1.5:
+		return
+	var tr_dict: Dictionary = g.trails
+	if tr_dict.is_empty():
+		return
+	var core_hdr: float = minf(2.0, hdr_boost * 1.12)
+	var base_w_scale: float = clampf(px * 0.22, 1.4, 5.2)
+	for s_raw in (g.fleet as Array):
+		var s: Dictionary = s_raw as Dictionary
+		if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
+			continue
+		var sid: String = str(s.get("id", ""))
+		if not tr_dict.has(sid):
+			continue
+		var t_arr: Array = tr_dict[sid] as Array
+		var n: int = t_arr.size()
+		if n < 1:
+			continue
+		var pts: Array[Vector2] = []
+		var ws: PackedFloat32Array = PackedFloat32Array()
+		var pstates: Array[String] = []
+		for i in range(n):
+			var raw_pt: Variant = t_arr[i]
+			var wp := Vector2.INF
+			var wm: float = 1.0
+			var ps: String = "drive"
+			if raw_pt is Dictionary:
+				var pd: Dictionary = raw_pt as Dictionary
+				var pv: Variant = pd.get("pos", Vector2.INF)
+				wp = pv as Vector2 if pv is Vector2 else Vector2.INF
+				wm = float(pd.get("w", 1.0))
+				ps = str(pd.get("p", "drive"))
+			elif raw_pt is Vector2:
+				wp = raw_pt as Vector2
+			pts.append(wp)
+			ws.append(wm)
+			pstates.append(ps)
+		# Attach live stern point flush to ship engines so ribbons never lag behind hulls
+		if bool(s.get("alive", false)) and not StealthType.is_dark(s):
+			var tons_s: float = float(g._ship_tons(s))
+			var world_hl: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
+			var live_stern: Vector2 = Vector2(s["pos"]) - Vector2.from_angle(float(s["facing"])) * world_hl
+			var is_ot_s: bool = bool(s.get("overthrust", false))
+			var is_c_s: bool = bool(s.get("coast", false)) or float(s.get("plan_thrust", 0.0)) <= 0.04
+			var pst_s: String = "overthrust" if is_ot_s else ("coast" if is_c_s else "drive")
+			var wm_s: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_s else (0.58 if is_c_s else 1.0))
+			pts.append(live_stern)
+			ws.append(wm_s)
+			pstates.append(pst_s)
+		var total: int = pts.size()
+		if total < 2:
+			continue
+		var ship_c: Color = Color(g._ship_color(s))
+		var inv_tot: float = 1.0 / float(maxi(1, total - 1))
+		for i in range(total - 1):
+			var p0_w: Vector2 = pts[i]
+			var p1_w: Vector2 = pts[i + 1]
+			if not p0_w.is_finite() or not p1_w.is_finite() or pstates[i] == "dark" or pstates[i + 1] == "dark":
+				continue
+			if p0_w.distance_squared_to(p1_w) > 1600.0:
+				continue
+			var s0: Vector2 = mid_screen + (p0_w - mid_world) * px
+			var s1: Vector2 = mid_screen + (p1_w - mid_world) * px
+			if not view.has_point(s0) and not view.has_point(s1):
+				continue
+			var seg_d: Vector2 = s1 - s0
+			if seg_d.length_squared() < 0.25:
+				continue
+			var nrm: Vector2 = Vector2(-seg_d.y, seg_d.x).normalized()
+			var t0: float = float(i) * inv_tot
+			var t1: float = float(i + 1) * inv_tot
+			var w0: float = base_w_scale * ws[i] * pow(t0, 1.15)
+			var w1: float = base_w_scale * ws[i + 1] * pow(t1, 1.15)
+			var p_cur: String = pstates[i + 1]
+			var glow_rgb: Color = Color(1.0, 0.72, 0.26) if p_cur == "overthrust" else (ship_c.lerp(Color(0.32, 0.44, 0.62), 0.55) if p_cur == "coast" else ship_c)
+			var a_mult: float = 0.64 if p_cur == "overthrust" else (0.20 if p_cur == "coast" else 0.40)
+			var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * t0 * t0)
+			var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * t1 * t1)
+			var quad := PackedVector2Array([s0 + nrm * w0, s1 + nrm * w1, s1 - nrm * w1, s0 - nrm * w0])
+			var qcols := PackedColorArray([c0, c1, c1, c0])
+			canvas.draw_polygon(quad, qcols)
+			var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), (0.85 if p_cur == "overthrust" else (0.28 if p_cur == "coast" else 0.60)) * t1)
+			canvas.draw_line(s0, s1, core_c, maxf(0.8, w1 * 0.34), true)

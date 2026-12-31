@@ -236,8 +236,8 @@ const AI_SURRENDER_CRIPPLED := 3  # HOUSE: AI strikes on d10 <= this when its st
 const NEAR_RANGE := 28           # top of the book's missile range bands
 const PAN_PX_PER_S := 500.0      # arrow-key panning speed, screen pixels per second
 const ARROW_KEYS := [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
-const TRAIL_STEP := 0.5          # game seconds between trail dots
-const TRAIL_MAX := 60           # 3 cycles of 10 s at one point every TRAIL_STEP; fades out toward the oldest
+const TRAIL_STEP := 0.25         # Build 399: game seconds between tapered HDR stern contrail samples
+const TRAIL_MAX := 80            # Build 399: 20 s of stern contrail ribbon; fades smoothly toward tail
 const NEBULA_TEXTURE_SIZE := Vector2i(256, 144)
 const STAR_TEXTURE_SIZE := Vector2i(512, 288)   # Build 103: baked parallax starfield textures
 const VIEW_MARGIN := 60.0        # pixels past the edge of the map still drawn (labels, glows)
@@ -257,7 +257,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "398"
+const BUILD_LABEL := "399"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -5957,7 +5957,18 @@ func _step(dt: float) -> void:
 		trail_timer = 0.0
 		for s in fleet:
 			if bool(s["alive"]):
-				_add_trail(str(s["id"]), s["pos"])
+				var sd_tr: Dictionary = s as Dictionary
+				if StealthType.is_dark(sd_tr):
+					_add_trail_sample(str(sd_tr["id"]), Vector2.INF, 0.0, "dark")
+				else:
+					var tons_tr: float = float(_ship_tons(sd_tr))
+					var world_hl_tr: float = clampf(pow(maxf(1.0, tons_tr) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
+					var stern_p: Vector2 = Vector2(sd_tr["pos"]) - Vector2.from_angle(float(sd_tr["facing"])) * world_hl_tr
+					var is_ot_tr: bool = bool(sd_tr.get("overthrust", false))
+					var is_coast_tr: bool = bool(sd_tr.get("coast", false)) or float(sd_tr.get("plan_thrust", 0.0)) <= 0.04
+					var p_st: String = "overthrust" if is_ot_tr else ("coast" if is_coast_tr else "drive")
+					var w_mult: float = clampf(pow(maxf(1.0, tons_tr) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_tr else (0.58 if is_coast_tr else 1.0))
+					_add_trail_sample(str(sd_tr["id"]), stern_p, w_mult, p_st)
 	_sample_missile_trails(dt)
 	_run_queue()
 	for s in hostiles:
@@ -6059,10 +6070,21 @@ func _order_should_wait(q: Dictionary) -> bool:
 
 
 func _add_trail(who: String, pos: Vector2) -> void:
+	_add_trail_sample(who, pos, 1.0, "drive")
+
+
+func _add_trail_sample(who: String, pos: Vector2, width_mult: float, power_state: String) -> void:
 	if not trails.has(who):
 		trails[who] = []
 	var t: Array = trails[who]
-	t.append(pos)
+	if power_state == "dark" or not pos.is_finite():
+		if not t.is_empty():
+			var last_v: Variant = t[t.size() - 1]
+			if last_v is Dictionary and str((last_v as Dictionary).get("p", "")) == "dark":
+				return
+			t.append({"pos": Vector2.INF, "w": 0.0, "p": "dark"})
+		return
+	t.append({"pos": pos, "w": width_mult, "p": power_state})
 	if t.size() > TRAIL_MAX + 16:
 		trails[who] = t.slice(t.size() - TRAIL_MAX)
 

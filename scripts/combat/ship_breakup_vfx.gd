@@ -9,9 +9,9 @@ extends RefCounted
 
 const MAX_WRECK_CHUNKS := 96
 const MAX_DETONATIONS := 16
-const MAX_SHOCKWAVES := 8
-const MAX_FIREBALLS := 64
-const MAX_SMOKE_PUFFS := 220
+const MAX_SHOCKWAVES := 12
+const MAX_FIREBALLS := 192
+const MAX_SMOKE_PUFFS := 512
 
 var wreck_chunks: Array = []
 var detonations: Array = []

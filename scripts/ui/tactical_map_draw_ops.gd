@@ -46,6 +46,10 @@ var _last_roll_game_time: float = -1.0
 var _frame_roll_dt: float = 0.0
 # Build 384/385: 3-tier graduated tactical icon LOD + 0-100 zoom meter + hybrid formation clustering state.
 var _lod_tier: int = TacticalLodClusterType.TIER_MODELS
+var _lod_ovl_alpha: float = 1.0
+var _lod_icon_alpha: float = 0.0
+var _lod_cluster_alpha: float = 0.0
+var _lod_last_ms: int = 0
 var _zoom_meter_val: float = 39.0
 var _frame_clusters: Array = []
 var _hovered_cluster: Dictionary = {}
@@ -135,6 +139,8 @@ func draw_map() -> void:
 				g.vector_vfx.shockwave_canvas.visible = false
 			if g.vector_vfx.vignette_canvas != null:
 				g.vector_vfx.vignette_canvas.visible = false
+			if g.vector_vfx.nebula_canvas != null:
+				g.vector_vfx.nebula_canvas.visible = false
 			if g.vector_vfx.ship_sprite_layer != null:
 				g.vector_vfx.ship_sprite_layer.visible = false
 			if g.vector_vfx.ship_3d_layer != null:
@@ -156,6 +162,8 @@ func draw_map() -> void:
 				g.vector_vfx.shockwave_canvas.visible = false
 			if g.vector_vfx.vignette_canvas != null:
 				g.vector_vfx.vignette_canvas.visible = false
+			if g.vector_vfx.nebula_canvas != null:
+				g.vector_vfx.nebula_canvas.visible = false
 	var bd_spec: Dictionary = _backdrop.get_spec() if _backdrop != null else {}
 	var l_dir: Vector2 = _backdrop.get_light_dir() if _backdrop != null else Vector2(0.75, -0.55).normalized()
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null:
@@ -208,6 +216,8 @@ func draw_map() -> void:
 				g.vector_vfx.back_buffer_copy.visible = false
 			if g.vector_vfx.shockwave_canvas != null:
 				g.vector_vfx.shockwave_canvas.visible = false
+			if g.vector_vfx.nebula_canvas != null:
+				g.vector_vfx.nebula_canvas.visible = false
 			if g.vector_vfx.ship_3d_layer != null:
 				g.vector_vfx.ship_3d_layer.clear_all()
 		if g.titanic_vfx_layer != null:
@@ -314,14 +324,16 @@ func draw_map() -> void:
 	_draw_move_orders(mid_world, mid_screen, px, font)
 	_draw_initial_bearing_cone(mid_world, mid_screen, px, font)
 
-	var ship_trail_pts := PackedVector2Array()
-	var ship_trail_cols := PackedColorArray()
-	for s_tr in fleet_arr:
-		var s_t: Dictionary = s_tr
-		if not bool(g._is_hostile(s_t)) or bool(g._detected_ship(s_t)):
-			_append_trail_batch(str(s_t["id"]), mid_world, mid_screen, px, Color(g._ship_color(s_t)), view, ship_trail_pts, ship_trail_cols)
-	if not ship_trail_pts.is_empty():
-		g.draw_multiline_colors(ship_trail_pts, ship_trail_cols, 1.5)
+	var has_hdr_contrails: bool = (g.vector_vfx != null and g.vector_vfx.neon_canvas != null and bool(g.vector_vfx.neon_canvas.visible))
+	if not has_hdr_contrails:
+		var ship_trail_pts := PackedVector2Array()
+		var ship_trail_cols := PackedColorArray()
+		for s_tr in fleet_arr:
+			var s_t: Dictionary = s_tr
+			if not bool(g._is_hostile(s_t)) or bool(g._detected_ship(s_t)):
+				_append_trail_batch(str(s_t["id"]), mid_world, mid_screen, px, Color(g._ship_color(s_t)), view, ship_trail_pts, ship_trail_cols)
+		if not ship_trail_pts.is_empty():
+			g.draw_multiline_colors(ship_trail_pts, ship_trail_cols, 1.5)
 
 	var use_realistic_missiles: bool = GameSettingsType.uses_sprite_assets() and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	var use_ordnance_sprites: bool = GameSettingsType.uses_sprite_assets()
@@ -903,6 +915,18 @@ func draw_map() -> void:
 	# Build 384/385: Update 0-100 log zoom meter, 3-tier LOD with hysteresis, and hybrid formation clusters when zoomed out.
 	_zoom_meter_val = TacticalLodClusterType.zoom_to_meter(float(g.zoom), float(g.ZOOM_MIN), float(g.ZOOM_MAX))
 	_lod_tier = TacticalLodClusterType.resolve_lod_tier_from_meter(_zoom_meter_val, _lod_tier)
+	var now_lod_ms: int = Time.get_ticks_msec()
+	var lod_dt: float = clampf(float(now_lod_ms - _lod_last_ms) / 1000.0, 0.0, 0.1) if _lod_last_ms > 0 else 0.016
+	_lod_last_ms = now_lod_ms
+	var fade_step: float = lod_dt / TacticalLodClusterType.LOD_CROSSFADE_S
+	var tgt_ovl: float = 1.0 if TacticalLodClusterType.show_ship_overlays(_zoom_meter_val) else 0.0
+	var tgt_icon: float = 1.0 if _lod_tier == TacticalLodClusterType.TIER_ICONS else 0.0
+	var tgt_cl: float = 1.0 if _lod_tier >= TacticalLodClusterType.TIER_CLUSTERS else 0.0
+	_lod_ovl_alpha = move_toward(_lod_ovl_alpha, tgt_ovl, fade_step)
+	_lod_icon_alpha = move_toward(_lod_icon_alpha, tgt_icon, fade_step)
+	_lod_cluster_alpha = move_toward(_lod_cluster_alpha, tgt_cl, fade_step)
+	if not is_equal_approx(_lod_ovl_alpha, tgt_ovl) or not is_equal_approx(_lod_icon_alpha, tgt_icon) or not is_equal_approx(_lod_cluster_alpha, tgt_cl):
+		g.queue_redraw()
 	_frame_clusters = []
 	_hovered_cluster = {}
 	var clustered_ids: Dictionary = {}
@@ -2735,13 +2759,32 @@ func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, p
 	if n < 2:
 		return
 	var inv_n: float = 0.7 / float(n - 1)
-	var prev_s: Vector2 = mid_screen + (Vector2(t[0]) - mid_world) * px
+	var prev_w: Vector2 = Vector2.INF
+	var first_raw: Variant = t[0]
+	if first_raw is Vector2:
+		prev_w = first_raw as Vector2
+	elif first_raw is Dictionary:
+		var fv: Variant = (first_raw as Dictionary).get("pos", Vector2.INF)
+		prev_w = fv as Vector2 if fv is Vector2 else Vector2.INF
+	var prev_s: Vector2 = (mid_screen + (prev_w - mid_world) * px) if prev_w.is_finite() else Vector2.INF
 	for i in range(1, n):
-		var cur_s: Vector2 = mid_screen + (Vector2(t[i]) - mid_world) * px
+		var cur_w: Vector2 = Vector2.INF
+		var cur_raw: Variant = t[i]
+		if cur_raw is Vector2:
+			cur_w = cur_raw as Vector2
+		elif cur_raw is Dictionary:
+			var cv: Variant = (cur_raw as Dictionary).get("pos", Vector2.INF)
+			cur_w = cv as Vector2 if cv is Vector2 else Vector2.INF
+		if not cur_w.is_finite() or not prev_w.is_finite():
+			prev_w = cur_w
+			prev_s = (mid_screen + (cur_w - mid_world) * px) if cur_w.is_finite() else Vector2.INF
+			continue
+		var cur_s: Vector2 = mid_screen + (cur_w - mid_world) * px
 		if view.has_point(prev_s) or view.has_point(cur_s):
 			out_pts.append(prev_s)
 			out_pts.append(cur_s)
 			out_cols.append(Color(col.r, col.g, col.b, float(i) * inv_n))
+		prev_w = cur_w
 		prev_s = cur_s
 
 
@@ -3925,16 +3968,14 @@ func _draw_beam_impact_scorch(impact_pt: Vector2, origin_pt: Vector2, age: float
 # Each warhead triggers a blinding standoff pinch flash outside the target and fires a sheaf
 # of razor-sharp X-ray laser lances into the sidewall/hull.
 func _draw_laser_head_detonations(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2) -> void:
+	# Build 399 (Packet 06): HDR pinch flashes, X-ray lances & impact flares now render inside
+	# VectorVfx.NeonCanvas with 1.8x HDR multipliers; keep only GPU MultiMesh fireball submission here.
 	var fx_list: Array = g.laser_head_effects
 	if fx_list.is_empty():
 		return
-	var lh_glow_pts := PackedVector2Array()
-	var lh_glow_cols := PackedColorArray()
-	var lh_core_pts := PackedVector2Array()
-	var lh_core_cols := PackedColorArray()
-	var pinch_pts := PackedVector2Array()
-	var pinch_cols := PackedColorArray()
 	var use_gpu_lh: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
+	if not use_gpu_lh:
+		return
 	for lh_raw in fx_list:
 		var lh: Dictionary = lh_raw as Dictionary
 		var tgt: Dictionary = lh.get("target", {}) as Dictionary
@@ -3951,7 +3992,6 @@ func _draw_laser_head_detonations(mid_world: Vector2, mid_screen: Vector2, px: f
 			from_dir = Vector2.RIGHT
 		var is_host_lh: bool = bool(lh.get("hostile", false))
 		var beam_tint: Color = Color(1.0, 0.78, 0.34) if is_host_lh else Color(0.42, 0.96, 1.0)
-		var pen_n: int = int(lh.get("penetrated", 0))
 		var age_lh: float = float(lh.get("age", 0.0))
 		var det_n: int = clampi(int(lh.get("hits", 1)), 1, 10)
 		var lh_rng := RandomNumberGenerator.new()
@@ -3959,52 +3999,11 @@ func _draw_laser_head_detonations(mid_world: Vector2, mid_screen: Vector2, px: f
 		for hi in range(det_n):
 			var stagger: float = float(hi) * 0.032
 			var lt: float = clampf((age_lh - stagger) / 0.62, 0.0, 1.0)
-			if age_lh < stagger or lt >= 1.0:
+			if age_lh < stagger or lt >= 0.38:
 				continue
 			var ang_off: float = lh_rng.randf_range(-0.62, 0.62)
 			var stand_r: float = ship_hl * lh_rng.randf_range(1.45, 2.65)
-			var pinch_dir: Vector2 = from_dir.rotated(ang_off)
-			var pinch_s: Vector2 = tc + pinch_dir * stand_r
-			var perp_p := Vector2(-pinch_dir.y, pinch_dir.x)
-			# 1. Blinding standoff nuclear pinch flash
-			if lt < 0.38:
-				var pf: float = 1.0 - lt / 0.38
-				var star_r: float = lerpf(6.0, 22.0, 1.0 - pf) * clampf(px / 10.0, 0.85, 1.65)
-				pinch_pts.append(pinch_s + Vector2(-star_r, 0.0))
-				pinch_pts.append(pinch_s + Vector2(star_r, 0.0))
-				pinch_cols.append(Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.92 * pf))
-				pinch_pts.append(pinch_s + Vector2(0.0, -star_r))
-				pinch_pts.append(pinch_s + Vector2(0.0, star_r))
-				pinch_cols.append(Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.92 * pf))
-				var diag_r: float = star_r * 0.62
-				pinch_pts.append(pinch_s + Vector2(-diag_r, -diag_r))
-				pinch_pts.append(pinch_s + Vector2(diag_r, diag_r))
-				pinch_cols.append(Color(1.0, 1.0, 0.96, 0.88 * pf))
-				pinch_pts.append(pinch_s + Vector2(-diag_r, diag_r))
-				pinch_pts.append(pinch_s + Vector2(diag_r, -diag_r))
-				pinch_cols.append(Color(1.0, 1.0, 0.96, 0.88 * pf))
-				g.draw_circle(pinch_s, maxf(3.0, star_r * 0.40), Color(1.0, 0.99, 0.95, 0.96 * pf))
-				if use_gpu_lh:
-					g.titanic_vfx_layer.add_fireball(pinch_s, maxf(10.0, star_r * 1.15), ang_off, Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.90 * pf), lt, float(hi) * 2.7, 2.5, 2.0)
-			# 2. Sheaf of 4 razor-sharp bomb-pumped X-ray laser lances
-			if lt >= 0.03 and lt <= 0.72:
-				var bf: float = sin(clampf((lt - 0.03) / 0.69, 0.0, 1.0) * PI)
-				for li in range(4):
-					var aim_lat: float = (float(li) - 1.5) * ship_hl * 0.24 + lh_rng.randf_range(-2.5, 2.5)
-					var hit_depth: float = ship_hl * (0.28 if hi < pen_n else 0.78)
-					var aim_s: Vector2 = tc + pinch_dir * hit_depth + perp_p * aim_lat
-					lh_glow_pts.append(pinch_s)
-					lh_glow_pts.append(aim_s)
-					lh_glow_cols.append(Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.62 * bf))
-					lh_core_pts.append(pinch_s)
-					lh_core_pts.append(aim_s)
-					lh_core_cols.append(Color(1.0, 1.0, 0.98, 0.98 * bf))
-					# 3. Hull molten spark vs sidewall cyan deflection flare
-					if lt >= 0.08:
-						var imp_col: Color = Color(1.0, 0.74, 0.30, 0.90 * bf) if hi < pen_n else Color(0.42, 0.96, 1.0, 0.85 * bf)
-						g.draw_circle(aim_s, maxf(1.8, 3.8 * bf), imp_col)
-	if not lh_glow_pts.is_empty():
-		g.draw_multiline_colors(lh_glow_pts, lh_glow_cols, 3.4)
-		g.draw_multiline_colors(lh_core_pts, lh_core_cols, 1.15)
-	if not pinch_pts.is_empty():
-		g.draw_multiline_colors(pinch_pts, pinch_cols, 1.65)
+			var pinch_s: Vector2 = tc + from_dir.rotated(ang_off) * stand_r
+			var pf: float = 1.0 - lt / 0.38
+			var star_r: float = lerpf(6.0, 22.0, 1.0 - pf) * clampf(px / 10.0, 0.85, 1.65)
+			g.titanic_vfx_layer.add_fireball(pinch_s, maxf(10.0, star_r * 1.15), ang_off, Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.90 * pf), lt, float(hi) * 2.7, 2.5, 2.0)

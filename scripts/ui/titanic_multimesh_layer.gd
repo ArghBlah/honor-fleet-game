@@ -11,8 +11,8 @@ extends Node2D
 const INITIAL_WEDGE_CAP := 128
 const INITIAL_SALVO_CAP := 512
 const INITIAL_MISSILE_CAP := 1024
-const INITIAL_SMOKE_CAP := 256
-const INITIAL_FIREBALL_CAP := 128
+const INITIAL_SMOKE_CAP := 512
+const INITIAL_FIREBALL_CAP := 192
 const INITIAL_SIDEWALL_CAP := 128
 
 const SMOKE_SHADER = preload("res://shaders/smoke_puff.gdshader")

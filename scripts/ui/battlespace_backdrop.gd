@@ -36,6 +36,7 @@ var _asteroid_near_tex: ImageTexture = null
 var _vista_ring_tex: ImageTexture = null
 var _vista_wh_tex: ImageTexture = null
 var _ambient_traffic: Array = []
+var _dust_motes: Array = []
 
 # Build 234: LRU context cache + background WorkerThreadPool image baking to eliminate battle-entry hitches.
 var _context_cache: Dictionary = {}
@@ -94,19 +95,21 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 		_rebuild_for_context(g)
 
 	var bi_mult: float = GameSettingsType.backdrop_intensity_mult()
-	var neb_mod := Color(1.0, 1.0, 1.0, clampf(bi_mult, 0.45, 1.38))
 	var vista_mod := Color(1.0, 1.0, 1.0, clampf(0.65 + 0.35 * bi_mult, 0.55, 1.18))
+	var has_gpu_neb: bool = (g.vector_vfx != null and g.vector_vfx.nebula_canvas != null)
 
-	# 1. Deep void base fill
-	var void_col: Color = _spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
-	g.draw_rect(Rect2(0.0, 0.0, g_size.x, map_h), void_col, true)
-
-	# 2. Homeworld-style deep-contrast painterly nebula & galactic dust band (subtle parallax)
-	if _nebula_tex != null:
-		var neb_ox: float = clampf(-mid_world.x * 0.03, -g_size.x * 0.06, g_size.x * 0.06)
-		var neb_oy: float = clampf(-mid_world.y * 0.03, -map_h * 0.06, map_h * 0.06)
-		var neb_rect := Rect2(-g_size.x * 0.07 + neb_ox, -map_h * 0.07 + neb_oy, g_size.x * 1.14, map_h * 1.14)
-		g.draw_texture_rect(_nebula_tex, neb_rect, false, neb_mod)
+	# 1. Deep void base fill & 2. Full-res GPU domain-warped fBM nebula (CPU fallback only if vector_vfx absent)
+	if has_gpu_neb:
+		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mid_world, float(g.game_time), bi_mult)
+	else:
+		var void_col: Color = _spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
+		g.draw_rect(Rect2(0.0, 0.0, g_size.x, map_h), void_col, true)
+		if _nebula_tex != null:
+			var neb_mod := Color(1.0, 1.0, 1.0, clampf(bi_mult, 0.45, 1.38))
+			var neb_ox: float = clampf(-mid_world.x * 0.03, -g_size.x * 0.06, g_size.x * 0.06)
+			var neb_oy: float = clampf(-mid_world.y * 0.03, -map_h * 0.06, map_h * 0.06)
+			var neb_rect := Rect2(-g_size.x * 0.07 + neb_ox, -map_h * 0.07 + neb_oy, g_size.x * 1.14, map_h * 1.14)
+			g.draw_texture_rect(_nebula_tex, neb_rect, false, neb_mod)
 
 	# 3. Far spectral star dust layer (slow parallax)
 	_draw_tiled_layer(g, _star_far_tex, g_size.x, map_h, mid_world * 0.14)
@@ -195,6 +198,19 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 
 	# 8. Near hero star layer (crisp foreground parallax stars with subtle diffraction)
 	_draw_tiled_layer(g, _star_near_tex, g_size.x, map_h, mid_world * 0.64)
+
+	# 9. Build 399 (Packet 06): Subtle foreground drifting parallax space dust motes (1.15x-1.35x parallax)
+	if not _dust_motes.is_empty():
+		var gt_d: float = float(g.game_time)
+		var dust_a_scale: float = clampf(bi_mult, 0.45, 1.25)
+		for mote_v in _dust_motes:
+			var mote: Dictionary = mote_v as Dictionary
+			var dep: float = float(mote["depth"])
+			var dv: Vector2 = mote["drift"] as Vector2
+			var mx: float = fposmod(float(mote["x"]) * g_size.x - mid_world.x * dep * 0.85 + dv.x * gt_d, g_size.x)
+			var my: float = fposmod(float(mote["y"]) * map_h - mid_world.y * dep * 0.85 + dv.y * gt_d, map_h)
+			var mc: Color = Color(0.95, 0.88, 0.74) if bool(mote["warm"]) else Color(0.68, 0.86, 1.0)
+			g.draw_circle(Vector2(mx, my), float(mote["r"]), Color(mc.r, mc.g, mc.b, float(mote["alpha"]) * dust_a_scale))
 
 
 func _compute_context_key(g: Control) -> String:
@@ -301,6 +317,7 @@ func _rebuild_for_context(g: Control) -> void:
 	_ambient_traffic.clear()
 	if str(_spec.get("scale_tier", "deep_space")) == "close_orbit" and bool(_spec.get("inhabited", false)):
 		_build_ambient_traffic(seed_val + 1237)
+	_build_dust_motes(seed_val + 4099)
 
 	if _context_cache.has(_context_key):
 		_apply_cached_bundle(_context_cache[_context_key] as Dictionary)
@@ -337,7 +354,7 @@ func _rebuild_for_context(g: Control) -> void:
 	_bake_task_id = WorkerThreadPool.add_task(func() -> void:
 		if _shutdown_requested:
 			return
-		out_imgs["nebula"] = _paint_nebula_and_galaxy_img(seed_val, spec_copy)
+		# Build 399: Full-res GPU shader replaces the legacy 480x270 CPU nebula bake for instant frame-1 crispness.
 		if _shutdown_requested:
 			return
 		var vista_mode: String = str(spec_copy.get("vista_mode", "standard"))
@@ -365,6 +382,22 @@ func _rebuild_for_context(g: Control) -> void:
 			out_imgs["asteroid"] = _paint_asteroid_belt_layer_img(seed_val + 911, l2, dens, 1)
 			out_imgs["asteroid_near"] = _paint_asteroid_belt_layer_img(seed_val + 947, l2, dens * 0.72, 2)
 	)
+
+
+func _build_dust_motes(seed_val: int) -> void:
+	_dust_motes.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	for _i in range(75):
+		_dust_motes.append({
+			"x": rng.randf(),
+			"y": rng.randf(),
+			"depth": rng.randf_range(1.15, 1.35),
+			"r": rng.randf_range(0.95, 2.25),
+			"alpha": rng.randf_range(0.06, 0.16),
+			"drift": Vector2(rng.randf_range(-2.6, 2.6), rng.randf_range(-1.8, 1.8)),
+			"warm": rng.randf() < 0.38,
+		})
 
 
 func _build_ambient_traffic(seed_val: int) -> void:

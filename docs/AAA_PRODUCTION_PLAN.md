@@ -159,7 +159,7 @@
 
 ---
 
-### [ ] Packet 06 — Homeworld Battlespace: GPU Nebula Shader, Parallax Dust, Tapered HDR Contrails & Beam Overhaul
+### [x] Done (Build 399) — Packet 06 — Homeworld Battlespace: GPU Nebula Shader, Parallax Dust, Tapered HDR Contrails & Beam Overhaul
 - **Target Build:** `Build 399` · **Owner:** `[Antigravity]` · **Effort:** `M`
 - **Goal:** Transform tactical space from a dark radar grid into luminous *Homeworld*-grade vistas with kinetic glowing contrails, dramatic flank-anchored beams, smooth LOD transitions, and 48v48 VFX headroom.
 - **Exact Tasks & Files/Line Anchors:**

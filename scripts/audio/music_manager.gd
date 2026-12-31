@@ -146,21 +146,21 @@ static func context_and_substate_label(ctx: String, sub: String) -> String:
 	return "%s · %s" % [base_lbl, sub_lbl]
 
 
-# Build 387: Classify any auto-discovered soundtrack stem into its musical sub-state.
+# Build 387/399: Classify any auto-discovered soundtrack stem into its musical sub-state.
 static func classify_track_substate(ctx: String, stem: String) -> String:
 	var low: String = stem.to_lower()
 	if ctx == "intro":
 		return "intro_main"
 	if ctx == "4x":
-		if low.find("grief") >= 0 or low.find("elegy") >= 0 or low.find("requiem") >= 0:
+		if low.find("grief") >= 0 or low.find("elegy") >= 0 or low.find("requiem") >= 0 or low.find("unresolved") >= 0 or low.find("passacaglia") >= 0 or low.find("dignified") >= 0:
 			return "4x_somber"
-		if low.find("stalk") >= 0 or low.find("clock") >= 0 or low.find("crisis") >= 0 or low.find("tension") >= 0 or low.find("war") >= 0:
+		if low.find("stalk") >= 0 or low.find("clock") >= 0 or low.find("crisis") >= 0 or low.find("tension") >= 0 or low.find("war") >= 0 or low.find("ostinato") >= 0 or low.find("bolero") >= 0 or low.find("resolve") >= 0:
 			return "4x_tension"
 		return "4x_peace"
 	if ctx == "battle":
-		if low.find("stalk") >= 0 or low.find("tension") >= 0 or low.find("measured") >= 0 or low.find("approach") >= 0:
+		if low.find("stalk") >= 0 or low.find("tension") >= 0 or low.find("measured") >= 0 or low.find("approach") >= 0 or low.find("passacaglia") >= 0 or low.find("dawn") >= 0:
 			return "battle_stalk"
-		if low.find("apex") >= 0 or low.find("assault") >= 0 or low.find("iron tide") >= 0 or low.find("climax") >= 0:
+		if low.find("apex") >= 0 or low.find("assault") >= 0 or low.find("iron tide") >= 0 or low.find("climax") >= 0 or low.find("ah oh ah") >= 0:
 			return "battle_climax"
 		return "battle_engaged"
 	return "4x_peace"
@@ -541,10 +541,16 @@ func _eligible_pool(ctx: String, substate: String = "") -> Array[Dictionary]:
 			for tr_d in _tracks:
 				if str(tr_d["context"]) == ctx and str(tr_d.get("substate", "")) == "4x_tension" and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
 					pool.append(tr_d)
-		if pool.is_empty():
+		# Build 399: Avoid repeating tiny 1-2 track sub-state pools by padding with remaining enabled tracks from this context.
+		if pool.size() < 3:
+			var seen_ids: Dictionary = {}
+			for p_tr in pool:
+				seen_ids[str(p_tr["id"])] = true
 			for tr_d in _tracks:
-				if str(tr_d["context"]) == ctx and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+				var tid: String = str(tr_d["id"])
+				if str(tr_d["context"]) == ctx and not seen_ids.has(tid) and GameSettingsType.is_music_track_enabled(tid):
 					pool.append(tr_d)
+					seen_ids[tid] = true
 	# If all tracks in current context are unchecked (or mode == "all"), fall back to all enabled tracks
 	if pool.is_empty():
 		for tr_d in _tracks:

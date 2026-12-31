@@ -161,7 +161,8 @@ def discover_untracked_mp3s() -> list[Path]:
     paths: list[Path] = []
     for line in res.stdout.splitlines():
         rel = line.strip()
-        if rel.lower().endswith(".mp3"):
+        low = rel.lower()
+        if low.endswith(".mp3") or low.endswith(".m4a"):
             p = ROOT / rel
             if p.is_file():
                 paths.append(p)
@@ -256,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="hf_music_") as tmp:
         tmp_dir = Path(tmp)
         for src in mp3s:
-            dst = src.with_suffix(".ogg") if use_ogg else src
+            dst = src.with_suffix(".ogg") if use_ogg else src.with_suffix(".mp3")
             sb = src.stat().st_size
             s_dur, s_i, s_pk = measure_audio(src)
             master_track(src, dst, tmp_dir, use_ogg)

@@ -21,6 +21,7 @@ const ENTER_ICONS_METER := 50.0
 const EXIT_ICONS_METER := 51.5
 const ENTER_GROUPS_METER := 40.0
 const EXIT_GROUPS_METER := 41.5
+const LOD_CROSSFADE_S := 0.15
 
 # Close-formation auto-clustering inside Tier 2 when ships physically stack on screen.
 const TIGHT_OVERLAP_MAX_METER := 47.0
