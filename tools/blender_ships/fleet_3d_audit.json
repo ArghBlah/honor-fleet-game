@@ -1,285 +1,273 @@
 {
   "manticore/escort": {
-    "tris": 2676,
+    "tris": 3248,
     "paint_pct": 60.76121319917777,
     "white_pct": 39.23878680082223,
-    "mech_pct": 14.329185731340239
-  },
-  "manticore/cruiser": {
-    "tris": 2932,
-    "paint_pct": 60.66226852002634,
-    "white_pct": 39.33773147997366,
-    "mech_pct": 16.744468410060552
+    "mech_pct": 16.981294555167832
   },
   "manticore/battlecruiser": {
-    "tris": 3066,
+    "tris": 3638,
     "paint_pct": 60.94707603744933,
     "white_pct": 39.05292396255067,
-    "mech_pct": 16.90235646221474
+    "mech_pct": 18.685739103311498
   },
   "manticore/waller": {
-    "tris": 3422,
+    "tris": 4786,
     "paint_pct": 58.127381385307345,
     "white_pct": 41.872618614692655,
-    "mech_pct": 15.871442626237464
-  },
-  "manticore/podnought": {
-    "tris": 4478,
-    "paint_pct": 62.38709917858862,
-    "white_pct": 37.61290082141138,
-    "mech_pct": 21.584082134436095
+    "mech_pct": 18.6071886480503
   },
   "manticore/clac": {
-    "tris": 2802,
+    "tris": 4166,
     "paint_pct": 55.53318316829604,
     "white_pct": 44.46681683170396,
-    "mech_pct": 15.329981523637198
+    "mech_pct": 17.93621520952721
   },
   "manticore/lac": {
-    "tris": 736,
-    "paint_pct": 62.40056369299397,
-    "white_pct": 37.59943630700603,
-    "mech_pct": 14.350585021003525
+    "tris": 868,
+    "paint_pct": 62.40056363806849,
+    "white_pct": 37.59943636193151,
+    "mech_pct": 14.410479500996814
   },
   "haven/escort": {
-    "tris": 2060,
+    "tris": 2632,
     "paint_pct": 57.57437930836476,
     "white_pct": 42.42562069163524,
-    "mech_pct": 11.824364254016837
+    "mech_pct": 14.083429003907984
   },
   "haven/cruiser": {
-    "tris": 2244,
+    "tris": 2816,
     "paint_pct": 57.24061397249483,
     "white_pct": 42.75938602750517,
-    "mech_pct": 14.202865698691335
+    "mech_pct": 15.882021965865947
   },
   "haven/battlecruiser": {
-    "tris": 2378,
+    "tris": 2950,
     "paint_pct": 57.2554660860186,
     "white_pct": 42.7445339139814,
-    "mech_pct": 14.420244782164485
+    "mech_pct": 15.88651377980996
   },
   "haven/waller": {
-    "tris": 2840,
+    "tris": 4204,
     "paint_pct": 55.67055183494097,
     "white_pct": 44.32944816505903,
-    "mech_pct": 14.272600410968876
+    "mech_pct": 16.418263030836833
   },
   "haven/podnought": {
-    "tris": 3896,
+    "tris": 5260,
     "paint_pct": 59.12602487354337,
     "white_pct": 40.87397512645663,
-    "mech_pct": 19.194738647223232
+    "mech_pct": 21.21375948093688
   },
   "haven/clac": {
-    "tris": 2266,
+    "tris": 3630,
     "paint_pct": 53.64044823064004,
     "white_pct": 46.35955176935996,
-    "mech_pct": 13.753102711387319
+    "mech_pct": 15.781807298370257
   },
   "haven/lac": {
-    "tris": 672,
-    "paint_pct": 60.87732859980446,
-    "white_pct": 39.12267140019554,
-    "mech_pct": 15.625083754967257
+    "tris": 804,
+    "paint_pct": 60.87732753332546,
+    "white_pct": 39.12267246667454,
+    "mech_pct": 15.680928973343761
   },
   "andermani/escort": {
-    "tris": 3396,
-    "paint_pct": 56.830104942021634,
-    "white_pct": 43.169895057978366,
-    "mech_pct": 27.71268222783828
+    "tris": 3968,
+    "paint_pct": 56.830105349570985,
+    "white_pct": 43.169894650429015,
+    "mech_pct": 29.822545770519984
   },
   "andermani/cruiser": {
-    "tris": 3568,
-    "paint_pct": 56.967211142209045,
-    "white_pct": 43.032788857790955,
-    "mech_pct": 27.7019638003516
+    "tris": 4140,
+    "paint_pct": 56.96721195902324,
+    "white_pct": 43.03278804097676,
+    "mech_pct": 29.38733876808571
   },
   "andermani/battlecruiser": {
-    "tris": 3702,
-    "paint_pct": 57.17613500844912,
-    "white_pct": 42.82386499155088,
-    "mech_pct": 27.196397841943117
+    "tris": 4274,
+    "paint_pct": 57.17613442458171,
+    "white_pct": 42.82386557541829,
+    "mech_pct": 28.71048104798506
   },
   "andermani/waller": {
-    "tris": 4058,
-    "paint_pct": 54.748025416072466,
-    "white_pct": 45.251974583927534,
-    "mech_pct": 24.248443487214132
+    "tris": 5422,
+    "paint_pct": 54.748025299813136,
+    "white_pct": 45.251974700186864,
+    "mech_pct": 26.665612872599215
   },
   "andermani/podnought": {
-    "tris": 5114,
-    "paint_pct": 59.100675927392686,
-    "white_pct": 40.899324072607314,
-    "mech_pct": 29.5899284026923
+    "tris": 6478,
+    "paint_pct": 59.100675605884575,
+    "white_pct": 40.899324394115425,
+    "mech_pct": 31.819565133738607
   },
   "andermani/clac": {
-    "tris": 3438,
-    "paint_pct": 52.593249506712525,
-    "white_pct": 47.406750493287475,
-    "mech_pct": 23.16874103657867
+    "tris": 4802,
+    "paint_pct": 52.59325040657038,
+    "white_pct": 47.40674959342962,
+    "mech_pct": 25.48573019942419
   },
   "andermani/lac": {
-    "tris": 736,
-    "paint_pct": 62.514909312536695,
-    "white_pct": 37.485090687463305,
-    "mech_pct": 14.219387281387181
+    "tris": 868,
+    "paint_pct": 62.51490977861698,
+    "white_pct": 37.48509022138302,
+    "mech_pct": 14.280299989558847
   },
   "silesia/escort": {
-    "tris": 1748,
+    "tris": 2320,
     "paint_pct": 61.37609721739682,
     "white_pct": 38.62390278260318,
-    "mech_pct": 13.662070543139585
+    "mech_pct": 16.309045714327187
   },
   "silesia/cruiser": {
-    "tris": 1836,
+    "tris": 2408,
     "paint_pct": 61.33767538199623,
     "white_pct": 38.66232461800377,
-    "mech_pct": 13.649900469847339
+    "mech_pct": 15.770631946641737
   },
   "silesia/battlecruiser": {
-    "tris": 1970,
+    "tris": 2542,
     "paint_pct": 61.51059117474364,
     "white_pct": 38.48940882525636,
-    "mech_pct": 13.798977864019866
+    "mech_pct": 15.68377180689422
   },
   "silesia/waller": {
-    "tris": 2326,
+    "tris": 3690,
     "paint_pct": 59.012236938745566,
     "white_pct": 40.987763061254434,
-    "mech_pct": 12.62233714010147
+    "mech_pct": 15.44036730982421
   },
   "silesia/podnought": {
-    "tris": 3382,
+    "tris": 4746,
     "paint_pct": 63.38864395004043,
     "white_pct": 36.61135604995957,
-    "mech_pct": 18.739425205412854
+    "mech_pct": 21.35076957428499
   },
   "silesia/clac": {
-    "tris": 1706,
+    "tris": 3070,
     "paint_pct": 56.97591483041488,
     "white_pct": 43.02408516958512,
-    "mech_pct": 11.978611166740546
+    "mech_pct": 14.579964064817192
   },
   "silesia/lac": {
-    "tris": 672,
-    "paint_pct": 61.02142233037972,
-    "white_pct": 38.97857766962028,
-    "mech_pct": 15.239979761463314
+    "tris": 804,
+    "paint_pct": 61.02142197459014,
+    "white_pct": 38.97857802540986,
+    "mech_pct": 15.298901584925671
   },
   "grayson/escort": {
-    "tris": 2704,
-    "paint_pct": 57.71352021207922,
-    "white_pct": 42.28647978792078,
-    "mech_pct": 13.481005669357264
+    "tris": 2948,
+    "paint_pct": 73.225512764423,
+    "white_pct": 26.774487235576995,
+    "mech_pct": 16.302549079963097
   },
   "grayson/cruiser": {
-    "tris": 2984,
-    "paint_pct": 57.90355294573894,
-    "white_pct": 42.09644705426106,
-    "mech_pct": 15.82749783552729
+    "tris": 3156,
+    "paint_pct": 73.45318271076827,
+    "white_pct": 26.546817289231733,
+    "mech_pct": 18.304555308173565
   },
   "grayson/battlecruiser": {
-    "tris": 3118,
-    "paint_pct": 58.37381454091786,
-    "white_pct": 41.62618545908214,
-    "mech_pct": 16.033388444893568
+    "tris": 3290,
+    "paint_pct": 75.05103264568108,
+    "white_pct": 24.948967354318928,
+    "mech_pct": 18.536575551711547
   },
   "grayson/waller": {
-    "tris": 3474,
-    "paint_pct": 56.99536936665544,
-    "white_pct": 43.00463063334456,
-    "mech_pct": 15.02840120785265
+    "tris": 4438,
+    "paint_pct": 72.70249798838675,
+    "white_pct": 27.297502011613243,
+    "mech_pct": 18.694300822737205
   },
   "grayson/podnought": {
-    "tris": 4530,
-    "paint_pct": 61.33635671106491,
-    "white_pct": 38.66364328893509,
-    "mech_pct": 20.92801849799598
+    "tris": 5494,
+    "paint_pct": 76.65127306215022,
+    "white_pct": 23.34872693784977,
+    "mech_pct": 23.384089263120057
   },
   "grayson/clac": {
-    "tris": 2854,
-    "paint_pct": 53.413990710985885,
-    "white_pct": 46.586009289014115,
-    "mech_pct": 14.57478247792967
+    "tris": 3818,
+    "paint_pct": 71.67490739871964,
+    "white_pct": 28.32509260128036,
+    "mech_pct": 18.088583703043117
   },
   "grayson/lac": {
-    "tris": 736,
-    "paint_pct": 60.1947543249326,
-    "white_pct": 39.8052456750674,
-    "mech_pct": 15.089021847847567
+    "tris": 868,
+    "paint_pct": 59.81466162199647,
+    "white_pct": 40.18533837800353,
+    "mech_pct": 15.592195010408608
   },
   "solarian/escort": {
-    "tris": 2836,
-    "paint_pct": 59.07569898597271,
-    "white_pct": 40.92430101402729,
-    "mech_pct": 18.10280651682507
+    "tris": 3436,
+    "paint_pct": 48.50007582986076,
+    "white_pct": 51.49992417013924,
+    "mech_pct": 24.78826387174199
   },
   "solarian/cruiser": {
-    "tris": 3116,
-    "paint_pct": 59.348650298728636,
-    "white_pct": 40.651349701271364,
-    "mech_pct": 20.049759567781464
+    "tris": 3716,
+    "paint_pct": 50.57455039306017,
+    "white_pct": 49.42544960693983,
+    "mech_pct": 25.6456758521024
   },
   "solarian/battlecruiser": {
-    "tris": 3250,
-    "paint_pct": 59.68023385911336,
-    "white_pct": 40.31976614088664,
-    "mech_pct": 20.044640048474488
+    "tris": 3850,
+    "paint_pct": 50.15598099985323,
+    "white_pct": 49.84401900014677,
+    "mech_pct": 25.28852523732243
   },
   "solarian/waller": {
-    "tris": 3606,
-    "paint_pct": 57.11287419309351,
-    "white_pct": 42.88712580690649,
-    "mech_pct": 18.27251042164403
+    "tris": 4998,
+    "paint_pct": 49.01163850615851,
+    "white_pct": 50.98836149384149,
+    "mech_pct": 24.31936907421271
   },
   "solarian/podnought": {
-    "tris": 4662,
-    "paint_pct": 61.47468112772351,
-    "white_pct": 38.52531887227649,
-    "mech_pct": 23.97867596134241
+    "tris": 6054,
+    "paint_pct": 52.918737598179916,
+    "white_pct": 47.081262401820084,
+    "mech_pct": 29.882248716420857
   },
   "solarian/clac": {
-    "tris": 2986,
-    "paint_pct": 54.52750457316036,
-    "white_pct": 45.47249542683964,
-    "mech_pct": 17.661103328915768
+    "tris": 4378,
+    "paint_pct": 47.379665905534,
+    "white_pct": 52.620334094466,
+    "mech_pct": 23.626543876306805
   },
   "solarian/lac": {
-    "tris": 736,
-    "paint_pct": 62.129594541304556,
-    "white_pct": 37.870405458695444,
-    "mech_pct": 14.368327750761214
+    "tris": 868,
+    "paint_pct": 63.157083065105766,
+    "white_pct": 36.842916934894234,
+    "mech_pct": 13.639371799514384
   },
   "pirates/escort": {
-    "tris": 1788,
-    "paint_pct": 58.43033302694509,
-    "white_pct": 41.56966697305491,
-    "mech_pct": 14.364897459621398
+    "tris": 2364,
+    "paint_pct": 74.83833923710657,
+    "white_pct": 25.161660762893433,
+    "mech_pct": 18.847802093977414
   },
   "pirates/cruiser": {
-    "tris": 1972,
-    "paint_pct": 58.65747992375275,
-    "white_pct": 41.34252007624725,
-    "mech_pct": 16.998733011807264
+    "tris": 2548,
+    "paint_pct": 74.82650849266709,
+    "white_pct": 25.173491507332912,
+    "mech_pct": 20.68846919385983
   },
   "pirates/battlecruiser": {
-    "tris": 2106,
-    "paint_pct": 59.0679761706256,
-    "white_pct": 40.9320238293744,
-    "mech_pct": 17.284621246884488
+    "tris": 2682,
+    "paint_pct": 74.91216183207216,
+    "white_pct": 25.087838167927845,
+    "mech_pct": 20.735293939028587
   },
   "pirates/station": {
-    "tris": 1062,
-    "paint_pct": 56.21748311223656,
-    "white_pct": 43.78251688776344,
-    "mech_pct": 9.60029285023031
+    "tris": 1194,
+    "paint_pct": 56.21748162772946,
+    "white_pct": 43.78251837227054,
+    "mech_pct": 9.755679638861437
   },
   "misc/merchant": {
-    "tris": 1020,
-    "paint_pct": 50.898606387225904,
-    "white_pct": 49.101393612774096,
-    "mech_pct": 10.41030740391791
+    "tris": 1592,
+    "paint_pct": 50.89860705221805,
+    "white_pct": 49.10139294778195,
+    "mech_pct": 13.190005012073971
   },
   "misc/platform": {
     "tris": 484,
@@ -288,10 +276,10 @@
     "mech_pct": 8.855681704671898
   },
   "stations/station": {
-    "tris": 1188,
-    "paint_pct": 54.60830962812669,
-    "white_pct": 45.39169037187331,
-    "mech_pct": 9.081094174560112
+    "tris": 1320,
+    "paint_pct": 54.60830955745384,
+    "white_pct": 45.39169044254616,
+    "mech_pct": 9.216282239965771
   },
   "stations/depot": {
     "tris": 792,
@@ -300,15 +288,15 @@
     "mech_pct": 5.019682596486303
   },
   "stations/shipyard": {
-    "tris": 836,
-    "paint_pct": 45.736767589458545,
-    "white_pct": 54.263232410541455,
-    "mech_pct": 11.691994132967446
+    "tris": 1672,
+    "paint_pct": 44.045995683460326,
+    "white_pct": 55.954004316539674,
+    "mech_pct": 39.607449698996525
   },
   "stations/fort": {
-    "tris": 980,
-    "paint_pct": 50.933179216382904,
-    "white_pct": 49.066820783617096,
-    "mech_pct": 2.832727647086126
+    "tris": 1112,
+    "paint_pct": 50.75149298609744,
+    "white_pct": 49.24850701390256,
+    "mech_pct": 31.20561357917103
   }
 }

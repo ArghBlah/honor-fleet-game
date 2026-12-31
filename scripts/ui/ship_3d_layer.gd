@@ -33,13 +33,21 @@ var _frame_total: int = 0
 var _sim_time: float = 0.0
 var _last_vp_size := Vector2i.ZERO
 
-# Shared procedural 3D VFX resources (allocated once, zero per-frame allocations)
+const TRIM_ALBEDO_PATH := "res://assets/ship_models/shared/naval_trim_albedo.png"
+const TRIM_NORMAL_PATH := "res://assets/ship_models/shared/naval_trim_normal.png"
+const TRIM_ORM_PATH := "res://assets/ship_models/shared/naval_trim_orm.png"
+
+# Shared procedural 3D VFX & surface trim resources (allocated once, zero per-frame allocations)
 var _damage_shader: Shader = null
 var _wedge_shader: Shader = null
 var _plume_shader: Shader = null
 var _wreck_clip_shader: Shader = null
 var _wedge_quad: QuadMesh = null
 var _plume_quad: QuadMesh = null
+var _trim_albedo_tex: Texture2D = null
+var _trim_normal_tex: Texture2D = null
+var _trim_orm_tex: Texture2D = null
+var _trim_loaded: bool = false
 
 
 func _init() -> void:
@@ -78,6 +86,10 @@ func _release_cached_resources() -> void:
 	_wreck_clip_shader = null
 	_wedge_quad = null
 	_plume_quad = null
+	_trim_albedo_tex = null
+	_trim_normal_tex = null
+	_trim_orm_tex = null
+	_trim_loaded = false
 	_sky = null
 	_sky_mat = null
 	_last_sky_sig = ""
@@ -536,10 +548,63 @@ func _load_prototype(model_path: String) -> Node3D:
 					proto = gen as Node3D
 				elif gen != null:
 					gen.free()
-	if proto != null and model_path.find("/stations/") >= 0:
-		_calibrate_station_materials(proto)
+	if proto != null:
+		var is_station: bool = (model_path.find("/stations/") >= 0)
+		var is_escape_pod: bool = (model_path.find("escape_pod.glb") >= 0)
+		if not is_escape_pod:
+			_apply_shared_naval_trim(proto, is_station)
+		elif is_station:
+			_calibrate_station_materials(proto)
+		if is_station:
+			_calibrate_station_materials(proto)
 	_proto_cache[model_path] = proto
 	return proto
+
+
+func _ensure_shared_trim_textures() -> void:
+	if _trim_loaded:
+		return
+	_trim_loaded = true
+	if ResourceLoader.exists(TRIM_ALBEDO_PATH):
+		_trim_albedo_tex = ResourceLoader.load(TRIM_ALBEDO_PATH) as Texture2D
+	if ResourceLoader.exists(TRIM_NORMAL_PATH):
+		_trim_normal_tex = ResourceLoader.load(TRIM_NORMAL_PATH) as Texture2D
+	if ResourceLoader.exists(TRIM_ORM_PATH):
+		_trim_orm_tex = ResourceLoader.load(TRIM_ORM_PATH) as Texture2D
+
+
+func _apply_shared_naval_trim(node: Node, _is_station: bool) -> void:
+	_ensure_shared_trim_textures()
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			var scount: int = mi.mesh.get_surface_count()
+			for si in range(scount):
+				var mat: Material = mi.get_active_material(si)
+				if mat is BaseMaterial3D:
+					var bm: BaseMaterial3D = mat as BaseMaterial3D
+					if bm.emission_enabled:
+						continue
+					var dup: BaseMaterial3D = bm.duplicate() as BaseMaterial3D
+					# Activate baked BVHTree crevice Ambient Occlusion stored in COLOR_0 ("Col")
+					dup.vertex_color_use_as_albedo = true
+					if _trim_albedo_tex != null:
+						dup.albedo_texture = _trim_albedo_tex
+					if _trim_normal_tex != null:
+						dup.normal_enabled = true
+						dup.normal_texture = _trim_normal_tex
+						dup.normal_scale = 0.52
+					if _trim_orm_tex != null:
+						dup.roughness_texture = _trim_orm_tex
+						dup.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+						dup.roughness = clampf(bm.roughness * 1.18, 0.30, 0.76)
+						dup.ao_enabled = true
+						dup.ao_texture = _trim_orm_tex
+						dup.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+						dup.ao_light_affect = 0.45
+					mi.set_surface_override_material(si, dup)
+	for ch in node.get_children():
+		_apply_shared_naval_trim(ch, _is_station)
 
 
 func _calibrate_station_materials(node: Node) -> void:
@@ -551,12 +616,12 @@ func _calibrate_station_materials(node: Node) -> void:
 				var mat: Material = mi.get_active_material(si)
 				if mat is BaseMaterial3D:
 					var bm: BaseMaterial3D = mat as BaseMaterial3D
-					if not bm.emission_enabled and bm.albedo_color.get_luminance() > 0.52:
+					if not bm.emission_enabled and bm.albedo_color.get_luminance() > 0.74:
 						var dup: BaseMaterial3D = bm.duplicate() as BaseMaterial3D
 						dup.albedo_color = Color(
-							bm.albedo_color.r * 0.62,
-							bm.albedo_color.g * 0.64,
-							bm.albedo_color.b * 0.68,
+							bm.albedo_color.r * 0.68,
+							bm.albedo_color.g * 0.70,
+							bm.albedo_color.b * 0.74,
 							bm.albedo_color.a
 						)
 						dup.metallic = maxf(bm.metallic, 0.45)

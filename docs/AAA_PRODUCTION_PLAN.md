@@ -181,7 +181,7 @@
 
 ---
 
-### [ ] Packet 07 — Blender 3D Surface Realism, Distinct Faction Hulls & Clean-Alpha Terrain/Ordnance
+### [x] Done (Build 400) — Packet 07 — Blender 3D Surface Realism, Distinct Faction Hulls & Clean-Alpha Terrain/Ordnance
 - **Target Build:** `Build 400` · **Owner:** `[Antigravity]` · **Effort:** `L`
 - **Goal:** Upgrade all 52 `.glb` ships from untextured solid colors to believable miniature capital warships with panel seams, crevice AO, deck windows, and nav lights; differentiate faction silhouettes; and eliminate Swiss-cheese asteroid/missile alpha cutouts.
 - **Exact Tasks & Files/Line Anchors:**

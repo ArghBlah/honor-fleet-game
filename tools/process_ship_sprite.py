@@ -231,15 +231,198 @@ def crop_and_orient(w: int, h: int, rgba: bytearray, margin: int = 12, flip_x: b
 	return cw, ch, cropped
 
 
-def process_sprite(src: pathlib.Path, dst: pathlib.Path, max_dim: int = 1024, flip_x: bool = False, no_rotate: bool = False, hard_thresh: float = 28.0, soft_thresh: float = 60.0) -> None:
+def _rgb_to_hsv_deg(r: int, g: int, b: int):
+	rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
+	cmax = max(rf, gf, bf)
+	cmin = min(rf, gf, bf)
+	delta = cmax - cmin
+	if delta < 1e-6:
+		return 0.0, 0.0, cmax
+	if cmax == rf:
+		h = 60.0 * (((gf - bf) / delta) % 6.0)
+	elif cmax == gf:
+		h = 60.0 * (((bf - rf) / delta) + 2.0)
+	else:
+		h = 60.0 * (((rf - gf) / delta) + 4.0)
+	s = delta / cmax if cmax > 1e-6 else 0.0
+	return h, s, cmax
+
+
+def remove_chroma_magenta(w: int, h: int, rgba: bytearray) -> None:
+	"""HSV chroma-key removal for pure magenta (#FF00FF) backdrops with spill suppression."""
+	for p in range(w * h):
+		i = p * 4
+		r, g, b = rgba[i], rgba[i + 1], rgba[i + 2]
+		hue, sat, val = _rgb_to_hsv_deg(r, g, b)
+		if 275.0 <= hue <= 325.0 and val > 0.20:
+			if sat >= 0.62:
+				rgba[i + 3] = 0
+			elif sat >= 0.34:
+				t = 1.0 - (sat - 0.34) / (0.62 - 0.34)
+				rgba[i + 3] = min(rgba[i + 3], int(round(t * t * 255.0)))
+				# Suppress magenta spill by pulling R and B down toward G
+				spill_max = int(g * 1.15)
+				if r > spill_max:
+					rgba[i] = int(r * 0.5 + spill_max * 0.5)
+				if b > spill_max:
+					rgba[i + 2] = int(b * 0.5 + spill_max * 0.5)
+
+
+def remove_interior_white_pockets(w: int, h: int, rgba: bytearray, white_min: int = 236, sat_max: float = 0.09, max_pocket_px: int = 6500, also_white_outlines: bool = True) -> None:
+	"""Removes trapped interior near-white background pockets (e.g. nozzle struts/trusses)
+	and optional 1-2px bright white anti-alias outlines without punching holes in bright metallic hull plates."""
+	visited = bytearray(w * h)
+
+	def is_near_white(p: int) -> bool:
+		i = p * 4
+		if rgba[i + 3] < 40:
+			return False
+		r, g, b = rgba[i], rgba[i + 1], rgba[i + 2]
+		if min(r, g, b) < white_min:
+			return False
+		_h, s, _v = _rgb_to_hsv_deg(r, g, b)
+		return s <= sat_max
+
+	removed = 0
+	for y in range(1, h - 1):
+		for x in range(1, w - 1):
+			p0 = y * w + x
+			if visited[p0] or not is_near_white(p0):
+				continue
+			# Connected-component flood fill of interior near-white island
+			comp = []
+			q = deque([p0])
+			visited[p0] = 1
+			touches_dark_neighbor = False
+			while q:
+				p = q.popleft()
+				comp.append(p)
+				px, py = p % w, p // w
+				for nx, ny in ((px - 1, py), (px + 1, py), (px, py - 1), (px, py + 1)):
+					if nx < 0 or ny < 0 or nx >= w or ny >= h:
+						continue
+					np_i = ny * w + nx
+					ni = np_i * 4
+					if rgba[ni + 3] < 30:
+						touches_dark_neighbor = True
+						continue
+					if not visited[np_i]:
+						if is_near_white(np_i):
+							visited[np_i] = 1
+							q.append(np_i)
+						else:
+							lum = (rgba[ni] + rgba[ni + 1] + rgba[ni + 2]) / 3.0
+							if lum < 115.0:
+								touches_dark_neighbor = True
+			# Clear bounded flat white trapped pockets (or crisp white halo rings touching alpha/dark steel)
+			if len(comp) <= max_pocket_px and (also_white_outlines or touches_dark_neighbor):
+				for p in comp:
+					rgba[p * 4 + 3] = 0
+					removed += 1
+	# Second pass: thin 1px anti-aliased bright white halo touching newly transparent pixels
+	if also_white_outlines:
+		to_clear = []
+		for y in range(1, h - 1):
+			for x in range(1, w - 1):
+				p = y * w + x
+				i = p * 4
+				a = rgba[i + 3]
+				if a < 10:
+					continue
+				r, g, b = rgba[i], rgba[i + 1], rgba[i + 2]
+				lum = (r + g + b) / 3.0
+				if lum < 214.0:
+					continue
+				_h, s, _v = _rgb_to_hsv_deg(r, g, b)
+				if s > 0.12:
+					continue
+				adj_trans = (
+					rgba[((y - 1) * w + x) * 4 + 3] < 40
+					or rgba[((y + 1) * w + x) * 4 + 3] < 40
+					or rgba[(y * w + (x - 1)) * 4 + 3] < 40
+					or rgba[(y * w + (x + 1)) * 4 + 3] < 40
+				)
+				if adj_trans:
+					to_clear.append(p)
+		for p in to_clear:
+			rgba[p * 4 + 3] = 0
+			removed += 1
+	print(f"  [interior-key] cleared {removed} trapped white/halo px")
+
+
+def decontaminate_edges(w: int, h: int, rgba: bytearray, passes: int = 2) -> None:
+	"""Bleeds interior solid hull RGB outward onto edge/semi-transparent pixels to erase white/bg fringes."""
+	for _pass in range(passes):
+		updates = []
+		for y in range(1, h - 1):
+			for x in range(1, w - 1):
+				p = y * w + x
+				i = p * 4
+				a = rgba[i + 3]
+				if a == 0:
+					continue
+				# Check if this pixel is on the border of transparency (or semi-transparent)
+				adj_alpha = False
+				sr = sg = sb = cnt = 0
+				for dy in (-1, 0, 1):
+					for dx in (-1, 0, 1):
+						if dx == 0 and dy == 0:
+							continue
+						ni = ((y + dy) * w + (x + dx)) * 4
+						na = rgba[ni + 3]
+						if na < 48:
+							adj_alpha = True
+						elif na >= 230:
+							lum = (rgba[ni] + rgba[ni + 1] + rgba[ni + 2]) / 3.0
+							if lum < 215.0:
+								sr += rgba[ni]
+								sg += rgba[ni + 1]
+								sb += rgba[ni + 2]
+								cnt += 1
+				if (a < 230 or adj_alpha) and cnt > 0:
+					ar, ag, ab = sr // cnt, sg // cnt, sb // cnt
+					lum_cur = (rgba[i] + rgba[i + 1] + rgba[i + 2]) / 3.0
+					lum_nei = (ar + ag + ab) / 3.0
+					if a < 210 or lum_cur > lum_nei + 28.0:
+						updates.append((i, ar, ag, ab))
+		for i, ar, ag, ab in updates:
+			rgba[i] = ar
+			rgba[i + 1] = ag
+			rgba[i + 2] = ab
+
+
+def process_sprite(
+	src: pathlib.Path,
+	dst: pathlib.Path,
+	max_dim: int = 1024,
+	flip_x: bool = False,
+	no_rotate: bool = False,
+	hard_thresh: float = 28.0,
+	soft_thresh: float = 60.0,
+	chroma_magenta: bool = False,
+	key_interior: bool = False,
+	white_min: int = 236,
+	decontam_edges: bool = True,
+	skip_bg_bfs: bool = False,
+) -> None:
 	dst.parent.mkdir(parents=True, exist_ok=True)
 	with tempfile.TemporaryDirectory() as td:
 		td_p = pathlib.Path(td)
 		tmp_in = td_p / "in.png"
 		tmp_out = td_p / "out.png"
-		subprocess.run(["/usr/bin/sips", "-s", "format", "png", str(src), "--out", str(tmp_in)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+		if src.suffix.lower() == ".webp":
+			subprocess.run(["/opt/homebrew/bin/dwebp", str(src), "-o", str(tmp_in)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+		else:
+			subprocess.run(["/usr/bin/sips", "-s", "format", "png", str(src), "--out", str(tmp_in)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 		w, h, rgba = decode_png_rgba(tmp_in)
-		remove_background_bfs(w, h, rgba, hard_thresh=hard_thresh, soft_thresh=soft_thresh)
+		if chroma_magenta:
+			remove_chroma_magenta(w, h, rgba)
+		elif not skip_bg_bfs:
+			remove_background_bfs(w, h, rgba, hard_thresh=hard_thresh, soft_thresh=soft_thresh)
+		if key_interior:
+			remove_interior_white_pockets(w, h, rgba, white_min=white_min)
+		if decontam_edges:
+			decontaminate_edges(w, h, rgba, passes=2)
 		cw, ch, cropped = crop_and_orient(w, h, rgba, margin=12, flip_x=flip_x, no_rotate=no_rotate)
 		encode_png_rgba(tmp_out, cw, ch, cropped)
 		if max(cw, ch) > max_dim:
@@ -253,7 +436,7 @@ def process_sprite(src: pathlib.Path, dst: pathlib.Path, max_dim: int = 1024, fl
 
 
 def main() -> None:
-	ap = argparse.ArgumentParser(description="Process raw ship render into transparent RGBA WebP sprite.")
+	ap = argparse.ArgumentParser(description="Process raw ship/ordnance render into transparent RGBA WebP sprite.")
 	ap.add_argument("src", type=pathlib.Path)
 	ap.add_argument("dst", type=pathlib.Path)
 	ap.add_argument("--max-dim", type=int, default=1024)
@@ -261,8 +444,26 @@ def main() -> None:
 	ap.add_argument("--no-rotate", action="store_true")
 	ap.add_argument("--hard-thresh", type=float, default=28.0)
 	ap.add_argument("--soft-thresh", type=float, default=60.0)
+	ap.add_argument("--chroma-magenta", action="store_true", help="HSV chroma-key #FF00FF magenta backgrounds.")
+	ap.add_argument("--key-interior", action="store_true", help="Key trapped interior white pockets & bright halos.")
+	ap.add_argument("--white-min", type=int, default=236, help="Min RGB channel for interior near-white pocket keying.")
+	ap.add_argument("--no-decontaminate-edges", action="store_true", help="Disable 2px inward edge RGB decontamination.")
+	ap.add_argument("--skip-bg-bfs", action="store_true", help="Keep existing transparency without exterior BFS keying.")
 	args = ap.parse_args()
-	process_sprite(args.src, args.dst, max_dim=args.max_dim, flip_x=args.flip_x, no_rotate=args.no_rotate, hard_thresh=args.hard_thresh, soft_thresh=args.soft_thresh)
+	process_sprite(
+		args.src,
+		args.dst,
+		max_dim=args.max_dim,
+		flip_x=args.flip_x,
+		no_rotate=args.no_rotate,
+		hard_thresh=args.hard_thresh,
+		soft_thresh=args.soft_thresh,
+		chroma_magenta=args.chroma_magenta,
+		key_interior=args.key_interior,
+		white_min=args.white_min,
+		decontam_edges=not args.no_decontaminate_edges,
+		skip_bg_bfs=args.skip_bg_bfs,
+	)
 
 
 if __name__ == "__main__":

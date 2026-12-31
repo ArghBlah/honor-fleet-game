@@ -253,6 +253,10 @@ def build_medusa_sdp():
     hk.create_swept_fin("Medusa_AftFin_Vert", -4.45, -3.65, 0.0, 0.58, 0.0, 0.28, 0.06, "hull_white", pal, mirror_y=False, mirror_z=True)
     hk.create_swept_fin("Medusa_BowSensorFin", 3.55, 4.25, 0.92, 0.0, 0.24, 0.0, 0.05, "paint_accent", pal, mirror_y=True, mirror_z=False)
 
+    # Scale cues: recessed warm-amber deck windows + port/stbd/dorsal nav lights
+    hk.create_deck_window_strips("Medusa_DeckWin", x_min=-2.10, x_max=2.05, y_half=0.73, z_levels=[0.20, -0.20], mat_slots=pal, segs=6, strip_h=0.025)
+    hk.create_nav_running_lights("Medusa_Nav", x_wing=3.95, y_wing=1.10, z_wing=0.28, x_dorsal=2.48, z_dorsal=0.87, mat_slots=pal, size=0.056)
+
     out_path = os.path.join(OUT_DIR, "podnought.glb")
     return hk.finalize_and_export_glb(out_path, ship_name="RMN_Medusa_SDP")
 
@@ -413,6 +417,10 @@ def build_fearless_ca():
     hk.create_swept_fin("Fearless_AftFin_Lat", -4.50, -3.55, 0.58, 0.0, 0.36, 0.0, 0.055, "paint_primary", pal, mirror_y=True, mirror_z=False)
     hk.create_swept_fin("Fearless_AftFin_Vert", -4.40, -3.65, 0.0, 0.44, 0.0, 0.24, 0.045, "hull_white", pal, mirror_y=False, mirror_z=True)
     hk.create_swept_fin("Fearless_BowFin", 3.50, 4.30, 0.70, 0.0, 0.20, 0.0, 0.045, "paint_accent", pal, mirror_y=True, mirror_z=False)
+
+    # Scale cues: recessed warm-amber deck windows + port/stbd/dorsal nav lights
+    hk.create_deck_window_strips("Fearless_DeckWin", x_min=-1.85, x_max=1.80, y_half=0.52, z_levels=[0.16], mat_slots=pal, segs=5, strip_h=0.022)
+    hk.create_nav_running_lights("Fearless_Nav", x_wing=3.92, y_wing=0.86, z_wing=0.22, x_dorsal=2.14, z_dorsal=0.63, mat_slots=pal, size=0.048)
 
     out_path = os.path.join(OUT_DIR, "cruiser.glb")
     return hk.finalize_and_export_glb(out_path, ship_name="RMN_Fearless_CA")

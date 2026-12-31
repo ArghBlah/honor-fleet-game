@@ -15,6 +15,7 @@ import os
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 
 # ---------- 55/45 Paint PBR Material Palette ----------
@@ -120,13 +121,13 @@ def build_faction_palette(faction_key):
         },
         "grayson": {
             "prefix": "GSN",
-            "paint_primary":   ("#244A78", 0.40, 0.34),  # Grayson Cerulean-Navy Blue
-            "paint_secondary": ("#183254", 0.50, 0.34),  # Deep Steadholder Navy
-            "paint_accent":    ("#34669E", 0.36, 0.32),  # Bright Sky-Navy
-            "hull_white":      ("#DFE6EE", 0.24, 0.34),  # Bright Cool-White Armor
-            "hull_pearl":      ("#C2CDD9", 0.30, 0.38),  # Slate-Silver Plating
-            "gunmetal":        ("#232B36", 0.78, 0.40),
-            "gold":            ("#CFA044", 0.86, 0.26),  # Antique Brass-Gold
+            "paint_primary":   ("#254C74", 0.42, 0.36),  # Grayson Slate-Navy Blue
+            "paint_secondary": ("#17314D", 0.52, 0.36),  # Deep Steadholder Slate-Blue
+            "paint_accent":    ("#34669A", 0.38, 0.34),  # Bright Steadholder Blue
+            "hull_white":      ("#D2DBE4", 0.26, 0.36),  # Cool Armored White
+            "hull_pearl":      ("#B4C0CE", 0.32, 0.40),  # Slate-Silver Plating
+            "gunmetal":        ("#212934", 0.80, 0.42),
+            "gold":            ("#D89C32", 0.84, 0.28),  # Warm Ochre-Brass
             "emit_impeller":   ("#8CE8FF", "#76E0FF", 2.6),  # Pale Ice-Blue impeller strips
             "emit_bridge":     ("#FFD670", "#FFC954", 2.4),
             "emit_thruster":   ("#80D4FF", "#6AC8FF", 2.1),
@@ -146,12 +147,12 @@ def build_faction_palette(faction_key):
         },
         "pirates": {
             "prefix": "PIR",
-            "paint_primary":   ("#7A3820", 0.38, 0.52),  # Burnt Corsair Rust-Red
-            "paint_secondary": ("#383330", 0.50, 0.50),  # Scorched Charcoal-Iron
-            "paint_accent":    ("#9E4B26", 0.34, 0.48),  # Salvage Copper-Rust
-            "hull_white":      ("#C8C4BC", 0.28, 0.50),  # Scarred Salvage Light-Grey
-            "hull_pearl":      ("#A6A29A", 0.34, 0.52),  # Weathered Patch-Plate Grey
-            "gunmetal":        ("#242220", 0.80, 0.48),
+            "paint_primary":   ("#7E351E", 0.38, 0.54),  # Burnt Corsair Rust-Primer
+            "paint_secondary": ("#332F2D", 0.52, 0.52),  # Scorched Charcoal-Primer
+            "paint_accent":    ("#A44A24", 0.34, 0.50),  # Salvage Copper-Rust
+            "hull_white":      ("#B8B2A8", 0.28, 0.52),  # Scarred Salvage Light-Grey
+            "hull_pearl":      ("#8D887F", 0.36, 0.54),  # Weathered Patch-Plate Steel
+            "gunmetal":        ("#22201E", 0.82, 0.48),
             "gold":            ("#E0A824", 0.55, 0.38),  # Hazard Yellow-Ochre
             "emit_impeller":   ("#FF7A24", "#FF6610", 2.7),  # Hot Amber-Orange coils
             "emit_bridge":     ("#FFB840", "#FFA428", 2.2),
@@ -172,15 +173,15 @@ def build_faction_palette(faction_key):
         },
         "station": {
             "prefix": "STA",
-            "paint_primary":   ("#2A5268", 0.42, 0.38),  # Admiralty Orbital Slate-Teal
-            "paint_secondary": ("#1D384A", 0.50, 0.38),  # Deep Armor Bastion Blue
-            "paint_accent":    ("#3A6E88", 0.38, 0.36),  # Dockyard Bay Blue
-            "hull_white":      ("#DCE2E8", 0.26, 0.36),  # Orbital Titanium-White
-            "hull_pearl":      ("#BCC6D0", 0.32, 0.40),  # Structural Alloy Grey
-            "gunmetal":        ("#242B34", 0.80, 0.42),
+            "paint_primary":   ("#224356", 0.45, 0.42),  # Monumental Orbital Slate-Teal
+            "paint_secondary": ("#172D3C", 0.52, 0.42),  # Deep Armor Bastion Steel
+            "paint_accent":    ("#2E5B73", 0.42, 0.40),  # Dockyard Bay Blue
+            "hull_white":      ("#8F9CA8", 0.42, 0.46),  # Calibrated Orbital Steel (no white blowout)
+            "hull_pearl":      ("#687582", 0.48, 0.48),  # Structural Alloy Steel
+            "gunmetal":        ("#1B2129", 0.82, 0.44),
             "gold":            ("#D8A842", 0.86, 0.26),  # Admiralty Trim Gold
             "emit_impeller":   ("#5CE4FF", "#48DCFF", 2.6),
-            "emit_bridge":     ("#FFD468", "#FFC648", 2.6),
+            "emit_bridge":     ("#FFD468", "#FFC648", 2.4),
             "emit_thruster":   ("#66D0FF", "#50C2FF", 2.2),
         },
     }
@@ -197,6 +198,10 @@ def build_faction_palette(faction_key):
         "emit_impeller":   make_pbr_mat(f"{p}_Emit_Impeller",   s["emit_impeller"][0], metallic=0.1, roughness=0.2, emit_hex=s["emit_impeller"][1], emit_strength=s["emit_impeller"][2]),
         "emit_bridge":     make_pbr_mat(f"{p}_Emit_Bridge",     s["emit_bridge"][0],   metallic=0.1, roughness=0.2, emit_hex=s["emit_bridge"][1],   emit_strength=s["emit_bridge"][2]),
         "emit_thruster":   make_pbr_mat(f"{p}_Emit_Thruster",   s["emit_thruster"][0], metallic=0.1, roughness=0.2, emit_hex=s["emit_thruster"][1], emit_strength=s["emit_thruster"][2]),
+        "emit_window":     make_pbr_mat(f"{p}_Emit_Window",     "#FFBE58", metallic=0.1, roughness=0.2, emit_hex="#FFB444", emit_strength=1.9),
+        "emit_nav_port":   make_pbr_mat(f"{p}_Emit_NavPort",    "#FF2A2A", metallic=0.1, roughness=0.2, emit_hex="#FF2A2A", emit_strength=3.2),
+        "emit_nav_stbd":   make_pbr_mat(f"{p}_Emit_NavStbd",    "#2AFF55", metallic=0.1, roughness=0.2, emit_hex="#2AFF55", emit_strength=3.2),
+        "emit_nav_dorsal": make_pbr_mat(f"{p}_Emit_NavDorsal",  "#F2F8FF", metallic=0.1, roughness=0.2, emit_hex="#F2F8FF", emit_strength=3.4),
     }
 
 
@@ -798,6 +803,179 @@ def _apply_crisp_shading(obj, angle_deg=32.0):
     mod.use_edge_sharp = True
 
 
+# ---------- Scale Cues: Deck Windows & Navigation Running Lights ----------
+
+def create_deck_window_strips(name, x_min, x_max, y_half, z_levels, mat_slots, segs=5,
+                              strip_h=0.026, strip_depth=0.028):
+    """Creates recessed gunmetal window frames with segmented warm-amber deck windows on flanks."""
+    objs = []
+    if segs <= 0 or x_max <= x_min:
+        return objs
+    total_span = x_max - x_min
+    gap = total_span * 0.045
+    seg_len = max(0.06, (total_span - gap * max(0, segs - 1)) / segs)
+    for zi, z_val in enumerate(z_levels):
+        for ys in (-1.0, 1.0):
+            # Subtle recessed dark window frame bar behind the lit amber strips
+            objs.append(create_beveled_armor_module(
+                f"{name}_Frame_{zi}_{int(ys)}",
+                center=(0.5 * (x_min + x_max), ys * (y_half - strip_depth * 0.25), z_val),
+                size=(total_span * 1.02, strip_depth * 1.15, strip_h * 1.55),
+                mat_top="gunmetal", mat_side="gunmetal", mat_slots=mat_slots,
+                bevel_width=0.003, taper_top=0.95, taper_bow=0.98,
+            ))
+            for si in range(segs):
+                wx = x_min + (si + 0.5) * seg_len + si * gap
+                objs.append(create_beveled_armor_module(
+                    f"{name}_Win_{zi}_{int(ys)}_{si}",
+                    center=(wx, ys * (y_half + strip_depth * 0.35), z_val),
+                    size=(seg_len * 0.86, strip_depth, strip_h),
+                    mat_top="emit_window", mat_side="emit_window", mat_slots=mat_slots,
+                    bevel_width=0.002, taper_top=0.96, taper_bow=0.98,
+                ))
+    return objs
+
+
+def create_nav_running_lights(name, x_wing, y_wing, z_wing, x_dorsal, z_dorsal,
+                              mat_slots, size=0.055):
+    """Creates 3 tiny emissive nav running lights: port red, starboard green, dorsal white strobe."""
+    objs = []
+    # Port (+Y): Red
+    objs.append(create_beveled_armor_module(
+        f"{name}_Port",
+        center=(x_wing, y_wing, z_wing),
+        size=(size * 1.45, size * 0.90, size * 0.85),
+        mat_top="emit_nav_port", mat_side="emit_nav_port", mat_slots=mat_slots,
+        bevel_width=size * 0.14, taper_top=0.80, taper_bow=0.85,
+    ))
+    # Starboard (-Y): Green
+    objs.append(create_beveled_armor_module(
+        f"{name}_Stbd",
+        center=(x_wing, -y_wing, z_wing),
+        size=(size * 1.45, size * 0.90, size * 0.85),
+        mat_top="emit_nav_stbd", mat_side="emit_nav_stbd", mat_slots=mat_slots,
+        bevel_width=size * 0.14, taper_top=0.80, taper_bow=0.85,
+    ))
+    # Dorsal (+Z): White Strobe
+    objs.append(create_beveled_armor_module(
+        f"{name}_Dorsal",
+        center=(x_dorsal, 0.0, z_dorsal),
+        size=(size * 1.15, size * 1.15, size * 0.80),
+        mat_top="emit_nav_dorsal", mat_side="emit_nav_dorsal", mat_slots=mat_slots,
+        bevel_width=size * 0.15, taper_top=0.78, taper_bow=0.88,
+    ))
+    return objs
+
+
+def _fibonacci_hemisphere_dirs(n_rays=24):
+    """Deterministic evenly-spaced local hemisphere ray directions (+Z up)."""
+    dirs = []
+    golden = math.pi * (3.0 - math.sqrt(5.0))
+    for i in range(n_rays):
+        z = (i + 0.5) / n_rays
+        r = math.sqrt(max(0.0, 1.0 - z * z))
+        theta = golden * i
+        dirs.append((math.cos(theta) * r, math.sin(theta) * r, z))
+    return dirs
+
+
+def apply_naval_trim_uvs_and_bake(ship_obj, uv_scale=3.6, ao_rays=24, ao_max_dist=0.14):
+    """Applies box-projected TEXCOORD_0 and bakes BVHTree crevice AO into COLOR_0 ('Col').
+
+    - Keeps emissive surfaces (impellers, bridge viewports, windows, nav lights) at AO = 1.0.
+    - Leaves existing materials intact without embedding giant PNGs inside every .glb;
+      Godot binds the single shared 1024x1024 trim sheet in Ship3DLayer.
+    """
+    mesh = ship_obj.data
+    if not isinstance(mesh, bpy.types.Mesh) or len(mesh.polygons) == 0:
+        return
+
+    # 1. Box-projected UVMap scaled cleanly for normalized ship length == 1.0
+    uv_layer = mesh.uv_layers.get("UVMap")
+    if uv_layer is None:
+        uv_layer = mesh.uv_layers.new(name="UVMap")
+    mesh.uv_layers.active = uv_layer
+    uv_data = uv_layer.data
+    verts = mesh.vertices
+    for poly in mesh.polygons:
+        n = poly.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        if az >= ax and az >= ay:
+            for li in poly.loop_indices:
+                co = verts[mesh.loops[li].vertex_index].co
+                uv_data[li].uv = (co.x * uv_scale, co.y * uv_scale)
+        elif ay >= ax:
+            for li in poly.loop_indices:
+                co = verts[mesh.loops[li].vertex_index].co
+                uv_data[li].uv = (co.x * uv_scale, co.z * uv_scale)
+        else:
+            for li in poly.loop_indices:
+                co = verts[mesh.loops[li].vertex_index].co
+                uv_data[li].uv = (co.y * uv_scale, co.z * uv_scale)
+
+    # 2. Build BVHTree for fast deterministic crevice Ambient Occlusion raycasting
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bvh = BVHTree.FromBMesh(bm)
+    bm.free()
+
+    # Precompute emissive material flags so lights/windows never get darkened by AO
+    is_emit_mat = []
+    for mat in mesh.materials:
+        mname = (mat.name if mat else "").lower()
+        is_emit_mat.append("emit" in mname)
+
+    hemi_dirs = _fibonacci_hemisphere_dirs(ao_rays)
+    eps = 0.0028
+
+    def _compute_ao(pos, normal):
+        n_len = normal.length
+        if n_len < 1e-6:
+            return 1.0
+        nn = normal / n_len
+        ref = Vector((0.0, 0.0, 1.0)) if abs(nn.z) < 0.85 else Vector((1.0, 0.0, 0.0))
+        t1 = ref.cross(nn).normalized()
+        t2 = nn.cross(t1).normalized()
+        origin = pos + nn * eps
+        occ = 0.0
+        for dx, dy, dz in hemi_dirs:
+            rd = t1 * dx + t2 * dy + nn * dz
+            hit_loc, _hit_n, _hit_i, hit_d = bvh.ray_cast(origin, rd, ao_max_dist)
+            if hit_loc is not None and hit_d is not None:
+                w = 1.0 - (hit_d / ao_max_dist)
+                occ += w * w
+        occ_norm = min(1.0, occ / (ao_rays * 0.42))
+        return max(0.54, min(1.0, 0.54 + 0.46 * (1.0 - occ_norm)))
+
+    # Cache AO per (vertex_index, quantized face normal) to keep bake ultra-fast (< 0.4s/ship)
+    ao_cache = {}
+    if "Col" in mesh.color_attributes:
+        mesh.color_attributes.remove(mesh.color_attributes["Col"])
+    col_attr = mesh.color_attributes.new(name="Col", type='BYTE_COLOR', domain='CORNER')
+    mesh.color_attributes.active_color = col_attr
+    mesh.color_attributes.render_color_index = list(mesh.color_attributes).index(col_attr)
+
+    col_data = col_attr.data
+    for poly in mesh.polygons:
+        mi = poly.material_index
+        emit = is_emit_mat[mi] if 0 <= mi < len(is_emit_mat) else False
+        if emit:
+            for li in poly.loop_indices:
+                col_data[li].color = (1.0, 1.0, 1.0, 1.0)
+            continue
+        pn = poly.normal
+        nk = (round(pn.x, 1), round(pn.y, 1), round(pn.z, 1))
+        for li in poly.loop_indices:
+            vi = mesh.loops[li].vertex_index
+            key = (vi, nk)
+            ao = ao_cache.get(key)
+            if ao is None:
+                ao = _compute_ao(verts[vi].co, pn)
+                ao_cache[key] = ao
+            col_data[li].color = (ao, ao, ao, 1.0)
+
+
 # ---------- Normalization, Paint-Ratio Audit & glTF Export ----------
 
 def finalize_and_export_glb(filepath, ship_name="Ship"):
@@ -864,6 +1042,9 @@ def finalize_and_export_glb(filepath, ship_name="Ship"):
     mech_pct = 100.0 * mech_area / total_all
     tri_count = sum(len(p.vertices) - 2 for p in ship_obj.data.polygons)
 
+    # Apply box-projected trim UVs and bake BVHTree crevice AO into COLOR_0 ("Col")
+    apply_naval_trim_uvs_and_bake(ship_obj)
+
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     # Standard glTF 2.0 Y-up export (+X bow, +Y dorsal, -Z port / +Z starboard)
     bpy.ops.export_scene.gltf(
@@ -871,7 +1052,10 @@ def finalize_and_export_glb(filepath, ship_name="Ship"):
         export_format='GLB',
         export_yup=True,
         export_apply=True,
+        export_texcoords=True,
         export_normals=True,
+        export_vertex_color='ACTIVE',
+        export_vertex_color_name='Col',
         export_materials='EXPORT',
         use_selection=True,
     )

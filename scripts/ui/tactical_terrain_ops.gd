@@ -267,7 +267,7 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 			var side: float = r_px * 2.18
 			var dest := Rect2(Vector2(-side * 0.5, -side * 0.5), Vector2(side, side))
 			g.draw_set_transform(sc, rot, Vector2.ONE)
-			g.draw_texture_rect(tex, dest, false, Color(0.94, 0.97, 1.0, 0.96))
+			g.draw_texture_rect(tex, dest, false, Color(1.38, 1.38, 1.40, 0.98))
 			g.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			# Starlight rim highlight crescent + opposite nightside terminator shading
 			g.draw_arc(sc, r_px * 0.96, lang - 1.05, lang + 1.05, 18, Color(0.88, 0.94, 1.0, 0.28), maxf(1.2, r_px * 0.06), true)
