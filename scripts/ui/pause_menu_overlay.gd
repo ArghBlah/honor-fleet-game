@@ -7,11 +7,14 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const BattleStateType = preload("res://scripts/combat/battle_state.gd")
 
 signal resumed()
 signal save_requested()
 signal load_requested()
 signal load_prebattle_requested()
+signal save_battle_requested()
+signal load_battle_requested()
 signal save_browser_requested()
 signal settings_requested()
 signal glossary_requested()
@@ -25,6 +28,7 @@ var _counted_open := false
 var _exit_armed := false
 var _current_mode := "strategic"
 var _can_save := false
+var _can_save_battle := false
 
 var _card: MilspecPanelType
 var _hdr_strip: PanelContainer = null
@@ -32,6 +36,9 @@ var _title_lbl: Label
 var subtitle_lbl: Label
 var status_lbl: Label
 var resume_btn: Button
+var battle_save_row: HBoxContainer = null
+var save_battle_btn: Button = null
+var load_battle_btn: Button = null
 var save_btn: Button
 var load_prebattle_btn: Button
 var load_btn: Button
@@ -129,6 +136,24 @@ func _build_ui() -> void:
 	resume_btn = _make_menu_button("Resume  (ESC)", Color(0.48, 1.0, 0.74), "Close this menu and return to the game.")
 	resume_btn.pressed.connect(func() -> void: close_menu())
 	vb.add_child(resume_btn)
+
+	battle_save_row = HBoxContainer.new()
+	battle_save_row.add_theme_constant_override("separation", 8)
+	save_battle_btn = _make_menu_button("Save Battle", Color(0.48, 0.96, 0.88), "Save the active tactical battle mid-fight (ships, salvos, damage, orders & RNG).")
+	save_battle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_battle_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		save_battle_requested.emit()
+	)
+	load_battle_btn = _make_menu_button("Load Battle", Color(0.56, 0.88, 1.0), "Resume your last mid-battle tactical save.")
+	load_battle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	load_battle_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		load_battle_requested.emit()
+	)
+	battle_save_row.add_child(save_battle_btn)
+	battle_save_row.add_child(load_battle_btn)
+	vb.add_child(battle_save_row)
 
 	save_btn = _make_menu_button("Save Campaign", Color(0.55, 0.95, 0.78), "Save your active 4X strategic campaign to disk.")
 	save_btn.pressed.connect(func() -> void:
@@ -266,11 +291,36 @@ func refresh_state() -> void:
 			load_prebattle_btn.text = "Load Pre-Battle Checkpoint  (%s)" % str(pb.get("date", "Saved"))
 			load_prebattle_btn.tooltip_text = "Restore pre-battle auto-save for %s (%s · %d Fleets)." % [
 				str(pb.get("faction_name", "Campaign")), str(pb.get("date", "")), int(pb.get("fleets", 0))]
+	if battle_save_row != null:
+		var binfo: Dictionary = BattleStateType.save_summary()
+		battle_save_row.visible = (_current_mode == "tactical") or (not binfo.is_empty())
+		if save_battle_btn != null:
+			save_battle_btn.visible = (_current_mode == "tactical")
+			save_battle_btn.disabled = not _can_save_battle
+		if load_battle_btn != null:
+			if binfo.is_empty():
+				load_battle_btn.disabled = true
+				load_battle_btn.text = "Load Battle (None)"
+				load_battle_btn.tooltip_text = "No mid-battle tactical save found on disk."
+			else:
+				load_battle_btn.disabled = false
+				load_battle_btn.text = "Load Battle (T%d · %.0fs)" % [int(binfo.get("turn", 1)), float(binfo.get("game_time", 0.0))]
+				load_battle_btn.tooltip_text = "%s\nTurn %d · %.1fs · Ships %d/%d vs %d/%d\nSaved %s" % [
+					str(binfo.get("title", "Tactical Battle")),
+					int(binfo.get("turn", 1)),
+					float(binfo.get("game_time", 0.0)),
+					int(binfo.get("friendly_alive", 0)),
+					int(binfo.get("friendly_total", 0)),
+					int(binfo.get("hostile_alive", 0)),
+					int(binfo.get("hostile_total", 0)),
+					str(binfo.get("saved_at_text", "")),
+				]
 
 
-func open_menu(mode: String = "strategic", can_save: bool = true) -> void:
+func open_menu(mode: String = "strategic", can_save: bool = true, can_save_battle: bool = false) -> void:
 	_current_mode = mode
 	_can_save = can_save
+	_can_save_battle = can_save_battle
 	_disarm_exit()
 	set_status("")
 	refresh_cic_theme()

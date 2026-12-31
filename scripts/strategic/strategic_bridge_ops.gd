@@ -81,7 +81,8 @@ func _open_pause_menu(mode: String = "strategic") -> void:
 	if g.strategic_ui != null and g.strategic_ui.visible:
 		g.strategic_ui.sim_paused = true
 	var has_campaign = (g.strategic_state != null and not g.strategic_state.systems.is_empty() and ((g.strategic_ui != null and g.strategic_ui.visible) or not g.active_strategic_encounter.is_empty()))
-	g.pause_menu_ui.open_menu(mode, has_campaign)
+	var can_save_battle: bool = (mode == "tactical") and (not bool(g.replay_mode)) and str(g.state) != "over" and str(g.state) != "place" and str(g.state) != "edit_scenario" and not (g.fleet as Array).is_empty()
+	g.pause_menu_ui.open_menu(mode, has_campaign, can_save_battle)
 	g.move_child(g.pause_menu_ui, g.get_child_count() - 1)
 	if g.settings_ui != null and g.settings_ui.visible:
 		g.move_child(g.settings_ui, g.get_child_count() - 1)
@@ -154,6 +155,45 @@ func _on_pause_menu_load_prebattle() -> void:
 	g.strategic_ui.sim_paused = true
 	g.strategic_ui._show_toast("Restored Pre-Battle Checkpoint (%s)." % g.strategic_state.date_string())
 	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
+func _on_pause_menu_save_battle() -> void:
+	var res: Dictionary = g.BattleStateType.save_to_disk(g)
+	if g.pause_menu_ui != null:
+		g.pause_menu_ui.refresh_state()
+		if bool(res.get("ok", false)):
+			g.pause_menu_ui.set_status("Mid-battle save written (%s)." % str(res.get("summary", "")), Color(0.45, 1.0, 0.72))
+		else:
+			g.pause_menu_ui.set_status("Battle save failed: %s" % str(res.get("error", "Unknown error")), Color(1.0, 0.48, 0.45))
+
+
+func _on_pause_menu_load_battle() -> void:
+	var res: Dictionary = g.BattleStateType.load_from_disk(g)
+	if not bool(res.get("ok", false)):
+		if g.pause_menu_ui != null:
+			g.pause_menu_ui.set_status("Battle load failed: %s" % str(res.get("error", "No save found")), Color(1.0, 0.56, 0.45))
+		return
+	if g.pause_menu_ui != null and g.pause_menu_ui.visible:
+		g.pause_menu_ui.close_menu(false)
+	if g.deploy_popup != null and g.deploy_popup.visible:
+		g.deploy_popup.hide()
+	if g.wardroom_popup != null and g.wardroom_popup.visible:
+		g.wardroom_popup.hide()
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	if g.main_menu_ui != null:
+		g.main_menu_ui.visible = false
+	if g.strategic_ui != null:
+		g.strategic_ui.sim_paused = true
+		g.strategic_ui.visible = false
+	if not (g.active_strategic_encounter as Dictionary).is_empty() and g.strategic_state != null and g.strategic_state.systems.is_empty():
+		if not g.strategic_state.load_prebattle_checkpoint():
+			g.strategic_state.load_from_disk()
+	var bak_note: String = " (recovered from .bak)" if bool(res.get("used_backup", false)) else ""
+	g._log("[color=#66ffe6]Loaded mid-battle save: %s%s.[/color]" % [str(res.get("summary", "")), bak_note])
+	g.queue_redraw()
 
 
 func _open_save_browser() -> void:

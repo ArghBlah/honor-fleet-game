@@ -1385,3 +1385,30 @@ func _pick_ai_pod_missile_type(ship: Dictionary, dist: float) -> String:
 		if available_pods_to_queue(ship, cand) > 0:
 			return cand
 	return "standard"
+
+
+func to_dict() -> Dictionary:
+	return {
+		"active_pods": active_pods,
+		"queued_pod_rolls": queued_pod_rolls,
+		"queued_pod_ignitions": queued_pod_ignitions,
+		"next_pod_id": _next_pod_id,
+		"next_roll_id": _next_roll_id,
+		"next_ignite_id": _next_ignite_id,
+		"cycle_rolled_by_ship": _cycle_rolled_by_ship,
+		"pod_intercept_cd": _pod_intercept_cd,
+	}
+
+
+func from_dict(d: Dictionary) -> void:
+	active_pods = d.get("active_pods", []) as Array if d.get("active_pods", []) is Array else []
+	queued_pod_rolls = d.get("queued_pod_rolls", []) as Array if d.get("queued_pod_rolls", []) is Array else []
+	queued_pod_ignitions = d.get("queued_pod_ignitions", []) as Array if d.get("queued_pod_ignitions", []) is Array else []
+	_next_pod_id = maxi(1, int(d.get("next_pod_id", 1)))
+	_next_roll_id = maxi(1, int(d.get("next_roll_id", 1)))
+	_next_ignite_id = maxi(1, int(d.get("next_ignite_id", 1)))
+	_cycle_rolled_by_ship = d.get("cycle_rolled_by_ship", {}) as Dictionary if d.get("cycle_rolled_by_ship", {}) is Dictionary else {}
+	_pod_intercept_cd = d.get("pod_intercept_cd", {}) as Dictionary if d.get("pod_intercept_cd", {}) is Dictionary else {}
+	pod_launch_streaks = []
+	_det_cache_accum = 0.0
+	_intercept_accum = 0.0

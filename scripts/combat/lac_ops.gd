@@ -916,3 +916,13 @@ func draw_lacs(canvas: CanvasItem) -> void:
 			if not is_rtb and s_doc == "alpha_strike" and bool(s.get("lac_alpha_coherent", false)):
 				tag = "STK*"
 			canvas.draw_string(font, Vector2(px0 + total_w + 4.0, py0 + 4.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(alive_col.r, alive_col.g, alive_col.b, 0.88))
+
+
+func to_dict() -> Dictionary:
+	return {
+		"next_lac_seq": _next_lac_seq,
+	}
+
+
+func from_dict(d: Dictionary) -> void:
+	_next_lac_seq = maxi(1, int(d.get("next_lac_seq", 1)))

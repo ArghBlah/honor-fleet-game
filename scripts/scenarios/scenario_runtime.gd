@@ -2252,3 +2252,49 @@ func handle_hud_click(screen_pos: Vector2) -> bool:
 		g.scenario_editor.return_from_test()
 		return true
 	return false
+
+
+func to_dict() -> Dictionary:
+	if not is_active():
+		return {}
+	return {
+		"active": active,
+		"terrain": terrain,
+		"traders": traders,
+		"crippled_ships": crippled_ships,
+		"reinforcements": reinforcements,
+		"objectives": objectives,
+		"guided_steps": guided_steps,
+		"primary_status": primary_status,
+		"scenario_end_reason": scenario_end_reason,
+		"active_transfers": active_transfers,
+		"first_contact_happened": first_contact_happened,
+		"drill_alpha_salvo_fired": _drill_alpha_salvo_fired,
+		"drill_ew_fired": _drill_ew_fired,
+		"drill_cm_intercepted": _drill_cm_intercepted,
+		"drill_pd_or_laser_head": _drill_pd_or_laser_head,
+		"drill_terrain_cover": _drill_terrain_cover,
+	}
+
+
+func from_dict(d: Dictionary) -> void:
+	clear()
+	if d.is_empty():
+		return
+	var act_v: Variant = d.get("active", {})
+	active = act_v as Dictionary if act_v is Dictionary else {}
+	terrain = d.get("terrain", []) as Array if d.get("terrain", []) is Array else []
+	traders = d.get("traders", []) as Array if d.get("traders", []) is Array else []
+	crippled_ships = d.get("crippled_ships", []) as Array if d.get("crippled_ships", []) is Array else []
+	reinforcements = d.get("reinforcements", []) as Array if d.get("reinforcements", []) is Array else []
+	objectives = d.get("objectives", []) as Array if d.get("objectives", []) is Array else []
+	guided_steps = d.get("guided_steps", []) as Array if d.get("guided_steps", []) is Array else []
+	primary_status = str(d.get("primary_status", "active"))
+	scenario_end_reason = str(d.get("scenario_end_reason", ""))
+	active_transfers = d.get("active_transfers", []) as Array if d.get("active_transfers", []) is Array else []
+	first_contact_happened = bool(d.get("first_contact_happened", false))
+	_drill_alpha_salvo_fired = bool(d.get("drill_alpha_salvo_fired", false))
+	_drill_ew_fired = bool(d.get("drill_ew_fired", false))
+	_drill_cm_intercepted = bool(d.get("drill_cm_intercepted", false))
+	_drill_pd_or_laser_head = bool(d.get("drill_pd_or_laser_head", false))
+	_drill_terrain_cover = bool(d.get("drill_terrain_cover", false))

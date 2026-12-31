@@ -111,3 +111,78 @@ func side_snapshot(side: String, include_salvos: bool = true) -> Dictionary:
 			continue
 		out[k] = (src[cid] as Dictionary).duplicate()
 	return out
+
+
+func to_dict() -> Dictionary:
+	var out: Dictionary = {"friendly": {}, "hostile": {}}
+	for side in ["friendly", "hostile"]:
+		var src: Dictionary = contacts_by_side.get(side, {}) as Dictionary
+		var dst: Dictionary = {}
+		for cid in src.keys():
+			var c: Dictionary = src[cid] as Dictionary
+			var lp: Vector2 = Vector2(c.get("last_position", Vector2.ZERO))
+			var lv: Vector2 = Vector2(c.get("last_velocity", Vector2.ZERO))
+			var ep: Vector2 = Vector2(c.get("estimated_position", lp))
+			dst[str(cid)] = {
+				"id": str(c.get("id", cid)),
+				"quality": int(c.get("quality", Quality.UNDETECTED)),
+				"last_position": [lp.x, lp.y],
+				"last_velocity": [lv.x, lv.y],
+				"estimated_position": [ep.x, ep.y],
+				"last_seen": float(c.get("last_seen", -1.0)),
+				"track_seconds": float(c.get("track_seconds", 0.0)),
+				"uncertainty": float(c.get("uncertainty", 0.0)),
+				"powered": bool(c.get("powered", true)),
+			}
+		out[side] = dst
+	return out
+
+
+func from_dict(d: Dictionary) -> void:
+	contacts_by_side = {"friendly": {}, "hostile": {}}
+	for side in ["friendly", "hostile"]:
+		var raw_s: Variant = d.get(side, {})
+		if not (raw_s is Dictionary):
+			continue
+		var src: Dictionary = raw_s as Dictionary
+		var dst: Dictionary = {}
+		for cid in src.keys():
+			var raw_c: Variant = src[cid]
+			if not (raw_c is Dictionary):
+				continue
+			var c: Dictionary = raw_c as Dictionary
+			var lp: Vector2 = _arr_to_v2(c.get("last_position", []))
+			var lv: Vector2 = _arr_to_v2(c.get("last_velocity", []))
+			var ep: Vector2 = _arr_to_v2(c.get("estimated_position", [])) if c.has("estimated_position") else lp
+			dst[str(cid)] = {
+				"id": str(c.get("id", cid)),
+				"quality": clampi(int(c.get("quality", Quality.UNDETECTED)), 0, Quality.LOST),
+				"last_position": lp,
+				"last_velocity": lv,
+				"estimated_position": ep,
+				"last_seen": clampf(float(c.get("last_seen", -1.0)), -1.0, 1000000.0),
+				"track_seconds": clampf(float(c.get("track_seconds", 0.0)), 0.0, 100000.0),
+				"uncertainty": clampf(float(c.get("uncertainty", 0.0)), 0.0, 100000.0),
+				"powered": bool(c.get("powered", true)),
+			}
+		contacts_by_side[side] = dst
+
+
+static func _arr_to_v2(raw: Variant) -> Vector2:
+	if raw is Vector2:
+		var v: Vector2 = raw as Vector2
+		return v if v.is_finite() else Vector2.ZERO
+	if raw is Array:
+		var a: Array = raw as Array
+		if a.size() >= 2:
+			var x: float = float(a[0])
+			var y: float = float(a[1])
+			if is_finite(x) and is_finite(y):
+				return Vector2(x, y)
+	if raw is Dictionary:
+		var dd: Dictionary = raw as Dictionary
+		var x2: float = float(dd.get("x", 0.0))
+		var y2: float = float(dd.get("y", 0.0))
+		if is_finite(x2) and is_finite(y2):
+			return Vector2(x2, y2)
+	return Vector2.ZERO

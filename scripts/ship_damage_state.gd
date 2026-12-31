@@ -72,3 +72,35 @@ func summary() -> String:
 	for code in keys:
 		parts.append("%s x%d" % [str(code), int(hits_by_code[code])])
 	return ", ".join(parts)
+
+
+func to_dict() -> Dictionary:
+	return {
+		"hits_by_code": hits_by_code.duplicate(true),
+		"last_hits": last_hits.duplicate(true),
+	}
+
+
+func from_dict(d: Dictionary) -> void:
+	hits_by_code.clear()
+	last_hits.clear()
+	var raw_hbc: Variant = d.get("hits_by_code", {})
+	if raw_hbc is Dictionary:
+		var hd: Dictionary = raw_hbc as Dictionary
+		for k in hd.keys():
+			var cnt: int = clampi(int(hd[k]), 0, 999)
+			if cnt > 0:
+				hits_by_code[str(k)] = cnt
+	var raw_lh: Variant = d.get("last_hits", [])
+	if raw_lh is Array:
+		var arr: Array = raw_lh as Array
+		var start_i: int = maxi(0, arr.size() - 12)
+		for i in range(start_i, arr.size()):
+			var item: Variant = arr[i]
+			if item is Dictionary:
+				var id_d: Dictionary = item as Dictionary
+				last_hits.append({
+					"code": str(id_d.get("code", "")),
+					"roll": clampi(int(id_d.get("roll", 0)), 0, 100),
+					"hull_damage": clampi(int(id_d.get("hull_damage", 0)), 0, 9999),
+				})

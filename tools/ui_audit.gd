@@ -40,7 +40,11 @@ func _parse_args() -> void:
 			var raw_list: PackedStringArray = args[i + 1].split(",")
 			for item in raw_list:
 				var tok: String = item.strip_edges().to_lower()
-				if tok != "":
+				if tok == "review_pack":
+					for rp in ["closeup_3d_warships", "mid_battle_paused", "large_battle_lod", "victory_aar"]:
+						if not _shot_filter.has(rp):
+							_shot_filter.append(rp)
+				elif tok != "":
 					_shot_filter.append(tok)
 
 
@@ -379,6 +383,182 @@ func _run_audit() -> void:
 				sui.call("queue_redraw")
 			await _wait_frames(8)
 			screens.append(await _capture_screen("07_orrery_fleet_selected", playtest, false))
+
+	# 7b. Build 397 (Packet 04): Expanded Phase 2/3 Before-After Visual Audit Suite (`--shots review_pack`)
+	if _want_shot("closeup_3d_warships"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var all_sc_rp1: Array = ScenarioDataType.load_all_scenarios()
+		var mant_rp1: Dictionary = {}
+		for sc_raw in all_sc_rp1:
+			var sc_d1: Dictionary = sc_raw
+			if str(sc_d1.get("id", "")) == "canon_first_battle_of_manticore":
+				mant_rp1 = sc_d1
+				break
+		if not mant_rp1.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+			sbridge.call("_start_scenario_battle", mant_rp1)
+			await _wait_frames(4)
+			if playtest.has_method("_on_start_battle_pressed"):
+				playtest.call("_on_start_battle_pressed")
+			else:
+				playtest.set("state", "plan")
+			await _wait_frames(4)
+			var fr_rp1: Array = playtest.get("friendlies") as Array
+			if not fr_rp1.is_empty():
+				var flag_rp1: Dictionary = fr_rp1[0] as Dictionary
+				flag_rp1["pos"] = Vector2(-143.0, 44.0)
+				flag_rp1["facing"] = -0.18
+				flag_rp1["wedge_side"] = "starboard"
+				flag_rp1["bow_wall"] = true
+				flag_rp1["hull"] = int(round(float(flag_rp1.get("hull_max", 100)) * 0.55))
+				flag_rp1["cad_hit_until_t"] = float(playtest.get("game_time")) + 0.30
+				flag_rp1["cad_hit_dur_t"] = 0.36
+				if fr_rp1.size() > 1:
+					var esc_rp1: Dictionary = fr_rp1[1] as Dictionary
+					esc_rp1["pos"] = Vector2(-145.0, 56.0)
+					esc_rp1["facing"] = -0.24
+					esc_rp1["wedge_side"] = "port"
+				var ls_rp1: Variant = playtest.get("light_show_ops")
+				var hs_rp1: Array = playtest.get("hostiles") as Array
+				if ls_rp1 != null:
+					var fp1: Vector2 = Vector2(flag_rp1["pos"])
+					ls_rp1.call("_fx_cm_burst", {"id": 99911, "pos": fp1 + Vector2(6.0, -3.0), "side": "friendly", "shooter": flag_rp1}, 8, 1.0)
+					ls_rp1.call("_fx_pd_show", flag_rp1, 10, 4, fp1 + Vector2(9.0, -2.0))
+					if not hs_rp1.is_empty():
+						var be_rp1: Array = playtest.get("beam_effects") as Array
+						be_rp1.append({"from": flag_rp1, "to": hs_rp1[0], "age": 0.08, "duration": 0.45, "count": 4, "graser": true, "energy_torpedo": false, "grav_lance": false})
+			playtest.set("cam_follow", false)
+			playtest.set("cam_pos", Vector2(-150.0, 48.0))
+			playtest.set("zoom", 16.0)
+			playtest.set("_zoom_target", -1.0)
+			if playtest.has_method("queue_redraw"):
+				playtest.call("queue_redraw")
+			await _wait_frames(8)
+			screens.append(await _capture_screen("10_closeup_3d_warships", playtest, true))
+
+	if _want_shot("mid_battle_paused"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var all_sc_rp2: Array = ScenarioDataType.load_all_scenarios()
+		var bas_rp2: Dictionary = {}
+		for sc_raw in all_sc_rp2:
+			var sc_d2: Dictionary = sc_raw
+			if str(sc_d2.get("id", "")) == "basilisk_station_sweep":
+				bas_rp2 = sc_d2
+				break
+		if not bas_rp2.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+			sbridge.call("_start_scenario_battle", bas_rp2)
+			await _wait_frames(4)
+			if playtest.has_method("_on_start_battle_pressed"):
+				playtest.call("_on_start_battle_pressed")
+			await _wait_frames(4)
+			var fr_rp2: Array = playtest.get("friendlies") as Array
+			var hs_rp2: Array = playtest.get("hostiles") as Array
+			var trails_rp2: Dictionary = playtest.get("trails") as Dictionary
+			for idx_f in range(fr_rp2.size()):
+				var fd2: Dictionary = fr_rp2[idx_f] as Dictionary
+				var fp2: Vector2 = Vector2(fd2["pos"])
+				var tpts: Array = []
+				for ti in range(12):
+					tpts.append(fp2 - Vector2(float(12 - ti) * 2.2, float(idx_f - 1) * 0.6))
+				trails_rp2[str(fd2.get("id", ""))] = tpts
+			if not fr_rp2.is_empty() and not hs_rp2.is_empty():
+				var f0_2: Dictionary = fr_rp2[0] as Dictionary
+				var h0_2: Dictionary = hs_rp2[0] as Dictionary
+				var f0p: Vector2 = Vector2(f0_2["pos"])
+				var h0p: Vector2 = Vector2(h0_2["pos"])
+				var hdir: Vector2 = (h0p - f0p).normalized()
+				var msl_arr: Array = playtest.get("missiles") as Array
+				msl_arr.append({
+					"id": 9101, "pos": f0p + hdir * 24.0, "vel": hdir * 6.0, "side": "friendly",
+					"n": 18, "n_initial": 18, "missile_type": "standard", "powered": true, "dead": false,
+					"target": h0_2, "shooter": f0_2, "trail": [f0p, f0p + hdir * 12.0, f0p + hdir * 24.0],
+				})
+				msl_arr.append({
+					"id": 9102, "pos": h0p - hdir * 28.0, "vel": -hdir * 6.0, "side": "hostile",
+					"n": 12, "n_initial": 12, "missile_type": "standard", "powered": true, "dead": false,
+					"target": f0_2, "shooter": h0_2, "trail": [h0p, h0p - hdir * 14.0, h0p - hdir * 28.0],
+				})
+				var be_rp2: Array = playtest.get("beam_effects") as Array
+				be_rp2.append({"from": f0_2, "to": h0_2, "age": 0.12, "duration": 0.45, "count": 6, "graser": true, "energy_torpedo": false, "grav_lance": false})
+				var sh_rp2: Array = playtest.get("shimmer_effects") as Array
+				sh_rp2.append({"ship": f0_2, "ship_id": str(f0_2.get("id", "")), "side": "starboard", "age": 0.18, "duration": 0.70, "strength": 0.85})
+				playtest.set("cam_pos", f0p.lerp(h0p, 0.28))
+			playtest.set("state", "pause")
+			playtest.set("pause_reason", "MID-BATTLE PAUSE CHECK")
+			playtest.set("cam_follow", false)
+			playtest.set("zoom", 1.8)
+			playtest.set("_zoom_target", -1.0)
+			if playtest.has_method("_update_status"):
+				playtest.call("_update_status")
+			if playtest.has_method("queue_redraw"):
+				playtest.call("queue_redraw")
+			await _wait_frames(8)
+			screens.append(await _capture_screen("11_mid_battle_paused", playtest, true))
+
+	if _want_shot("large_battle_lod"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var all_sc_rp3: Array = ScenarioDataType.load_all_scenarios()
+		var mant_rp3: Dictionary = {}
+		for sc_raw in all_sc_rp3:
+			var sc_d3: Dictionary = sc_raw
+			if str(sc_d3.get("id", "")) == "canon_first_battle_of_manticore":
+				mant_rp3 = sc_d3
+				break
+		if not mant_rp3.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+			sbridge.call("_start_scenario_battle", mant_rp3)
+			await _wait_frames(4)
+			if playtest.has_method("_on_start_battle_pressed"):
+				playtest.call("_on_start_battle_pressed")
+			await _wait_frames(4)
+			var cm_rp3: Variant = playtest.get("contact_manager")
+			var hs_rp3: Array = playtest.get("hostiles") as Array
+			if cm_rp3 != null:
+				for h_item in hs_rp3:
+					var hd3: Dictionary = h_item as Dictionary
+					cm_rp3.call("update_contact", "friendly", str(hd3.get("id", "")), true, Vector2(hd3["pos"]), Vector2(hd3["vel"]), float(playtest.get("game_time")), 10.0, true, 1.0)
+			playtest.set("cam_follow", false)
+			playtest.set("cam_pos", Vector2.ZERO)
+			playtest.set("zoom", 0.65)
+			playtest.set("_zoom_target", -1.0)
+			if playtest.has_method("queue_redraw"):
+				playtest.call("queue_redraw")
+			await _wait_frames(8)
+			screens.append(await _capture_screen("12_large_battle_lod", playtest, true))
+
+	if _want_shot("victory_aar"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var fl_chk: Array = playtest.get("fleet") as Array
+		if fl_chk.is_empty():
+			var all_sc_rp4: Array = ScenarioDataType.load_all_scenarios()
+			var bas_rp4: Dictionary = {}
+			for sc_raw in all_sc_rp4:
+				var sc_d4: Dictionary = sc_raw
+				if str(sc_d4.get("id", "")) == "basilisk_station_sweep":
+					bas_rp4 = sc_d4
+					break
+			if not bas_rp4.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+				sbridge.call("_start_scenario_battle", bas_rp4)
+				await _wait_frames(4)
+		var hs_rp4: Array = playtest.get("hostiles") as Array
+		for h_raw4 in hs_rp4:
+			var hd4: Dictionary = h_raw4 as Dictionary
+			hd4["alive"] = false
+			hd4["struck"] = true
+		var sc_rt4: Variant = playtest.get("scenario_rt")
+		if sc_rt4 != null:
+			sc_rt4.set("primary_status", "won")
+		playtest.set("turn", 9)
+		playtest.set("game_time", 84.5)
+		if playtest.has_method("_show_skirmish_after_action_modal"):
+			playtest.call("_show_skirmish_after_action_modal", 128.5, 34.0)
+		await _wait_frames(6)
+		screens.append(await _capture_screen("13_victory_aar", playtest, true))
+		var res_pnl: CanvasItem = playtest.get("strategic_result_panel") as CanvasItem
+		if res_pnl != null:
+			res_pnl.visible = false
 
 	# 8. Build 337: Settings Audio & Music Manager capture + all-track loader check
 	if _want_shot("settings_audio"):

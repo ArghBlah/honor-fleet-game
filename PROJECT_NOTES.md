@@ -5,7 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 396 (**Build 396 [Antigravity]: Packet 03 — Fixed-Timestep Determinism, VFX Time-Scale Sync, Renderer-Decoupled LOS & Exit Leak Cleanup**; `BUILD_LABEL` in `scripts/playtest.gd` reads `396`).
+- Latest build: 397 (**Build 397 [Antigravity]: Packet 04 — Mid-Battle Save/Load & Expanded Before/After Visual Audit Suite**; `BUILD_LABEL` in `scripts/playtest.gd` reads `397`).
+
+### Build 397 — Packet 04: Mid-Battle Save/Load & Expanded Before/After Visual Audit Suite (`[Antigravity]`)
+- **Mid-Battle Save/Load (`battle_state.gd`, `ship_damage_state.gd`, `contact_manager.gd`, `pod_ops.gd`, `lac_ops.gd`, `scenario_runtime.gd`, `pause_menu_overlay.gd`, `strategic_bridge_ops.gd`, `playtest.gd`):** Added full `BattleState.to_dict()` / `from_dict()` persistence with typed data-only JSON encoding (`Vector2`, `Vector2i`, `Color`, `INF`, `PackedVector2Array`, `ShipDamageState`, live `ship_ref` identity graph, integer-key restoration, numeric clamping, and `damage_rng.seed`/`state` fidelity) covering ships, damage, orders, salvos, CMs, pods, LACs, probes/satellites/mines, contacts, formations, control groups, AI, mutiny/boarding timers, scenario runtime, and bridge chatter; added atomic `.tmp` + `.bak` `user://battle_save.json` I/O wired to `Save Battle` / `Load Battle` inside `PauseMenuOverlay` (dropping reloaded mid-exec saves safely into pause/plan).
+- **Expanded Visual Audit Suite (`tools/ui_audit.gd`):** Added `--shots review_pack` shortcut expanding to 4 deterministic Phase 2/3 before/after capture targets: `10_closeup_3d_warships`, `11_mid_battle_paused`, `12_large_battle_lod`, and `13_victory_aar`.
 
 ### Build 396 — Packet 03: Fixed-Timestep Determinism, VFX Time-Scale Sync, Renderer-Decoupled LOS & Exit Leak Cleanup (`[Antigravity]`)
 - **Fixed-Timestep Accumulator & Seeded Per-Battle RNG (`playtest.gd`, `vector_vfx.gd`, `ship_breakup_vfx.gd`, `battle_state.gd`):** Converted `_process()` simulation stepping to a strict `SIM_STEP := 0.025` (40 Hz; exact 400 steps/cycle) accumulator with capped per-frame steps (`24`) and preserved fractional remainder, added deterministic per-battle seeding (`seed_battle_rng()` / `_derive_battle_seed()` / `battle_seed`), and replaced all remaining bare `randi()` / `randi_range()` / `randomize()` calls in `playtest.gd`, `vector_vfx.gd`, and `ship_breakup_vfx.gd`.

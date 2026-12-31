@@ -122,7 +122,7 @@
 
 ---
 
-### [ ] Packet 04 — Mid-Battle Save/Load & Expanded Before/After Visual Audit Suite
+### [x] Done (Build 397) — Packet 04 — Mid-Battle Save/Load & Expanded Before/After Visual Audit Suite
 - **Target Build:** `Build 397` · **Owner:** `[Antigravity]` · **Effort:** `M`
 - **Goal:** Allow players to save and resume long tactical battles mid-fight, and upgrade `tools/ui_audit.gd` so every Phase 2/3 visual build gets crisp automated before/after screenshots.
 - **Exact Tasks & Files/Line Anchors:**

@@ -257,7 +257,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "396"
+const BUILD_LABEL := "397"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1012,6 +1012,8 @@ func _ready() -> void:
 	pause_menu_ui.save_requested.connect(strategic_bridge_ops._on_pause_menu_save)
 	pause_menu_ui.load_requested.connect(strategic_bridge_ops._on_pause_menu_load)
 	pause_menu_ui.load_prebattle_requested.connect(strategic_bridge_ops._on_pause_menu_load_prebattle)
+	pause_menu_ui.save_battle_requested.connect(strategic_bridge_ops._on_pause_menu_save_battle)
+	pause_menu_ui.load_battle_requested.connect(strategic_bridge_ops._on_pause_menu_load_battle)
 	pause_menu_ui.save_browser_requested.connect(strategic_bridge_ops._open_save_browser)
 	pause_menu_ui.settings_requested.connect(strategic_bridge_ops._open_settings)
 	pause_menu_ui.glossary_requested.connect(func() -> void: open_glossary())
