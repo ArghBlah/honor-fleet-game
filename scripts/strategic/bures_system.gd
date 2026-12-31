@@ -494,6 +494,7 @@ static func monthly_tick(state) -> void:
 						var refit_hint := " (Dock ships at a Shipyard or Depot for quick tech refit)" if SHIP_TECH_FIELDS.has(f) else ""
 						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!%s" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"]), refit_hint], "alert")
 						state.pending_breakthrough_pause = true
+						state.queue_stinger("tech_breakthrough")
 		# Passive Sensors & Comms sweep can uncover hidden Pirate Bases near owned systems/fleets
 		var sensor_lv := int(levels.get("sensors", 0))
 		if sensor_lv > 0 and fid == state.player_faction:

@@ -48,6 +48,10 @@ const MANUAL_XFADE_SEC := 0.45
 const MUSIC_MAX_LINEAR := 0.72
 const STINGER_DUCK_GAIN := 0.56
 const STREAM_CACHE_MAX := 8
+const SILENCE_4X_PEACE_MIN := 12.0
+const SILENCE_4X_PEACE_MAX := 28.0
+const SILENCE_BATTLE_OPEN_MIN := 6.0
+const SILENCE_BATTLE_OPEN_MAX := 14.0
 
 var g: Control
 var _deck_a: AudioStreamPlayer
@@ -74,6 +78,10 @@ var _xfade_active: bool = false
 var _xfade_t: float = 0.0
 var _xfade_dur: float = 1.8
 var _fade_in_only: bool = false
+var _fade_out_only: bool = false
+var _fade_out_start_gain: float = 1.0
+var _silence_remaining_sec: float = 0.0
+var _silence_reason: String = ""
 var _deck_a_gain: float = 0.0
 var _deck_b_gain: float = 0.0
 var _history: Array[String] = []
@@ -514,6 +522,9 @@ func play_stinger(kind: String, intensity: float = 1.0, force_audition: bool = f
 	var stream: AudioStream = _stingers.get_stream(kind)
 	if stream == null:
 		return false
+	if _silence_reason == "battle_open" and (kind == "first_salvo" or kind == "capital_loss_friendly" or kind == "capital_loss_hostile"):
+		_silence_remaining_sec = 0.0
+		_silence_reason = ""
 	var duck_s: float = MusicStingersType.duck_duration_for(kind)
 	var slen: float = stream.get_length()
 	if slen > 0.5:
@@ -643,6 +654,7 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 	if old_playing and xfade_sec > 0.05:
 		_xfade_active = true
 		_fade_in_only = false
+		_fade_out_only = false
 		_xfade_t = 0.0
 		_xfade_dur = xfade_sec
 		if new_deck_idx == 0:
@@ -658,6 +670,7 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 			old_p.stop()
 		_xfade_active = true
 		_fade_in_only = true
+		_fade_out_only = false
 		_xfade_t = 0.0
 		_xfade_dur = minf(xfade_sec, 1.0)
 		if new_deck_idx == 0:
@@ -673,6 +686,7 @@ func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = tru
 			old_p.stop()
 		_xfade_active = false
 		_fade_in_only = false
+		_fade_out_only = false
 		_deck_a_gain = 1.0 if new_deck_idx == 0 else 0.0
 		_deck_b_gain = 1.0 if new_deck_idx == 1 else 0.0
 		_apply_deck_db(_deck_a, _deck_a_gain)
@@ -779,6 +793,33 @@ func _peek_next_track(pool: Array[Dictionary], bag_key: String, avoid_id: String
 	return pool[0]
 
 
+func is_in_silence_gap() -> bool:
+	return _silence_remaining_sec > 0.0
+
+
+func _enter_silence_gap(duration_sec: float, reason: String, fade_out_sec: float = 1.6) -> void:
+	_silence_remaining_sec = maxf(0.0, duration_sec)
+	_silence_reason = reason
+	var act_p: AudioStreamPlayer = _active_player()
+	if act_p != null and act_p.playing and fade_out_sec > 0.05 and not _paused:
+		_xfade_active = true
+		_fade_out_only = true
+		_fade_in_only = false
+		_xfade_t = 0.0
+		_xfade_dur = fade_out_sec
+		_fade_out_start_gain = _deck_a_gain if _active_deck == 0 else _deck_b_gain
+	else:
+		_xfade_active = false
+		_fade_out_only = false
+		_fade_in_only = false
+		if _deck_a != null and _deck_a.playing:
+			_deck_a.stop()
+		if _deck_b != null and _deck_b.playing:
+			_deck_b.stop()
+		_deck_a_gain = 0.0
+		_deck_b_gain = 0.0
+
+
 func step(delta: float, active_context: String, active_substate: String = "") -> void:
 	_poll_prefetch()
 	if _tracks.is_empty() or _deck_a == null or _deck_b == null:
@@ -807,15 +848,42 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 		_pending_substate_sec = 0.0
 		if was_empty or (GameSettingsType.music_context_mode() == "auto" and not _paused):
 			_manual_context_override = false
-			var cur_d: Dictionary = _find_track(_current_track_id)
-			var already_matching: bool = (not cur_d.is_empty() and str(cur_d["context"]) == active_context and GameSettingsType.is_music_track_enabled(_current_track_id))
-			if already_matching and active_substate != "" and str(cur_d.get("substate", "")) != active_substate:
-				already_matching = false
-			if was_empty or not already_matching:
-				var pool_c: Array[Dictionary] = _eligible_pool(active_context, active_substate)
-				if not pool_c.is_empty():
-					var pick_c: Dictionary = _pick_shuffled_track(pool_c, _bag_key(active_context, active_substate), _current_track_id)
-					_start_track(pick_c, 0.8 if was_empty else CONTEXT_XFADE_SEC, not was_empty)
+			if not was_empty and active_context == "battle" and active_substate == "battle_stalk":
+				var stalk_pool: Array[Dictionary] = _eligible_pool(active_context, active_substate)
+				if not stalk_pool.is_empty():
+					var stalk_cand: Dictionary = _peek_next_track(stalk_pool, _bag_key(active_context, active_substate), _current_track_id)
+					if not stalk_cand.is_empty():
+						_prefetched_next_id = str(stalk_cand["id"])
+						_request_prefetch(stalk_cand)
+				_enter_silence_gap(_rng.randf_range(SILENCE_BATTLE_OPEN_MIN, SILENCE_BATTLE_OPEN_MAX), "battle_open", 1.6)
+			else:
+				_silence_remaining_sec = 0.0
+				_silence_reason = ""
+				var cur_d: Dictionary = _find_track(_current_track_id)
+				var already_matching: bool = (not cur_d.is_empty() and str(cur_d["context"]) == active_context and GameSettingsType.is_music_track_enabled(_current_track_id))
+				if already_matching and active_substate != "" and str(cur_d.get("substate", "")) != active_substate:
+					already_matching = false
+				if was_empty or not already_matching:
+					var pool_c: Array[Dictionary] = _eligible_pool(active_context, active_substate)
+					if not pool_c.is_empty():
+						var pick_c: Dictionary = _pick_shuffled_track(pool_c, _bag_key(active_context, active_substate), _current_track_id)
+						_start_track(pick_c, 0.8 if was_empty else CONTEXT_XFADE_SEC, not was_empty)
+	elif _silence_remaining_sec > 0.0 and not _paused:
+		# Break silence immediately on combat/tension escalation.
+		var escalating_out: bool = (active_substate == "battle_engaged" or active_substate == "battle_climax" or active_substate == "4x_tension" or active_substate == "4x_somber")
+		if escalating_out and GameSettingsType.music_context_mode() == "auto" and not _manual_context_override:
+			_silence_remaining_sec = 0.0
+			_silence_reason = ""
+			_current_substate = active_substate
+			var pool_e: Array[Dictionary] = _eligible_pool(_current_context, active_substate)
+			if not pool_e.is_empty():
+				var pick_e: Dictionary = _pick_shuffled_track(pool_e, _bag_key(_current_context, active_substate), _current_track_id)
+				_start_track(pick_e, 1.2, true)
+		else:
+			_silence_remaining_sec = maxf(0.0, _silence_remaining_sec - delta)
+			if _silence_remaining_sec <= 0.0:
+				_silence_reason = ""
+				_advance_auto(2.4)
 	elif active_substate != "" and active_substate != _current_substate and GameSettingsType.music_context_mode() == "auto" and not _manual_context_override and not _paused:
 		# Build 387: Anti-thrash sub-state crossfading (escalate faster, de-escalate patiently).
 		if active_substate == _pending_substate:
@@ -844,36 +912,58 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 		_pending_substate = ""
 		_pending_substate_sec = 0.0
 
-	# Advance active crossfade
+	# Advance active crossfade (including fade-out-to-silence)
 	if _xfade_active and not _paused:
 		_xfade_t = minf(1.0, _xfade_t + delta / maxf(0.05, _xfade_dur))
-		var in_g: float = sin(_xfade_t * PI * 0.5)
-		var out_g: float = 0.0 if _fade_in_only else cos(_xfade_t * PI * 0.5)
-		if _active_deck == 0:
-			_deck_a_gain = in_g
-			_deck_b_gain = out_g
+		if _fade_out_only:
+			var fo_g: float = _fade_out_start_gain * cos(_xfade_t * PI * 0.5)
+			if _active_deck == 0:
+				_deck_a_gain = fo_g
+				_deck_b_gain = 0.0
+			else:
+				_deck_b_gain = fo_g
+				_deck_a_gain = 0.0
+			_apply_deck_db(_deck_a, _deck_a_gain)
+			_apply_deck_db(_deck_b, _deck_b_gain)
+			if _xfade_t >= 1.0:
+				_xfade_active = false
+				_fade_out_only = false
+				if _deck_a != null and _deck_a.playing:
+					_deck_a.stop()
+				if _deck_b != null and _deck_b.playing:
+					_deck_b.stop()
 		else:
-			_deck_b_gain = in_g
-			_deck_a_gain = out_g
-		_apply_deck_db(_deck_a, _deck_a_gain)
-		_apply_deck_db(_deck_b, _deck_b_gain)
-		if _xfade_t >= 1.0:
-			_xfade_active = false
-			_fade_in_only = false
-			var off_p: AudioStreamPlayer = _inactive_player()
-			if off_p != null and off_p.playing:
-				off_p.stop()
+			var in_g: float = sin(_xfade_t * PI * 0.5)
+			var out_g: float = 0.0 if _fade_in_only else cos(_xfade_t * PI * 0.5)
+			if _active_deck == 0:
+				_deck_a_gain = in_g
+				_deck_b_gain = out_g
+			else:
+				_deck_b_gain = in_g
+				_deck_a_gain = out_g
+			_apply_deck_db(_deck_a, _deck_a_gain)
+			_apply_deck_db(_deck_b, _deck_b_gain)
+			if _xfade_t >= 1.0:
+				_xfade_active = false
+				_fade_in_only = false
+				var off_p: AudioStreamPlayer = _inactive_player()
+				if off_p != null and off_p.playing:
+					off_p.stop()
 
-	if _paused or _current_track_id == "":
+	if _paused or _current_track_id == "" or _silence_remaining_sec > 0.0:
 		return
 
-	# Monitor active track end for graceful looping / playlist progression
+	# Monitor active track end for graceful looping / playlist progression (with 4X peace breathing gap).
 	var act_p: AudioStreamPlayer = _active_player()
 	if act_p == null:
 		return
 	var dur: float = current_duration_sec()
+	var want_peace_gap: bool = (_current_context == "4x" and _current_substate == "4x_peace" and not _manual_context_override and not GameSettingsType.music_repeat_one())
 	if not act_p.playing:
-		_advance_auto(LOOP_XFADE_SEC)
+		if want_peace_gap:
+			_enter_silence_gap(_rng.randf_range(SILENCE_4X_PEACE_MIN, SILENCE_4X_PEACE_MAX), "4x_peace", 0.0)
+		else:
+			_advance_auto(LOOP_XFADE_SEC)
 	elif not _xfade_active and dur > LOOP_XFADE_SEC * 2.5:
 		var pos: float = act_p.get_playback_position()
 		if pos >= dur - 10.0 and _prefetch_task_id < 0:
@@ -885,7 +975,10 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 				if not next_cand.is_empty():
 					_prefetched_next_id = str(next_cand["id"])
 					_request_prefetch(next_cand)
-		if pos >= dur - LOOP_XFADE_SEC:
+		if want_peace_gap:
+			if pos >= dur - 0.18:
+				_enter_silence_gap(_rng.randf_range(SILENCE_4X_PEACE_MIN, SILENCE_4X_PEACE_MAX), "4x_peace", 0.0)
+		elif pos >= dur - LOOP_XFADE_SEC:
 			_advance_auto(LOOP_XFADE_SEC)
 
 
@@ -958,6 +1051,8 @@ func next_track() -> void:
 			break
 	var next_i: int = (idx + 1) % pool.size() if idx >= 0 else 0
 	_paused = false
+	_silence_remaining_sec = 0.0
+	_silence_reason = ""
 	_start_track(pool[next_i], MANUAL_XFADE_SEC, true)
 
 
@@ -988,6 +1083,8 @@ func prev_track() -> void:
 			break
 	var prev_i: int = (idx - 1 + pool.size()) % pool.size() if idx >= 0 else pool.size() - 1
 	_paused = false
+	_silence_remaining_sec = 0.0
+	_silence_reason = ""
 	_start_track(pool[prev_i], MANUAL_XFADE_SEC, false)
 
 
@@ -996,6 +1093,8 @@ func play_track_by_id(track_id: String) -> bool:
 	if tr_d.is_empty():
 		return false
 	_paused = false
+	_silence_remaining_sec = 0.0
+	_silence_reason = ""
 	if GameSettingsType.music_context_mode() == "auto" and str(tr_d["context"]) != _current_context:
 		_manual_context_override = true
 	else:
@@ -1045,6 +1144,9 @@ func current_duration_sec() -> float:
 func stop_all() -> void:
 	_xfade_active = false
 	_fade_in_only = false
+	_fade_out_only = false
+	_silence_remaining_sec = 0.0
+	_silence_reason = ""
 	if _deck_a != null:
 		_deck_a.stop()
 	if _deck_b != null:

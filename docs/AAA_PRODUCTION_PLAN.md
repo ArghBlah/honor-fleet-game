@@ -224,7 +224,7 @@
 
 ---
 
-### [ ] Packet 09 — Homeworld Soundscape: Zoom Audio, 4X UI SFX, Biome Ambience & Audio Mix
+### [x] Done (Build 405) — Packet 09 — Homeworld Soundscape: Zoom Audio, 4X UI SFX, Biome Ambience & Audio Mix
 - **Target Build:** `Build 402` · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Give the game *Homeworld*'s signature acoustic zoom contrast, clean 24v24 battle mixing, tactile 4X Bureau audio, biome-aware space ambience, and dramatic musical breathing room.
 - **Exact Tasks & Files/Line Anchors:**

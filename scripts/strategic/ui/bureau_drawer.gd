@@ -13,6 +13,7 @@ const BuResPanelType = preload("res://scripts/strategic/ui/bures_panel.gd")
 const BudgetPanelType = preload("res://scripts/strategic/ui/budget_panel.gd")
 const DiplomacyPanelType = preload("res://scripts/strategic/ui/diplomacy_panel.gd")
 const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")
 
 signal state_changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
@@ -199,6 +200,7 @@ func open_tab(tab_id: String, st: StrategicStateType = null, instant: bool = fal
 		if _content_card != null:
 			_content_card.modulate.a = 1.0
 	elif was_open:
+		UiAudioType.play_cue("tab_switch")
 		modulate.a = 1.0
 		offset_top = _base_offset_top
 		offset_bottom = _base_offset_bottom
@@ -208,6 +210,7 @@ func open_tab(tab_id: String, st: StrategicStateType = null, instant: bool = fal
 			_anim_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			_anim_tween.tween_property(_content_card, "modulate:a", 1.0, 0.09)
 	else:
+		UiAudioType.play_cue("drawer_open")
 		modulate.a = 0.0
 		offset_top = _base_offset_top + 18.0
 		offset_bottom = _base_offset_bottom + 18.0
@@ -243,6 +246,7 @@ func close_drawer(instant: bool = false) -> void:
 		offset_bottom = _base_offset_bottom
 		closed.emit()
 		return
+	UiAudioType.play_cue("drawer_close")
 	_anim_tween = create_tween()
 	_anim_tween.set_parallel(true)
 	_anim_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)

@@ -379,7 +379,18 @@ var pending_border_alert: Dictionary = {} # Build 322: smart auto-slow callout o
 var recent_wormhole_pulses: Array = []    # Build 322: transient 0.5d wormhole transit pulse rings
 var pending_neutral_supply_prompt: Dictionary = {} # Build 137: player prompt for neutral-port markup supplies
 var pending_breakthrough_pause: bool = false # Build 153: auto-pause on player BuRes breakthrough
+var pending_stingers: Array[String] = [] # Build 405 (Packet 09): transient 4X orchestral stinger queue
 var command_cycle: Dictionary = {} # Build 212: Phase 1 WEGO Command-Cycle state & batched briefing
+
+
+func queue_stinger(kind: String) -> void:
+	if kind == "":
+		return
+	if not pending_stingers.is_empty() and pending_stingers[pending_stingers.size() - 1] == kind:
+		return
+	if pending_stingers.size() >= 4:
+		pending_stingers.pop_front()
+	pending_stingers.append(kind)
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
 var _custom_power_cache: Dictionary = {}
@@ -676,6 +687,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	recent_wormhole_pulses.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
+	pending_stingers.clear()
 	command_cycle = CommandCycleType.make_default()
 	invalidate_fleet_cache()
 	_init_empires()
@@ -3718,6 +3730,7 @@ func from_dict(d: Dictionary) -> bool:
 	recent_wormhole_pulses.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
+	pending_stingers.clear()
 	var raw_cmd_cycle = d.get("command_cycle", {})
 	command_cycle = CommandCycleType.deserialize_dict(raw_cmd_cycle as Dictionary if typeof(raw_cmd_cycle) == TYPE_DICTIONARY else {})
 	invalidate_fleet_cache()

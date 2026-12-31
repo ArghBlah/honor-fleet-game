@@ -565,6 +565,8 @@ static func declare_war(state, attacker: String, target: String, defensive_overr
 		state.add_log("WAR DECLARED: %s declared war on %s! [Unprovoked War: -6%% Approval]" % [a_name, t_name], "alert")
 	else:
 		state.add_log("WAR DECLARED: %s declared war on %s!" % [a_name, t_name], "alert")
+	if attacker == state.player_faction or target == state.player_faction:
+		state.queue_stinger("war_declared")
 	return {"ok": true, "msg": "War declared against %s!" % t_name}
 
 
@@ -929,6 +931,8 @@ static func _enact_peace_truce(state, f1: String, f2: String) -> void:
 	var n1 := str((state.FACTION_DEFS[f1] as Dictionary)["name"])
 	var n2 := str((state.FACTION_DEFS[f2] as Dictionary)["name"])
 	state.add_log("PEACE TREATY: %s and %s signed a 6-month Truce!" % [n1, n2], "info")
+	if f1 == state.player_faction or f2 == state.player_faction:
+		state.queue_stinger("peace_treaty")
 	# Build 245: Immediate war-exhaustion relief on signing peace & revert wartime Accelerated Academy
 	for fid in [f1, f2]:
 		var f_s := str(fid)

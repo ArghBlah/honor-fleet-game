@@ -14,6 +14,7 @@ const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const OniType = preload("res://scripts/strategic/oni_system.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")
 
 static var _lc_cache: Script = null
 
@@ -149,6 +150,7 @@ func _build_ui() -> void:
 	major_tab_btn.custom_minimum_size = Vector2(0.0, 28.0)
 	major_tab_btn.add_theme_font_size_override("font_size", 12)
 	major_tab_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		active_subtab = "major"
 		_update_subtab_vis()
 		refresh(state)
@@ -160,6 +162,7 @@ func _build_ui() -> void:
 	polities_tab_btn.add_theme_font_size_override("font_size", 12)
 	polities_tab_btn.tooltip_text = "Court Grayson, Erewhon, Zanzibar, Alizon, Trevor's Star & Torch for unique Empire Boons and Patron Quests — or subjugate them by force."
 	polities_tab_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		active_subtab = "polities"
 		_update_subtab_vis()
 		refresh(state)
@@ -171,6 +174,7 @@ func _build_ui() -> void:
 	solarian_tab_btn.add_theme_font_size_override("font_size", 12)
 	solarian_tab_btn.tooltip_text = "Track Solarian League OFS escalation, Talbott Cluster annexation plebiscite, and 1919/1921 PD Grand Alliance coalition diplomacy."
 	solarian_tab_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		active_subtab = "solarian"
 		_update_subtab_vis()
 		refresh(state)
@@ -294,6 +298,7 @@ func _build_ui() -> void:
 	blocs_view_btn.add_theme_font_size_override("font_size", 12)
 	blocs_view_btn.tooltip_text = "Inspect the 4 Domestic Coalition Blocs, internal faction leans, doctrines & Policy Directives."
 	blocs_view_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		_politics_view = "blocs"
 		_update_politics_subview()
 	)
@@ -304,6 +309,7 @@ func _build_ui() -> void:
 	mandates_view_btn.add_theme_font_size_override("font_size", 12)
 	mandates_view_btn.tooltip_text = "Review active WAC Political Inquiries, Admiralty Mandates & Admiralty Petitions to Government."
 	mandates_view_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		_politics_view = "mandates"
 		_update_politics_subview()
 	)
@@ -885,6 +891,7 @@ func refresh(st: StrategicStateType) -> void:
 			_apply_gov_rec_style(pbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "peace"), "Peace", p_tip)
 			pbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.propose_peace(state, state.player_faction, cap_fid)
+				UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
 				changed.emit(str(res.get("msg", "")))
 			)
 			act_hb.add_child(pbtn)
@@ -901,6 +908,7 @@ func refresh(st: StrategicStateType) -> void:
 				_apply_gov_rec_style(tbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "trade"), "Trade", "Recommend a mutual Trade Pact (+12% monthly trade income; ~28 days; requires Relations >= +10).")
 				tbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_trade_pact(state, state.player_faction, cap_fid)
+					UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(tbtn)
@@ -913,6 +921,7 @@ func refresh(st: StrategicStateType) -> void:
 				_apply_gov_rec_style(nbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "nap"), "NAP", "Recommend a Non-Aggression Pact (+15 Relations; ~18 days; requires Relations >= -10).")
 				nbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_nap(state, state.player_faction, cap_fid)
+					UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(nbtn)
@@ -925,6 +934,7 @@ func refresh(st: StrategicStateType) -> void:
 				_apply_gov_rec_style(sbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "sensor_pact"), "Sensors", "Recommend a mutual Sensor & Traffic Sharing Pact (~14 days; requires Relations >= +15, or +5 with NAP/Trade).")
 				sbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_sensor_pact(state, state.player_faction, cap_fid)
+					UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(sbtn)
@@ -937,6 +947,7 @@ func refresh(st: StrategicStateType) -> void:
 				tf_btn.tooltip_text = ("Lift the punitive Tariff Squeeze on %s (+8 Relations, cools grievances & eases cross-border trade)." % emp_name) if cb_tariff else ("Impose a punitive Tariff Squeeze on %s (-8%% Empire Trade, -35%% cross-border lanes, Escalation -> L2, -10 Relations)." % emp_name)
 				tf_btn.pressed.connect(func() -> void:
 					var res: Dictionary = DiplomacyType.lift_tariff_squeeze(state, state.player_faction, cap_fid) if cb_tariff else DiplomacyType.impose_tariff_squeeze(state, state.player_faction, cap_fid)
+					UiAudioType.play_cue(("diplomacy_seal" if cb_tariff else "war_ultimatum") if bool(res.get("ok", false)) else "reject_thud")
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(tf_btn)
@@ -947,6 +958,7 @@ func refresh(st: StrategicStateType) -> void:
 			_apply_gov_rec_style(dbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "threat"), "Threat", "Recommend a border ultimatum leveraging naval superiority to extract Credit concessions (~10 days; -22 Relations; risks war!).")
 			dbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.issue_threat_demand(state, state.player_faction, cap_fid)
+				UiAudioType.play_cue("war_ultimatum" if bool(res.get("ok", false)) else "reject_thud")
 				changed.emit(str(res.get("msg", "")))
 			)
 			act_hb.add_child(dbtn)
@@ -965,11 +977,14 @@ func refresh(st: StrategicStateType) -> void:
 			wbtn.tooltip_text = ("Click again to formally DECLARE WAR on %s!" % emp_name) if is_confirming else str(w_chk["msg"])
 			wbtn.pressed.connect(func() -> void:
 				if _confirm_war_fid != cap_fid:
+					UiAudioType.play_cue("war_ultimatum")
 					_confirm_war_fid = cap_fid
 					refresh(state)
 					return
 				_confirm_war_fid = ""
 				var res := DiplomacyType.declare_war(state, state.player_faction, cap_fid)
+				if not bool(res.get("ok", false)):
+					UiAudioType.play_cue("reject_thud")
 				changed.emit(str(res.get("msg", "")))
 			)
 			act_hb.add_child(wbtn)
@@ -986,6 +1001,7 @@ func refresh(st: StrategicStateType) -> void:
 			pow_btn.tooltip_text = "Propose Cartel POW Exchange (They hold %d of ours · We hold %d of theirs). Returns rescued officers to BuPers Reserve." % [pow_they, pow_we]
 			pow_btn.pressed.connect(func() -> void:
 				var pres: Dictionary = DiplomacyType.propose_pow_exchange(state, state.player_faction, cap_fid)
+				UiAudioType.play_cue("diplomacy_seal" if bool(pres.get("ok", false)) else "reject_thud")
 				changed.emit(str(pres.get("msg", "")))
 			)
 			act_hb.add_child(pow_btn)

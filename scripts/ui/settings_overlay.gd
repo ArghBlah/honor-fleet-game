@@ -856,6 +856,35 @@ func _build_ui() -> void:
 		stinger_row.add_child(sbtn)
 		stinger_audition_btns[skind] = sbtn
 
+	var stinger_4x_row := HBoxContainer.new()
+	stinger_4x_row.add_theme_constant_override("separation", 6)
+	_audio_page.add_child(stinger_4x_row)
+	var stg4_lbl := Label.new()
+	stg4_lbl.text = "4X Stingers:"
+	stg4_lbl.add_theme_font_size_override("font_size", 11)
+	stg4_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	stinger_4x_row.add_child(stg4_lbl)
+	for stg4_spec in [
+		{"kind": "war_declared", "label": "War"},
+		{"kind": "peace_treaty", "label": "Peace"},
+		{"kind": "tech_breakthrough", "label": "Tech"},
+		{"kind": "capital_commissioned", "label": "Keel"},
+		{"kind": "system_captured_lost", "label": "System"},
+	]:
+		var sd4: Dictionary = stg4_spec
+		var skind4: String = str(sd4["kind"])
+		var sbtn4 := Button.new()
+		sbtn4.text = str(sd4["label"])
+		sbtn4.custom_minimum_size = Vector2(0.0, 24.0)
+		sbtn4.add_theme_font_size_override("font_size", 11)
+		sbtn4.tooltip_text = "Audition the '%s' 4X orchestral stinger" % str(sd4["label"])
+		sbtn4.pressed.connect(func() -> void:
+			if _music_mgr != null:
+				_music_mgr.play_stinger(skind4, 1.0, true)
+		)
+		stinger_4x_row.add_child(sbtn4)
+		stinger_audition_btns[skind4] = sbtn4
+
 	_audio_page.add_child(HSeparator.new())
 
 	var mu_hdr_row := HBoxContainer.new()

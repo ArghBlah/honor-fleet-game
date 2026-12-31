@@ -35,6 +35,8 @@ const ShowcaseDirectorType = preload("res://scripts/scenarios/showcase_director.
 const ShowcaseOverlayType = preload("res://scripts/ui/showcase_overlay.gd") # Build 341
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")           # Build 405
+const TacticalLodClusterType = preload("res://scripts/ui/tactical_lod_cluster.gd") # Build 384/405
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const MusicManagerType = preload("res://scripts/audio/music_manager.gd")   # Build 337/387
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
@@ -257,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "404"
+const BUILD_LABEL := "405"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -940,6 +942,7 @@ func _ready() -> void:
 	_build_ui()
 	vector_vfx.setup_gpu_bloom()
 	tactical_audio.setup()
+	UiAudioType.bind_host(self)
 	music_manager.setup()
 	_style_checkboxes(self)
 	campaign = CampaignStateType.new()
@@ -973,6 +976,8 @@ func _ready() -> void:
 	strategic_ui.set_build_label(BUILD_LABEL)
 	if tactical_audio != null:
 		strategic_ui.set_audio_engine(tactical_audio)
+	if music_manager != null:
+		strategic_ui.set_music_manager(music_manager)
 	strategic_ui.command_battle_requested.connect(strategic_bridge_ops._start_strategic_battle)
 	strategic_ui.main_menu_requested.connect(strategic_bridge_ops._open_main_menu)
 	strategic_ui.settings_requested.connect(strategic_bridge_ops._open_settings)
@@ -4619,6 +4624,7 @@ func _exit_tree() -> void:
 		vector_vfx.shutdown()
 	if music_manager != null:
 		music_manager.shutdown()
+	UiAudioType.shutdown()
 	if tactical_audio != null:
 		tactical_audio.shutdown()
 	nebula_texture = null
@@ -4702,11 +4708,14 @@ func _process(delta: float) -> void:
 					break
 			combat_heat = clampf(combat_heat, 0.0, 1.0)
 		var in_strat_audio: bool = (strategic_ui != null and strategic_ui.visible) and not (main_menu_ui != null and main_menu_ui.visible) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
-		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta, in_strat_audio)
+		var zoom_meter_a: float = TacticalLodClusterType.zoom_to_meter(zoom, ZOOM_MIN, ZOOM_MAX) if in_tac_audio else 50.0
+		var bd_spec_a: Dictionary = tactical_map_draw_ops.get_backdrop_spec() if tactical_map_draw_ops != null else {}
+		var amb_biome_a: String = TacticalAudioType.resolve_ambient_biome(in_tac_audio, in_strat_audio, strategic_ui != null and bool(strategic_ui.system_view_active), bd_spec_a)
+		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta, in_strat_audio, amb_biome_a, zoom_meter_a)
 		tactical_audio.step_cic_chatter(delta, in_tac_audio, state == "exec", live_msl_n)
 		var in_battle_mix: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario"
 		var tac_paused_mix: bool = ((state != "exec" and state != "over") or PauseMenuOverlayType.is_open()) and not SettingsOverlayType.is_open()
-		tactical_audio.step_mix(delta, tac_paused_mix, in_battle_mix)
+		tactical_audio.step_mix(delta, tac_paused_mix, in_battle_mix, zoom_meter_a)
 	if music_manager != null:
 		var music_ctx: String = "intro"
 		var music_sub: String = "intro_main"
@@ -6930,7 +6939,7 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 	var helm_note := "" if helm == "AVG" else " (%s helm)" % GRADE_NAMES.get(helm, helm)
 	_log("%s rolls to put its wedge %s; %.1f s%s." % [_shown_name(s), where, float(s["wedge_roll_left"]), helm_note])
 	if tactical_audio != null:
-		tactical_audio.play("wedge_roll", Vector2(s["pos"]), 0.90)
+		tactical_audio.play("wedge_roll", Vector2(s["pos"]), 0.90, 0.0, float(_ship_tons(s)))
 	_record_event("wedge_order", {"ship_id": str(s["id"]), "side": side})
 
 
@@ -8985,7 +8994,7 @@ func _spawn_escape_pods_and_debris(s: Dictionary, exploded: bool, do_breakup: bo
 		if vector_vfx != null:
 			vector_vfx.spawn_ship_breakup(s, _ship_color(s), exploded)
 		if tactical_audio != null and not exploded and (not _is_hostile(s) or _detected_ship(s)):
-			tactical_audio.play("ship_breakup", Vector2(s["pos"]), 1.1)
+			tactical_audio.play("ship_breakup", Vector2(s["pos"]), 1.1, 0.0, float(tons))
 	var new_debris := EscapePodsType.make_debris(Vector2(s["pos"]), Vector2(s["vel"]), ShipSilhouetteType.heft(tons), exploded, damage_rng)
 	debris_pieces.append_array(new_debris)
 	if debris_pieces.size() > EscapePodsType.DEBRIS_CAP:
@@ -9004,7 +9013,7 @@ func _ship_explodes(s: Dictionary) -> void:
 	if vector_vfx != null:
 		vector_vfx.trigger_ship_explosion(s, heft, bool(s.get("reactor_breach", false)), ShipExplosionType.BLAST_RADIUS)
 	if tactical_audio != null:
-		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
+		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4), 0.0, float(tons))
 	if tons >= 450000:
 		_music_battle_capital_lost_sec = 75.0
 		_music_battle_capital_lost = true
@@ -9077,7 +9086,7 @@ func _process_destroyed_ships() -> void:
 				if vector_vfx != null:
 					vector_vfx.add_camera_trauma(0.16, Vector2(s["pos"]), 0.12)
 				if tactical_audio != null and (not _is_hostile(s) or _detected_ship(s)):
-					tactical_audio.play("cookoff", Vector2(s["pos"]), 1.05)
+					tactical_audio.play("cookoff", Vector2(s["pos"]), 1.05, 0.0, float(_ship_tons(s)))
 				if not _is_hostile(s) or _detected_ship(s):
 					_log("[color=#ff9844]CRITICAL REACTOR BREACH on %s — containment failing! Detonation in %.1f s; crew evacuating![/color]" % [_shown_name(s), crit_dur])
 			else:

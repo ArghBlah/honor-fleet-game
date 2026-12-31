@@ -412,6 +412,7 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 	var yard_note := " Captured orbital shipyard!" if was_yard else ""
 	var polity_note := " Independent Patron Boon permanently forfeited!" if was_polity else ""
 	if winner_id == str(state.player_faction):
+		state.queue_stinger("system_captured_lost")
 		state.add_log("SYSTEM CONQUERED! %s has capitulated to %s (+%d Cr spoils, +%.0f%% Gov Approval; 50%% output for %d mo while stabilizing).%s%s" % [
 			sys_name, w_short, spoils_cr, appr_win, OCCUPIED_STABILIZE_MONTHS, yard_note, polity_note], "battle")
 		state.record_naval_history(
@@ -421,6 +422,7 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 			{"system_name": sys_name, "enemy_faction": loser_id, "won": true}
 		)
 	elif loser_id == str(state.player_faction):
+		state.queue_stinger("system_captured_lost")
 		state.add_log("SYSTEM LOST! %s has fallen to %s forces (%.0f%% Gov Approval)!%s" % [
 			sys_name, w_short, appr_lose, yard_note], "alert")
 		state.record_naval_history(

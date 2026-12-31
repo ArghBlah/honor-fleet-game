@@ -7,6 +7,7 @@ const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")
 
 signal changed(msg: String)
 
@@ -140,6 +141,7 @@ func _build_ui() -> void:
 	eq_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
+		UiAudioType.play_cue("toggle_click")
 		BuResType.apply_preset(state, state.player_faction, "equal")
 		changed.emit("BuRes allocations equalized across all 6 fields.")
 	)
@@ -154,6 +156,7 @@ func _build_ui() -> void:
 	doc_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
+		UiAudioType.play_cue("toggle_click")
 		BuResType.apply_preset(state, state.player_faction, "doctrine")
 		changed.emit("BuRes allocations set to national naval doctrine.")
 	)
@@ -171,8 +174,10 @@ func _build_ui() -> void:
 			return
 		var tgt_f: String = _pick_license_field()
 		if tgt_f == "":
+			UiAudioType.play_cue("reject_thud")
 			return
 		var res := BuResType.purchase_tech_license(state, state.player_faction, tgt_f)
+		UiAudioType.play_cue("confirm_chime" if bool(res.get("ok", false)) else "reject_thud")
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(license_btn)
@@ -272,6 +277,7 @@ func _build_ui() -> void:
 		lock_cb.toggled.connect(func(pressed: bool) -> void:
 			if updating_ui or state == null:
 				return
+			UiAudioType.play_cue("toggle_click")
 			BuResType.set_field_lock(state, state.player_faction, cap_f, pressed)
 			changed.emit("")
 		)

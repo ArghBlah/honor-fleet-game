@@ -149,7 +149,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				sp_tags.append("%d Energy Torpedo%s" % [et_fired, "" if et_fired == 1 else "es"])
 			g._log("[color=#ff9cff]%s fires %s at %s (range %d)!" % [str(shooter["name"]), " + ".join(sp_tags), str(target["name"]), r] + "[/color]")
 		if g.tactical_audio != null and (not bool(g._is_hostile(shooter)) or bool(g._detected_ship(shooter))):
-			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(visual_count) * 0.08, 0.85, 1.35))
+			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(visual_count) * 0.08, 0.85, 1.35), 0.0, float(g._ship_tons(shooter)))
 		if has_graser and g.vector_vfx != null and (not bool(g._is_hostile(shooter)) or bool(g._detected_ship(shooter))):
 			g.vector_vfx.add_camera_trauma(clampf(0.04 + float(visual_count) * 0.012, 0.04, 0.14), Vector2(shooter["pos"]), 0.08)
 		if not bool(g._is_hostile(shooter)) and g.has_method("_chatter_emit"):
@@ -195,7 +195,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 			if g.vector_vfx != null:
 				g.vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits.size())
 			if g.tactical_audio != null:
-				g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.75 + float(result["hull_damage"]) * 0.02, 0.75, 1.3))
+				g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.75 + float(result["hull_damage"]) * 0.02, 0.75, 1.3), 0.0, float(g._ship_tons(target)))
 				g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 0.85)
 			if not bool(g._is_hostile(target)):
 				g._trigger_auto_pause("friendly_hull_hit", "%s took %d beam hull damage" % [str(g._shown_name(target)), int(result["hull_damage"])])

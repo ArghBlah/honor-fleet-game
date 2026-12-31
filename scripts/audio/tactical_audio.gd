@@ -168,13 +168,18 @@ const BUS_MUSIC := "Music"
 const BUS_MUSIC_STINGERS := "Music_Stingers"
 const BUS_SFX_WEAPONS := "SFX_Weapons"
 const BUS_SFX_EXPLOSIONS := "SFX_Explosions"
+const BUS_SFX_FAR := "SFX_Far"
 const BUS_SFX_UI := "SFX_UI"
 const BUS_AMBIENCE := "Ambience"
 const BUS_RADIO := "Radio"
 
-const SPATIAL_POOL_SIZE := 14
+const SPATIAL_POOL_SIZE := 24
+const AMBIENT_RATE := 22050
+const AMBIENT_BIOMES := ["4x_galaxy", "4x_orrery", "tac_deep_space", "tac_nebula", "tac_asteroids"]
 const SFX_SAMPLE_DIR := "res://assets/audio/sfx"
 const SFX_MAX_VARIANTS := 6
+
+static var global_sfx_enabled: bool = true
 
 var g: Control
 var enabled := true
@@ -189,11 +194,27 @@ var players: Array = []
 var spatial_players: Array = []
 var _audio_listener: AudioListener2D = null
 var ambient_player: AudioStreamPlayer = null
+var _amb_deck_a: AudioStreamPlayer = null
+var _amb_deck_b: AudioStreamPlayer = null
+var _amb_active_deck: int = 0
+var _amb_xfade_t: float = 1.0
+var _amb_deck_a_fade: float = 1.0
+var _amb_deck_b_fade: float = 0.0
 var _ambient_stream: AudioStreamWAV = null
+var _ambient_streams: Dictionary = {}
+var _active_biome: String = ""
 var _ambient_active: bool = false
 var _ambient_strategic: bool = false
 var _ambient_intensity: float = 0.0
 var _ambient_fade: float = 0.0
+var _impeller_player: AudioStreamPlayer = null
+var _impeller_stream: AudioStreamWAV = null
+var _impeller_level: float = 0.0
+var _density_bed_player: AudioStreamPlayer = null
+var _density_stream: AudioStreamWAV = null
+var _density_level: float = 0.0
+var _recent_combat_ms: Array[int] = []
+var _sub_thump_stream: AudioStreamWAV = null
 var chatter_bg_player: AudioStreamPlayer = null
 var _chatter_clips: Dictionary = {"calm": [], "active": [], "enemy_hit": [], "friendly_hit": []}
 var _enemy_hit_heat: float = 0.0
@@ -205,19 +226,31 @@ var voice_priority := PackedInt32Array()
 var voice_started_ms := PackedInt64Array()
 var spatial_priority := PackedInt32Array()
 var spatial_started_ms := PackedInt64Array()
+var _spatial_steal_t := PackedFloat32Array()
+var _spatial_target_gain := PackedFloat32Array()
 var last_played_ms: Dictionary = {}
 var rng := RandomNumberGenerator.new()
 var _pause_lpf_blend: float = 0.0
+var _zoom_far_blend: float = 0.0
 var _explosion_duck: float = 0.0
 var _radio_duck: float = 0.0
 var _radio_voice_player: AudioStreamPlayer = null
 var _applied_lpf_on: bool = false
 var _applied_lpf_blend: float = -1.0
+var _applied_wpn_lpf_on: bool = false
+var _applied_wpn_lpf_hz: float = -1.0
+var _applied_rev_on: bool = false
+var _applied_rev_wet: float = -1.0
 var _applied_music_db: float = -999.0
 var _applied_wpn_db: float = -999.0
+var _applied_exp_db: float = -999.0
 var _applied_amb_db: float = -999.0
-var _applied_amb_player_db: float = -999.0
-var _applied_amb_player_pitch: float = -1.0
+var _applied_amb_a_db: float = -999.0
+var _applied_amb_b_db: float = -999.0
+var _applied_amb_pitch: float = -1.0
+var _applied_imp_db: float = -999.0
+var _applied_imp_pitch: float = -1.0
+var _applied_dens_db: float = -999.0
 
 
 static func priority_of(kind: String) -> int:
@@ -283,6 +316,51 @@ static func _set_bus_lpf_state(bus_name: String, active: bool, cutoff_hz: float)
 			return
 
 
+static func _ensure_bus_reverb(bus_idx: int) -> AudioEffectReverb:
+	if bus_idx < 0:
+		return null
+	var cnt: int = AudioServer.get_bus_effect_count(bus_idx)
+	for ei in range(cnt):
+		var eff: AudioEffect = AudioServer.get_bus_effect(bus_idx, ei)
+		if eff is AudioEffectReverb:
+			return eff as AudioEffectReverb
+	var rev := AudioEffectReverb.new()
+	rev.room_size = 0.62
+	rev.damping = 0.55
+	rev.spread = 0.85
+	rev.dry = 1.0
+	rev.wet = 0.0
+	AudioServer.add_bus_effect(bus_idx, rev)
+	AudioServer.set_bus_effect_enabled(bus_idx, AudioServer.get_bus_effect_count(bus_idx) - 1, false)
+	return rev
+
+
+static func _set_bus_reverb_state(bus_name: String, active: bool, wet: float) -> void:
+	var idx: int = AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return
+	var cnt: int = AudioServer.get_bus_effect_count(idx)
+	for ei in range(cnt):
+		var eff: AudioEffect = AudioServer.get_bus_effect(idx, ei)
+		if eff is AudioEffectReverb:
+			(eff as AudioEffectReverb).wet = wet
+			if AudioServer.is_bus_effect_enabled(idx, ei) != active:
+				AudioServer.set_bus_effect_enabled(idx, ei, active)
+			return
+
+
+static func resolve_ambient_biome(in_battle: bool, is_strategic: bool, system_view_active: bool, backdrop_spec: Dictionary) -> String:
+	if in_battle:
+		if bool(backdrop_spec.get("has_nebula", false)):
+			return "tac_nebula"
+		if bool(backdrop_spec.get("has_asteroids", false)) or bool(backdrop_spec.get("has_wormhole", false)):
+			return "tac_asteroids"
+		return "tac_deep_space"
+	if is_strategic:
+		return "4x_orrery" if system_view_active else "4x_galaxy"
+	return "tac_deep_space"
+
+
 static func ensure_audio_buses() -> void:
 	var master_idx: int = AudioServer.get_bus_index(BUS_MASTER)
 	if master_idx >= 0:
@@ -315,11 +393,41 @@ static func ensure_audio_buses() -> void:
 			comp.release_ms = 180.0
 			AudioServer.add_bus_effect(wpn_idx, comp)
 	_ensure_bus_lpf(wpn_idx)
+	_ensure_bus_reverb(wpn_idx)
 	var exp_idx: int = _ensure_bus(BUS_SFX_EXPLOSIONS, BUS_MASTER)
+	if exp_idx >= 0:
+		var has_exp_comp: bool = false
+		for ei in range(AudioServer.get_bus_effect_count(exp_idx)):
+			if AudioServer.get_bus_effect(exp_idx, ei) is AudioEffectCompressor:
+				has_exp_comp = true
+				break
+		if not has_exp_comp:
+			var ecomp := AudioEffectCompressor.new()
+			ecomp.threshold = -8.0
+			ecomp.ratio = 3.5
+			ecomp.attack_us = 10000.0
+			ecomp.release_ms = 180.0
+			AudioServer.add_bus_effect(exp_idx, ecomp)
 	_ensure_bus_lpf(exp_idx)
+	_ensure_bus_reverb(exp_idx)
+	var far_existed: bool = AudioServer.get_bus_index(BUS_SFX_FAR) >= 0
+	var far_idx: int = _ensure_bus(BUS_SFX_FAR, BUS_MASTER)
+	if far_idx >= 0:
+		var far_lpf: AudioEffectLowPassFilter = _ensure_bus_lpf(far_idx)
+		if far_lpf != null:
+			far_lpf.cutoff_hz = 2800.0
+			far_lpf.resonance = 0.50
+		for ei in range(AudioServer.get_bus_effect_count(far_idx)):
+			if AudioServer.get_bus_effect(far_idx, ei) is AudioEffectLowPassFilter:
+				if not AudioServer.is_bus_effect_enabled(far_idx, ei):
+					AudioServer.set_bus_effect_enabled(far_idx, ei, true)
+				break
+		if not far_existed:
+			AudioServer.set_bus_volume_db(far_idx, -4.0)
 	_ensure_bus(BUS_SFX_UI, BUS_MASTER)
 	var amb_idx: int = _ensure_bus(BUS_AMBIENCE, BUS_MASTER)
 	_ensure_bus_lpf(amb_idx)
+	_ensure_bus_reverb(amb_idx)
 	_ensure_bus(BUS_RADIO, BUS_MASTER)
 
 
@@ -340,11 +448,20 @@ func setup() -> void:
 	ensure_audio_buses()
 	_applied_lpf_on = false
 	_applied_lpf_blend = -1.0
+	_applied_wpn_lpf_on = false
+	_applied_wpn_lpf_hz = -1.0
+	_applied_rev_on = false
+	_applied_rev_wet = -1.0
 	_applied_music_db = -999.0
 	_applied_wpn_db = -999.0
+	_applied_exp_db = -999.0
 	_applied_amb_db = -999.0
-	_applied_amb_player_db = -999.0
-	_applied_amb_player_pitch = -1.0
+	_applied_amb_a_db = -999.0
+	_applied_amb_b_db = -999.0
+	_applied_amb_pitch = -1.0
+	_applied_imp_db = -999.0
+	_applied_imp_pitch = -1.0
+	_applied_dens_db = -999.0
 	sync_volumes_from_settings()
 	if g == null:
 		return
@@ -378,6 +495,8 @@ func setup() -> void:
 	if spatial_players.is_empty():
 		spatial_priority.resize(SPATIAL_POOL_SIZE)
 		spatial_started_ms.resize(SPATIAL_POOL_SIZE)
+		_spatial_steal_t.resize(SPATIAL_POOL_SIZE)
+		_spatial_target_gain.resize(SPATIAL_POOL_SIZE)
 		for i in range(SPATIAL_POOL_SIZE):
 			var sp := AudioStreamPlayer2D.new()
 			sp.bus = StringName(BUS_SFX_WEAPONS)
@@ -388,13 +507,33 @@ func setup() -> void:
 			spatial_players.append(sp)
 			spatial_priority[i] = 0
 			spatial_started_ms[i] = 0
-	if ambient_player == null:
-		_ambient_stream = synth_ambient_cic()
-		ambient_player = AudioStreamPlayer.new()
-		ambient_player.name = "CicAmbientPlayer"
-		ambient_player.bus = StringName(BUS_AMBIENCE)
-		ambient_player.stream = _ambient_stream
-		g.add_child(ambient_player)
+			_spatial_steal_t[i] = 0.0
+			_spatial_target_gain[i] = 1.0
+	if _amb_deck_a == null:
+		_amb_deck_a = AudioStreamPlayer.new()
+		_amb_deck_a.name = "CicAmbientDeckA"
+		_amb_deck_a.bus = StringName(BUS_AMBIENCE)
+		_amb_deck_a.volume_db = -80.0
+		g.add_child(_amb_deck_a)
+		ambient_player = _amb_deck_a
+	if _amb_deck_b == null:
+		_amb_deck_b = AudioStreamPlayer.new()
+		_amb_deck_b.name = "CicAmbientDeckB"
+		_amb_deck_b.bus = StringName(BUS_AMBIENCE)
+		_amb_deck_b.volume_db = -80.0
+		g.add_child(_amb_deck_b)
+	if _impeller_player == null:
+		_impeller_player = AudioStreamPlayer.new()
+		_impeller_player.name = "ImpellerHumPlayer"
+		_impeller_player.bus = StringName(BUS_AMBIENCE)
+		_impeller_player.volume_db = -80.0
+		g.add_child(_impeller_player)
+	if _density_bed_player == null:
+		_density_bed_player = AudioStreamPlayer.new()
+		_density_bed_player.name = "BattleDensityBedPlayer"
+		_density_bed_player.bus = StringName(BUS_SFX_FAR)
+		_density_bed_player.volume_db = -80.0
+		g.add_child(_density_bed_player)
 	if chatter_bg_player == null:
 		for tier_k in ["calm", "active", "enemy_hit", "friendly_hit"]:
 			var list_c: Array = []
@@ -487,10 +626,20 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	_chatter_timer = rng.randf_range(wait_lo, wait_hi)
 
 
-func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0, is_strategic: bool = false) -> void:
+func _get_biome_stream(biome: String) -> AudioStreamWAV:
+	var key: String = biome if (biome in AMBIENT_BIOMES) else "tac_deep_space"
+	if not _ambient_streams.has(key):
+		var wav: AudioStreamWAV = synth_ambient_biome(key)
+		_ambient_streams[key] = wav
+		if key == "tac_deep_space":
+			_ambient_stream = wav
+	return _ambient_streams[key] as AudioStreamWAV
+
+
+func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0, is_strategic: bool = false, biome: String = "tac_deep_space", zoom_meter: float = 50.0) -> void:
 	_ambient_active = in_battle
 	_ambient_strategic = is_strategic
-	if ambient_player == null:
+	if _amb_deck_a == null or _amb_deck_b == null:
 		return
 	var target_h: float = clampf(combat_heat, 0.0, 1.0)
 	if delta > 0.0:
@@ -504,29 +653,109 @@ func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0,
 		_ambient_fade = move_toward(_ambient_fade, fade_tgt, delta * 4.5)
 	else:
 		_ambient_fade = fade_tgt
+	var want_biome: String = biome if (biome in AMBIENT_BIOMES) else "tac_deep_space"
+	if should_play and want_biome != _active_biome:
+		var next_stream: AudioStreamWAV = _get_biome_stream(want_biome)
+		if _active_biome == "" or delta <= 0.0:
+			_active_biome = want_biome
+			_amb_active_deck = 0
+			_amb_deck_a.stream = next_stream
+			_amb_deck_a_fade = 1.0
+			_amb_deck_b_fade = 0.0
+			_amb_xfade_t = 1.0
+			if _amb_deck_b.playing:
+				_amb_deck_b.stop()
+			_applied_amb_a_db = -999.0
+			_applied_amb_b_db = -999.0
+		else:
+			_active_biome = want_biome
+			_amb_active_deck = 1 - _amb_active_deck
+			var target_d: AudioStreamPlayer = _amb_deck_a if _amb_active_deck == 0 else _amb_deck_b
+			target_d.stop()
+			target_d.stream = next_stream
+			_amb_xfade_t = 0.0
+			target_d.play()
+			_applied_amb_a_db = -999.0
+			_applied_amb_b_db = -999.0
+	if _amb_xfade_t < 1.0:
+		_amb_xfade_t = minf(1.0, _amb_xfade_t + maxf(0.0, delta) / 1.6)
+		var in_f: float = sin(_amb_xfade_t * PI * 0.5)
+		var out_f: float = cos(_amb_xfade_t * PI * 0.5)
+		if _amb_active_deck == 0:
+			_amb_deck_a_fade = in_f
+			_amb_deck_b_fade = out_f
+		else:
+			_amb_deck_b_fade = in_f
+			_amb_deck_a_fade = out_f
+		if _amb_xfade_t >= 1.0:
+			var old_d: AudioStreamPlayer = _amb_deck_b if _amb_active_deck == 0 else _amb_deck_a
+			if old_d.playing:
+				old_d.stop()
 	if should_play or _ambient_fade > 0.01:
-		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if in_battle else 0.085
-		var eff_gain: float = maxf(0.001, amb_gain * maxf(eff_sfx, 0.001) * _ambient_fade)
-		var target_amb_db: float = linear_to_db(clampf(eff_gain, 0.001, 0.28))
-		var target_amb_pitch: float = lerpf(0.985, 1.045, _ambient_intensity) if in_battle else 0.965
-		if absf(target_amb_db - _applied_amb_player_db) >= 0.08:
-			_applied_amb_player_db = target_amb_db
-			ambient_player.volume_db = target_amb_db
-		if absf(target_amb_pitch - _applied_amb_player_pitch) >= 0.005:
-			_applied_amb_player_pitch = target_amb_pitch
-			ambient_player.pitch_scale = target_amb_pitch
-		if should_play and not ambient_player.playing:
-			ambient_player.play()
-	elif ambient_player.playing:
-		ambient_player.stop()
+		var amb_gain: float = lerpf(0.14, 0.21, _ambient_intensity) if in_battle else 0.095
+		var base_eff: float = maxf(0.001, amb_gain * maxf(eff_sfx, 0.001) * _ambient_fade)
+		var target_amb_pitch: float = lerpf(0.985, 1.045, _ambient_intensity) if in_battle else 0.975
+		if absf(target_amb_pitch - _applied_amb_pitch) >= 0.005:
+			_applied_amb_pitch = target_amb_pitch
+			_amb_deck_a.pitch_scale = target_amb_pitch
+			_amb_deck_b.pitch_scale = target_amb_pitch
+		var gain_a: float = base_eff * _amb_deck_a_fade
+		var db_a: float = -80.0 if gain_a <= 0.001 else linear_to_db(clampf(gain_a, 0.001, 0.28))
+		if absf(db_a - _applied_amb_a_db) >= 0.08:
+			_applied_amb_a_db = db_a
+			_amb_deck_a.volume_db = db_a
+		var gain_b: float = base_eff * _amb_deck_b_fade
+		var db_b: float = -80.0 if gain_b <= 0.001 else linear_to_db(clampf(gain_b, 0.001, 0.28))
+		if absf(db_b - _applied_amb_b_db) >= 0.08:
+			_applied_amb_b_db = db_b
+			_amb_deck_b.volume_db = db_b
+		if should_play:
+			var act_d: AudioStreamPlayer = _amb_deck_a if _amb_active_deck == 0 else _amb_deck_b
+			if act_d.stream != null and not act_d.playing:
+				act_d.play()
+			var oth_d: AudioStreamPlayer = _amb_deck_b if _amb_active_deck == 0 else _amb_deck_a
+			var oth_f: float = _amb_deck_b_fade if _amb_active_deck == 0 else _amb_deck_a_fade
+			if oth_f > 0.01 and oth_d.stream != null and not oth_d.playing:
+				oth_d.play()
+	else:
+		if _amb_deck_a.playing:
+			_amb_deck_a.stop()
+		if _amb_deck_b.playing:
+			_amb_deck_b.stop()
+	# Close-zoom Honorverse impeller wedge hum layer
+	if _impeller_player != null:
+		var imp_tgt: float = clampf((zoom_meter - 62.0) / 30.0, 0.0, 1.0) if (should_play and in_battle) else 0.0
+		if delta > 0.0:
+			_impeller_level = move_toward(_impeller_level, imp_tgt, delta * 3.5)
+		else:
+			_impeller_level = imp_tgt
+		if _impeller_level > 0.01 and should_play and in_battle:
+			if _impeller_stream == null:
+				_impeller_stream = synth_impeller_hum()
+				_impeller_player.stream = _impeller_stream
+			var imp_gain: float = lerpf(0.04, 0.11, _impeller_level) * (0.72 + 0.28 * _ambient_intensity) * eff_sfx * _impeller_level
+			var imp_db: float = linear_to_db(clampf(imp_gain, 0.001, 0.20))
+			var imp_pitch: float = lerpf(0.96, 1.08, _ambient_intensity)
+			if absf(imp_db - _applied_imp_db) >= 0.10:
+				_applied_imp_db = imp_db
+				_impeller_player.volume_db = imp_db
+			if absf(imp_pitch - _applied_imp_pitch) >= 0.006:
+				_applied_imp_pitch = imp_pitch
+				_impeller_player.pitch_scale = imp_pitch
+			if not _impeller_player.playing:
+				_impeller_player.play()
+		elif _impeller_player.playing:
+			_impeller_player.stop()
+			_applied_imp_db = -999.0
 
 
 func set_enabled(on: bool) -> void:
 	enabled = on
+	global_sfx_enabled = on
 	if not on:
 		stop_all()
 	else:
-		sync_ambient(_ambient_active, _ambient_intensity, 0.0, _ambient_strategic)
+		sync_ambient(_ambient_active, _ambient_intensity, 0.0, _ambient_strategic, _active_biome if _active_biome != "" else "tac_deep_space")
 
 
 func sync_volumes_from_settings() -> void:
@@ -534,12 +763,19 @@ func sync_volumes_from_settings() -> void:
 	sfx_volume = clampf(GameSettingsType.sfx_volume(), 0.0, 1.0)
 	chatter_volume = clampf(GameSettingsType.chatter_volume(), 0.0, 1.0)
 	var eff_sfx: float = _eff_sfx()
-	if ambient_player != null and ambient_player.playing:
-		if eff_sfx <= 0.005:
-			ambient_player.stop()
-		else:
-			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if _ambient_active else 0.085
-			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
+	_applied_amb_a_db = -999.0
+	_applied_amb_b_db = -999.0
+	_applied_imp_db = -999.0
+	_applied_dens_db = -999.0
+	if eff_sfx <= 0.005:
+		if _amb_deck_a != null and _amb_deck_a.playing:
+			_amb_deck_a.stop()
+		if _amb_deck_b != null and _amb_deck_b.playing:
+			_amb_deck_b.stop()
+		if _impeller_player != null and _impeller_player.playing:
+			_impeller_player.stop()
+		if _density_bed_player != null and _density_bed_player.playing:
+			_density_bed_player.stop()
 	var eff_chat: float = _eff_chatter()
 	if chatter_bg_player != null and chatter_bg_player.playing:
 		if eff_chat <= 0.005:
@@ -551,53 +787,132 @@ func sync_volumes_from_settings() -> void:
 func set_master_volume(v: float) -> void:
 	var clean_v: float = v if is_finite(v) else 0.85
 	master_volume = clampf(clean_v, 0.0, 1.0)
+	_applied_amb_a_db = -999.0
+	_applied_amb_b_db = -999.0
+	_applied_imp_db = -999.0
+	_applied_dens_db = -999.0
 	var eff_sfx: float = _eff_sfx()
-	if ambient_player != null and ambient_player.playing:
-		if eff_sfx <= 0.005:
-			ambient_player.stop()
-		else:
-			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if _ambient_active else 0.085
-			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
+	if eff_sfx <= 0.005:
+		if _amb_deck_a != null and _amb_deck_a.playing:
+			_amb_deck_a.stop()
+		if _amb_deck_b != null and _amb_deck_b.playing:
+			_amb_deck_b.stop()
+		if _impeller_player != null and _impeller_player.playing:
+			_impeller_player.stop()
+		if _density_bed_player != null and _density_bed_player.playing:
+			_density_bed_player.stop()
 
 
-func step_mix(delta: float, is_paused: bool, in_battle: bool) -> void:
+func step_mix(delta: float, is_paused: bool, in_battle: bool, zoom_meter: float = 65.0) -> void:
 	if g != null and _audio_listener != null:
 		_audio_listener.position = g.size * 0.5
 	var target_pause: float = 1.0 if (in_battle and is_paused) else 0.0
 	_pause_lpf_blend = lerpf(_pause_lpf_blend, target_pause, minf(1.0, delta * 6.5))
 	if absf(_pause_lpf_blend - target_pause) < 0.004:
 		_pause_lpf_blend = target_pause
+	var target_zoom_far: float = clampf((65.0 - zoom_meter) / 50.0, 0.0, 1.0) if in_battle else 0.0
+	_zoom_far_blend = lerpf(_zoom_far_blend, target_zoom_far, minf(1.0, delta * 7.0))
+	if absf(_zoom_far_blend - target_zoom_far) < 0.004:
+		_zoom_far_blend = target_zoom_far
+
+	# Music & Ambience follow pause LPF only.
 	var lpf_on: bool = _pause_lpf_blend > 0.01
 	var at_lpf_endpoint: bool = is_equal_approx(_pause_lpf_blend, target_pause) and not is_equal_approx(_applied_lpf_blend, _pause_lpf_blend)
 	if _applied_lpf_blend < 0.0 or lpf_on != _applied_lpf_on or at_lpf_endpoint or absf(_pause_lpf_blend - _applied_lpf_blend) >= 0.025:
 		_applied_lpf_on = lpf_on
 		_applied_lpf_blend = _pause_lpf_blend
 		_set_bus_lpf_state(BUS_MUSIC, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1250.0))
-		_set_bus_lpf_state(BUS_SFX_WEAPONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
-		_set_bus_lpf_state(BUS_SFX_EXPLOSIONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
 		_set_bus_lpf_state(BUS_AMBIENCE, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 850.0))
-	# Dynamic ducking: capital explosions punch through the mix; active CIC radio ducks music & weapons.
+
+	# Weapons & Explosions compose logarithmic zoom LPF (20.5k -> 3.6k) with pause LPF (20.5k -> 1.65k).
+	var zoom_hz: float = compute_lpf_cutoff_hz(_zoom_far_blend, 3600.0, 20500.0)
+	var pause_wpn_hz: float = compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0, 20500.0)
+	var eff_wpn_hz: float = minf(zoom_hz, pause_wpn_hz)
+	var wpn_lpf_on: bool = (_pause_lpf_blend > 0.01) or (_zoom_far_blend > 0.02)
+	var at_wpn_ep: bool = is_equal_approx(_pause_lpf_blend, target_pause) and is_equal_approx(_zoom_far_blend, target_zoom_far) and absf(eff_wpn_hz - _applied_wpn_lpf_hz) > 2.0
+	if _applied_wpn_lpf_hz < 0.0 or wpn_lpf_on != _applied_wpn_lpf_on or at_wpn_ep or absf(eff_wpn_hz - _applied_wpn_lpf_hz) >= maxf(40.0, _applied_wpn_lpf_hz * 0.03):
+		_applied_wpn_lpf_on = wpn_lpf_on
+		_applied_wpn_lpf_hz = eff_wpn_hz
+		_set_bus_lpf_state(BUS_SFX_WEAPONS, wpn_lpf_on, eff_wpn_hz)
+		_set_bus_lpf_state(BUS_SFX_EXPLOSIONS, wpn_lpf_on, eff_wpn_hz)
+
+	# Subtle pause Reverb (0.0 -> 0.22) on combat & ambience buses (never touches Radio/UI).
+	var rev_on: bool = _pause_lpf_blend > 0.015
+	var rev_wet: float = _pause_lpf_blend * 0.22
+	var at_rev_ep: bool = is_equal_approx(_pause_lpf_blend, target_pause) and absf(rev_wet - _applied_rev_wet) > 0.002
+	if _applied_rev_wet < 0.0 or rev_on != _applied_rev_on or at_rev_ep or absf(rev_wet - _applied_rev_wet) >= 0.012:
+		_applied_rev_on = rev_on
+		_applied_rev_wet = rev_wet
+		_set_bus_reverb_state(BUS_SFX_WEAPONS, rev_on, rev_wet)
+		_set_bus_reverb_state(BUS_SFX_EXPLOSIONS, rev_on, rev_wet)
+		_set_bus_reverb_state(BUS_AMBIENCE, rev_on, rev_wet)
+
+	# Click-free voice-steal micro-fade ramp (0.014s).
+	for i in range(_spatial_steal_t.size()):
+		var st: float = _spatial_steal_t[i]
+		if st > 0.0 and i < spatial_players.size():
+			var sp_r: AudioStreamPlayer2D = spatial_players[i]
+			var next_st: float = st + delta
+			var frac: float = clampf(next_st / 0.014, 0.0, 1.0)
+			if sp_r != null and sp_r.playing:
+				sp_r.volume_db = linear_to_db(maxf(0.001, _spatial_target_gain[i] * lerpf(0.08, 1.0, frac)))
+			_spatial_steal_t[i] = 0.0 if frac >= 1.0 else next_st
+
+	# Battle Density bed when >= 5 combat events fire within 250 ms.
+	var now_ms: int = Time.get_ticks_msec()
+	while not _recent_combat_ms.is_empty() and (now_ms - _recent_combat_ms[0]) > 250:
+		_recent_combat_ms.pop_front()
+	var dens_tgt: float = 0.0
+	if in_battle and not is_paused and _recent_combat_ms.size() >= 5:
+		dens_tgt = clampf(float(_recent_combat_ms.size() - 4) / 8.0, 0.25, 1.0)
+	var dens_rate: float = 4.5 if dens_tgt > _density_level else 1.4
+	_density_level = move_toward(_density_level, dens_tgt, delta * dens_rate)
+	if _density_bed_player != null:
+		var eff_sfx_d: float = _eff_sfx()
+		if _density_level > 0.015 and enabled and eff_sfx_d > 0.005 and in_battle and not (g != null and bool(g.replay_mode)):
+			if _density_stream == null:
+				_density_stream = synth_battle_density_bed()
+				_density_bed_player.stream = _density_stream
+			var dg: float = lerpf(0.08, 0.24, _density_level) * eff_sfx_d * _density_level
+			var d_db: float = linear_to_db(clampf(dg, 0.001, 0.30))
+			if absf(d_db - _applied_dens_db) >= 0.10:
+				_applied_dens_db = d_db
+				_density_bed_player.volume_db = d_db
+			if not _density_bed_player.playing:
+				_density_bed_player.play()
+		elif _density_bed_player.playing:
+			_density_bed_player.stop()
+			_applied_dens_db = -999.0
+
+	# Dynamic ducking + zoom far rolloff (-5 dB at overview): capital explosions & radio duck music/weapons.
 	_explosion_duck = maxf(0.0, _explosion_duck - delta * 0.72)
 	var radio_active: bool = (chatter_bg_player != null and chatter_bg_player.playing) or (_radio_voice_player != null and is_instance_valid(_radio_voice_player) and _radio_voice_player.playing)
 	var target_radio: float = 1.0 if radio_active else 0.0
 	var radio_rate: float = 10.0 if radio_active else 2.5
 	_radio_duck = lerpf(_radio_duck, target_radio, minf(1.0, delta * radio_rate))
+	var far_rolloff_db: float = _zoom_far_blend * 5.0
 	var music_idx: int = AudioServer.get_bus_index(BUS_MUSIC)
 	if music_idx >= 0:
 		var music_duck_db: float = -(maxf(_explosion_duck * 5.0, _radio_duck * 3.5) + _pause_lpf_blend * 1.5)
-		if absf(music_duck_db - _applied_music_db) >= 0.05:
+		if absf(music_duck_db - _applied_music_db) >= 0.08:
 			_applied_music_db = music_duck_db
 			AudioServer.set_bus_volume_db(music_idx, music_duck_db)
 	var wpn_idx: int = AudioServer.get_bus_index(BUS_SFX_WEAPONS)
 	if wpn_idx >= 0:
-		var wpn_duck_db: float = -maxf(_explosion_duck * 3.0, _radio_duck * 2.5)
-		if absf(wpn_duck_db - _applied_wpn_db) >= 0.05:
+		var wpn_duck_db: float = -(maxf(_explosion_duck * 3.0, _radio_duck * 2.5) + far_rolloff_db)
+		if absf(wpn_duck_db - _applied_wpn_db) >= 0.08:
 			_applied_wpn_db = wpn_duck_db
 			AudioServer.set_bus_volume_db(wpn_idx, wpn_duck_db)
+	var exp_idx: int = AudioServer.get_bus_index(BUS_SFX_EXPLOSIONS)
+	if exp_idx >= 0:
+		var exp_db: float = -far_rolloff_db
+		if absf(exp_db - _applied_exp_db) >= 0.08:
+			_applied_exp_db = exp_db
+			AudioServer.set_bus_volume_db(exp_idx, exp_db)
 	var amb_idx: int = AudioServer.get_bus_index(BUS_AMBIENCE)
 	if amb_idx >= 0:
 		var amb_duck_db: float = -(_pause_lpf_blend * 3.0 + _radio_duck * 1.5)
-		if absf(amb_duck_db - _applied_amb_db) >= 0.05:
+		if absf(amb_duck_db - _applied_amb_db) >= 0.08:
 			_applied_amb_db = amb_duck_db
 			AudioServer.set_bus_volume_db(amb_idx, amb_duck_db)
 
@@ -605,19 +920,37 @@ func step_mix(delta: float, is_paused: bool, in_battle: bool) -> void:
 func stop_all() -> void:
 	_applied_lpf_on = false
 	_applied_lpf_blend = -1.0
+	_applied_wpn_lpf_on = false
+	_applied_wpn_lpf_hz = -1.0
+	_applied_rev_on = false
+	_applied_rev_wet = -1.0
 	_applied_music_db = -999.0
 	_applied_wpn_db = -999.0
+	_applied_exp_db = -999.0
 	_applied_amb_db = -999.0
-	_applied_amb_player_db = -999.0
-	_applied_amb_player_pitch = -1.0
-	if ambient_player != null and ambient_player.playing:
-		ambient_player.stop()
+	_applied_amb_a_db = -999.0
+	_applied_amb_b_db = -999.0
+	_applied_amb_pitch = -1.0
+	_applied_imp_db = -999.0
+	_applied_imp_pitch = -1.0
+	_applied_dens_db = -999.0
+	if _amb_deck_a != null and _amb_deck_a.playing:
+		_amb_deck_a.stop()
+	if _amb_deck_b != null and _amb_deck_b.playing:
+		_amb_deck_b.stop()
+	if _impeller_player != null and _impeller_player.playing:
+		_impeller_player.stop()
+	if _density_bed_player != null and _density_bed_player.playing:
+		_density_bed_player.stop()
 	if chatter_bg_player != null and chatter_bg_player.playing:
 		chatter_bg_player.stop()
 	_enemy_hit_heat = 0.0
 	_friendly_hit_heat = 0.0
 	_explosion_duck = 0.0
 	_radio_duck = 0.0
+	_density_level = 0.0
+	_impeller_level = 0.0
+	_recent_combat_ms.clear()
 	_radio_voice_player = null
 	for i in range(players.size()):
 		var p = players[i]
@@ -635,10 +968,45 @@ func stop_all() -> void:
 			spatial_priority[i] = 0
 		if i < spatial_started_ms.size():
 			spatial_started_ms[i] = 0
+		if i < _spatial_steal_t.size():
+			_spatial_steal_t[i] = 0.0
+
+
+func _play_sub_thump(screen_pos: Vector2, use_spatial: bool, cap_t: float, ch_vol: float) -> void:
+	if _sub_thump_stream == null:
+		_sub_thump_stream = synth_sub_thump()
+	var sub_gain: float = clampf(lerpf(0.28, 0.52, sqrt(cap_t)) * ch_vol, 0.0, 0.85)
+	if sub_gain <= 0.02:
+		return
+	var sub_pitch: float = lerpf(1.0, 0.80, cap_t)
+	if use_spatial and not spatial_players.is_empty():
+		var si: int = _pick_pool_index(spatial_players, spatial_priority, spatial_started_ms, 2)
+		if si >= 0:
+			var sp: AudioStreamPlayer2D = spatial_players[si]
+			spatial_priority[si] = 2
+			spatial_started_ms[si] = Time.get_ticks_msec()
+			_spatial_steal_t[si] = 0.0
+			sp.bus = StringName(BUS_SFX_EXPLOSIONS)
+			sp.position = screen_pos
+			sp.stream = _sub_thump_stream
+			sp.volume_db = linear_to_db(sub_gain)
+			sp.pitch_scale = sub_pitch
+			sp.play()
+	else:
+		var vi: int = _pick_voice_index(2)
+		if vi >= 0:
+			var p: AudioStreamPlayer = players[vi]
+			voice_priority[vi] = 2
+			voice_started_ms[vi] = Time.get_ticks_msec()
+			p.bus = StringName(BUS_SFX_EXPLOSIONS)
+			p.stream = _sub_thump_stream
+			p.volume_db = linear_to_db(sub_gain)
+			p.pitch_scale = sub_pitch
+			p.play()
 
 
 # Play a tactical SFX at an optional world position (pass null for global HUD/ping cues).
-func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override: float = 0.0) -> void:
+func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override: float = 0.0, tons: float = 0.0) -> void:
 	var ch_vol: float = _eff_chatter() if kind.begins_with("comms_") else _eff_sfx()
 	if not enabled or ch_vol <= 0.005 or players.is_empty():
 		return
@@ -647,11 +1015,11 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 	if not streams.has(kind):
 		return
 	var now_ms := Time.get_ticks_msec()
-	var min_gap := int(COOLDOWNS_MS.get(kind, 75))
-	if now_ms - int(last_played_ms.get(kind, -10000)) < min_gap:
-		return
 	var spatial_gain := 1.0
 	var use_spatial := false
+	var offscreen := false
+	var near_edge := false
+	var zone_idx := 1
 	var screen_pos := Vector2.ZERO
 	var view_sz := Vector2(1920.0, 1080.0)
 	if world_pos != null and g != null and float(g.last_px) > 0.01:
@@ -659,7 +1027,9 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		var sp: Vector2 = Vector2(g.last_mid_screen) + (wp - Vector2(g.last_mid_world)) * float(g.last_px)
 		view_sz = g.size
 		var view := Rect2(Vector2.ZERO, view_sz)
+		zone_idx = clampi(int(floor((sp.x / maxf(1.0, view_sz.x)) * 3.0)), 0, 2)
 		if not view.has_point(sp):
+			offscreen = true
 			var near_p := Vector2(clampf(sp.x, 0.0, view_sz.x), clampf(sp.y, 0.0, view_sz.y))
 			var off_px := sp.distance_to(near_p)
 			var span := maxf(400.0, view_sz.x * 0.85)
@@ -667,32 +1037,57 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 			if off_px > span * 1.4 and kind != "ship_explode" and kind != "ship_breakup" and kind != "beam_graser":
 				return
 		else:
+			var edge_m: float = view_sz.x * 0.06
+			near_edge = sp.x < edge_m or sp.x > (view_sz.x - edge_m)
 			var zoom_lift := clampf(0.88 + float(g.last_px) * 0.004, 0.88, 1.15)
 			spatial_gain = zoom_lift
 		screen_pos = Vector2(clampf(sp.x, -view_sz.x * 0.25, view_sz.x * 1.25), clampf(sp.y, -view_sz.y * 0.25, view_sz.y * 1.25))
 		use_spatial = not spatial_players.is_empty()
+	# 3-zone spatial cooldown buckets so 24v24 flanks never mute each other.
+	var cd_key: String = ("%s#%d" % [kind, zone_idx]) if use_spatial else kind
+	var min_gap := int(COOLDOWNS_MS.get(kind, 75))
+	if now_ms - int(last_played_ms.get(cd_key, -10000)) < min_gap:
+		return
+	var cap_t: float = 0.0
+	var ton_pitch_mult: float = 1.0
+	var ton_gain_mult: float = 1.0
+	if tons >= 450000.0:
+		cap_t = clampf((tons - 450000.0) / 7500000.0, 0.0, 1.0)
+		ton_pitch_mult = lerpf(0.92, 0.78, sqrt(cap_t))
+		ton_gain_mult = lerpf(1.06, 1.18, sqrt(cap_t))
 	var base_g := float(BASE_GAINS.get(kind, 0.45))
-	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * ch_vol, 0.0, 0.96)
+	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * ton_gain_mult * spatial_gain * ch_vol, 0.0, 0.96)
 	if final_gain <= 0.01:
 		return
 	var prio := priority_of(kind)
-	var target_bus: StringName = StringName(bus_for_kind(kind))
+	var base_bus_s: String = bus_for_kind(kind)
+	var is_combat_bus: bool = (base_bus_s == BUS_SFX_WEAPONS or base_bus_s == BUS_SFX_EXPLOSIONS)
+	var target_bus: StringName = StringName(BUS_SFX_FAR) if (use_spatial and (offscreen or near_edge) and is_combat_bus) else StringName(base_bus_s)
 	var tight_pitch := kind == "sensor_ping" or kind == "ui_commit" or kind == "ui_click" or kind == "qship_unmask" or kind == "comms_chirp" or kind == "comms_order" or kind == "comms_combat" or kind == "comms_warning" or kind == "comms_critical"
 	var pitch_spread := 0.015 if tight_pitch else 0.075
-	var chosen_pitch: float = clampf(pitch_override * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.75, 1.35) if pitch_override > 0.0 else rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
+	var raw_pitch: float = pitch_override if pitch_override > 0.0 else 1.0
+	var chosen_pitch: float = clampf(raw_pitch * ton_pitch_mult * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.68, 1.35)
 	if use_spatial:
 		var s_idx := _pick_pool_index(spatial_players, spatial_priority, spatial_started_ms, prio)
 		if s_idx < 0:
 			return
 		var sp_player: AudioStreamPlayer2D = spatial_players[s_idx]
-		last_played_ms[kind] = now_ms
+		var was_playing: bool = sp_player.playing
+		last_played_ms[cd_key] = now_ms
 		spatial_priority[s_idx] = prio
 		spatial_started_ms[s_idx] = now_ms
 		sp_player.bus = target_bus
 		sp_player.position = screen_pos
 		sp_player.max_distance = maxf(2400.0, view_sz.x * 2.4)
 		sp_player.stream = _pick_stream_for(kind)
-		sp_player.volume_db = linear_to_db(final_gain)
+		if was_playing and s_idx < _spatial_steal_t.size():
+			_spatial_steal_t[s_idx] = 0.001
+			_spatial_target_gain[s_idx] = final_gain
+			sp_player.volume_db = linear_to_db(maxf(0.001, final_gain * 0.08))
+		else:
+			if s_idx < _spatial_steal_t.size():
+				_spatial_steal_t[s_idx] = 0.0
+			sp_player.volume_db = linear_to_db(final_gain)
 		sp_player.pitch_scale = chosen_pitch
 		sp_player.play()
 	else:
@@ -700,7 +1095,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		if voice_idx < 0:
 			return
 		var player: AudioStreamPlayer = players[voice_idx]
-		last_played_ms[kind] = now_ms
+		last_played_ms[cd_key] = now_ms
 		if voice_idx < voice_priority.size():
 			voice_priority[voice_idx] = prio
 		if voice_idx < voice_started_ms.size():
@@ -710,6 +1105,12 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		player.volume_db = linear_to_db(final_gain)
 		player.pitch_scale = chosen_pitch
 		player.play()
+	if is_combat_bus:
+		_recent_combat_ms.append(now_ms)
+		if _recent_combat_ms.size() > 64:
+			_recent_combat_ms.pop_front()
+	if cap_t > 0.0 and (kind == "ship_explode" or kind == "ship_breakup" or kind == "beam_graser" or kind == "hull_impact"):
+		_play_sub_thump(screen_pos, use_spatial, cap_t, ch_vol)
 	if kind == "ship_explode" or kind == "ship_breakup":
 		_explosion_duck = 1.0
 	elif kind == "hull_impact" or kind == "qship_unmask":
@@ -1520,57 +1921,213 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 	return wav
 
 
-# Seamless 8.0-second ambient CIC warship bed (exact integer-cycle harmonics + crossfaded lowpassed noise).
-static func synth_ambient_cic() -> AudioStreamWAV:
-	var dur: float = 8.0
-	var total: int = int(round(dur * float(MIX_RATE)))
-	var buf := PackedFloat32Array()
-	buf.resize(total)
-	var s_rng := RandomNumberGenerator.new()
-	s_rng.seed = 0xC1C8A07
-	var inv_sr: float = 1.0 / float(MIX_RATE)
-	var lp: float = 0.0
-	var pk0: float = 0.0
-	var pk1: float = 0.0
-	var pk2: float = 0.0
-	var alpha_lp: float = clampf(TAU * 210.0 * inv_sr, 0.005, 0.25)
-	for i in range(total):
-		var t: float = float(i) * inv_sr
-		var wn: float = s_rng.randf_range(-1.0, 1.0)
-		pk0 = 0.997 * pk0 + wn * 0.029
-		pk1 = 0.985 * pk1 + wn * 0.032
-		pk2 = 0.950 * pk2 + wn * 0.048
-		var pink: float = pk0 + pk1 + pk2 + wn * 0.02
-		lp += alpha_lp * (pink - lp)
-		# Integer cycles over 8.0s (440, 660, 880, 1760, 2640 cycles) -> zero loop seam click
-		var hum: float = sin(TAU * 55.0 * t) * 0.42 + sin(TAU * 82.5 * t) * 0.22 + sin(TAU * 110.0 * t) * 0.14
-		var holo: float = (sin(TAU * 220.0 * t) * 0.045 + sin(TAU * 330.0 * t) * 0.028) * (0.72 + 0.28 * sin(TAU * 0.25 * t))
-		var vent_lfo: float = 0.78 + 0.22 * sin(TAU * 0.125 * t)
-		buf[i] = hum * 0.55 + lp * 1.45 * vent_lfo + holo
-	# Crossfade tail 0.25s into head 0.25s so noise wraps seamlessly without any pop
-	var xf: int = int(round(0.25 * float(MIX_RATE)))
+# Seamless 6.0-second stereo ambient loops (22.05 kHz, integer-cycle harmonics + crossfaded L/R pink noise).
+static func _build_stereo_loop(buf_l: PackedFloat32Array, buf_r: PackedFloat32Array, rate: int, norm_peak: float = 0.78) -> AudioStreamWAV:
+	var total: int = buf_l.size()
+	var xf: int = mini(total / 4, int(round(0.25 * float(rate))))
 	for j in range(xf):
 		var frac: float = float(j) / float(xf)
 		var tail_i: int = total - xf + j
-		var blended: float = buf[tail_i] * (1.0 - frac) + buf[j] * frac
-		buf[j] = blended
-		buf[tail_i] = blended
+		var bl: float = buf_l[tail_i] * (1.0 - frac) + buf_l[j] * frac
+		buf_l[j] = bl
+		buf_l[tail_i] = bl
+		var br: float = buf_r[tail_i] * (1.0 - frac) + buf_r[j] * frac
+		buf_r[j] = br
+		buf_r[tail_i] = br
 	var peak: float = 0.001
-	for s in buf:
-		peak = maxf(peak, absf(s))
-	var norm: float = 0.78 / peak
+	for i in range(total):
+		peak = maxf(peak, maxf(absf(buf_l[i]), absf(buf_r[i])))
+	var norm: float = norm_peak / peak
+	var pcm := PackedByteArray()
+	pcm.resize(total * 4)
+	for i in range(total):
+		var sl: int = clampi(int(round(buf_l[i] * norm * 32767.0)), -32767, 32767)
+		var sr: int = clampi(int(round(buf_r[i] * norm * 32767.0)), -32767, 32767)
+		pcm.encode_s16(i * 4, sl)
+		pcm.encode_s16(i * 4 + 2, sr)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = total
+	wav.data = pcm
+	return wav
+
+
+static func synth_ambient_biome(biome: String) -> AudioStreamWAV:
+	var dur: float = 6.0
+	var rate: int = AMBIENT_RATE
+	var total: int = int(round(dur * float(rate)))
+	var buf_l := PackedFloat32Array()
+	var buf_r := PackedFloat32Array()
+	buf_l.resize(total)
+	buf_r.resize(total)
+	var s_rng := RandomNumberGenerator.new()
+	s_rng.seed = hash(biome) ^ 0xC1C8A07
+	var inv_sr: float = 1.0 / float(rate)
+	var lp_l: float = 0.0
+	var lp_r: float = 0.0
+	var bp_l_low: float = 0.0
+	var bp_l_band: float = 0.0
+	var bp_r_low: float = 0.0
+	var bp_r_band: float = 0.0
+	var pk0_l: float = 0.0
+	var pk1_l: float = 0.0
+	var pk0_r: float = 0.0
+	var pk1_r: float = 0.0
+	var alpha_lp: float = clampf(TAU * (180.0 if biome == "4x_galaxy" else 220.0) * inv_sr, 0.005, 0.25)
+	for i in range(total):
+		var t: float = float(i) * inv_sr
+		var wl: float = s_rng.randf_range(-1.0, 1.0)
+		var wr: float = s_rng.randf_range(-1.0, 1.0)
+		pk0_l = 0.996 * pk0_l + wl * 0.035
+		pk1_l = 0.960 * pk1_l + wl * 0.055
+		pk0_r = 0.996 * pk0_r + wr * 0.035
+		pk1_r = 0.960 * pk1_r + wr * 0.055
+		var pl: float = pk0_l + pk1_l + wl * 0.022
+		var pr: float = pk0_r + pk1_r + wr * 0.022
+		lp_l += alpha_lp * (pl - lp_l)
+		lp_r += alpha_lp * (pr - lp_r)
+		var sl: float = 0.0
+		var sr: float = 0.0
+		match biome:
+			"4x_galaxy":
+				var sw_l: float = 0.72 + 0.28 * sin(TAU * (1.0 / 6.0) * t)
+				var sw_r: float = 0.72 + 0.28 * cos(TAU * (1.0 / 6.0) * t)
+				var sub: float = sin(TAU * 45.0 * t) * 0.44 + sin(TAU * 67.5 * t) * 0.22
+				var shim_l: float = sin(TAU * 135.0 * t) * 0.075 * sw_l + sin(TAU * 202.5 * t) * 0.035 * sw_r
+				var shim_r: float = sin(TAU * 135.0 * t + 0.6) * 0.075 * sw_r + sin(TAU * 202.5 * t + 1.1) * 0.035 * sw_l
+				sl = sub * 0.56 + shim_l + lp_l * 1.15 * sw_l
+				sr = sub * 0.56 + shim_r + lp_r * 1.15 * sw_r
+			"4x_orrery":
+				var orb_l: float = 0.78 + 0.22 * sin(TAU * (1.0 / 6.0) * t)
+				var orb_r: float = 0.78 + 0.22 * cos(TAU * (1.0 / 6.0) * t)
+				var hum: float = sin(TAU * 55.0 * t) * 0.36 + sin(TAU * 82.5 * t) * 0.20
+				sl = hum * 0.54 + sin(TAU * 165.0 * t) * 0.055 * orb_l + sin(TAU * 220.0 * t) * 0.032 * orb_r + lp_l * 1.10
+				sr = hum * 0.54 + sin(TAU * 165.0 * t + 0.9) * 0.055 * orb_r + sin(TAU * 220.0 * t + 1.5) * 0.032 * orb_l + lp_r * 1.10
+			"tac_nebula":
+				var sw: float = 0.68 + 0.32 * sin(TAU * (1.0 / 3.0) * t)
+				var neb_sub: float = sin(TAU * 48.0 * t) * 0.42 + sin(TAU * 72.0 * t) * 0.20
+				var fc_l: float = 520.0 + 260.0 * sin(TAU * (1.0 / 6.0) * t)
+				var fc_r: float = 640.0 + 280.0 * cos(TAU * (1.0 / 6.0) * t)
+				var fl: float = clampf(TAU * fc_l * inv_sr, 0.015, 0.65)
+				bp_l_low += fl * bp_l_band
+				bp_l_band += fl * (pl - bp_l_low - 0.38 * bp_l_band)
+				var fr: float = clampf(TAU * fc_r * inv_sr, 0.015, 0.65)
+				bp_r_low += fr * bp_r_band
+				bp_r_band += fr * (pr - bp_r_low - 0.38 * bp_r_band)
+				sl = neb_sub * 0.55 * sw + bp_l_band * 1.85 + lp_l * 0.95
+				sr = neb_sub * 0.55 * (1.36 - sw) + bp_r_band * 1.85 + lp_r * 0.95
+			"tac_asteroids":
+				var beat_l: float = 0.72 + 0.28 * sin(TAU * 0.5 * t)
+				var beat_r: float = 0.72 + 0.28 * cos(TAU * 0.5 * t)
+				var belt_sub: float = sin(TAU * 42.0 * t) * 0.46 + sin(TAU * 63.0 * t) * 0.24
+				var wisp_fc_l: float = clampf(TAU * (380.0 + 180.0 * sin(TAU * (1.0 / 3.0) * t)) * inv_sr, 0.015, 0.60)
+				bp_l_low += wisp_fc_l * bp_l_band
+				bp_l_band += wisp_fc_l * (wl * 0.25 - bp_l_low - 0.52 * bp_l_band)
+				var wisp_fc_r: float = clampf(TAU * (460.0 + 210.0 * cos(TAU * (1.0 / 3.0) * t)) * inv_sr, 0.015, 0.60)
+				bp_r_low += wisp_fc_r * bp_r_band
+				bp_r_band += wisp_fc_r * (wr * 0.25 - bp_r_low - 0.52 * bp_r_band)
+				sl = belt_sub * 0.58 * beat_l + bp_l_band * 1.25 + lp_l * 1.25
+				sr = belt_sub * 0.58 * beat_r + bp_r_band * 1.25 + lp_r * 1.25
+			_:
+				# tac_deep_space: wide stereo CIC hull/ventilation & grav-plate drone
+				var vent_l: float = 0.78 + 0.22 * sin(TAU * (1.0 / 6.0) * t)
+				var vent_r: float = 0.78 + 0.22 * cos(TAU * (1.0 / 6.0) * t)
+				var hum_d: float = sin(TAU * 55.0 * t) * 0.42 + sin(TAU * 82.5 * t) * 0.22 + sin(TAU * 110.0 * t) * 0.14
+				var holo_l: float = (sin(TAU * 220.0 * t) * 0.042 + sin(TAU * 330.0 * t) * 0.025) * vent_l
+				var holo_r: float = (sin(TAU * 220.0 * t + 0.4) * 0.042 + sin(TAU * 330.0 * t + 0.8) * 0.025) * vent_r
+				sl = hum_d * 0.55 + lp_l * 1.45 * vent_l + holo_l
+				sr = hum_d * 0.55 + lp_r * 1.45 * vent_r + holo_r
+		buf_l[i] = sl
+		buf_r[i] = sr
+	return _build_stereo_loop(buf_l, buf_r, rate, 0.78)
+
+
+static func synth_ambient_cic() -> AudioStreamWAV:
+	return synth_ambient_biome("tac_deep_space")
+
+
+static func synth_impeller_hum() -> AudioStreamWAV:
+	var dur: float = 4.0
+	var rate: int = AMBIENT_RATE
+	var total: int = int(round(dur * float(rate)))
+	var buf_l := PackedFloat32Array()
+	var buf_r := PackedFloat32Array()
+	buf_l.resize(total)
+	buf_r.resize(total)
+	var s_rng := RandomNumberGenerator.new()
+	s_rng.seed = 0x1A9E11E
+	var inv_sr: float = 1.0 / float(rate)
+	var lp_l: float = 0.0
+	var lp_r: float = 0.0
+	var alpha: float = clampf(TAU * 320.0 * inv_sr, 0.008, 0.35)
+	for i in range(total):
+		var t: float = float(i) * inv_sr
+		lp_l += alpha * (s_rng.randf_range(-0.35, 0.35) - lp_l)
+		lp_r += alpha * (s_rng.randf_range(-0.35, 0.35) - lp_r)
+		var mod_l: float = 0.84 + 0.16 * sin(TAU * 0.75 * t)
+		var mod_r: float = 0.84 + 0.16 * cos(TAU * 0.75 * t)
+		var core: float = sin(TAU * 78.0 * t) * 0.52 + sin(TAU * 117.0 * t) * 0.24 + sin(TAU * 156.0 * t) * 0.12
+		buf_l[i] = core * mod_l + lp_l * 0.65
+		buf_r[i] = core * mod_r + lp_r * 0.65
+	return _build_stereo_loop(buf_l, buf_r, rate, 0.74)
+
+
+static func synth_battle_density_bed() -> AudioStreamWAV:
+	var dur: float = 4.0
+	var rate: int = AMBIENT_RATE
+	var total: int = int(round(dur * float(rate)))
+	var buf_l := PackedFloat32Array()
+	var buf_r := PackedFloat32Array()
+	buf_l.resize(total)
+	buf_r.resize(total)
+	var s_rng := RandomNumberGenerator.new()
+	s_rng.seed = 0xBA771ED
+	var inv_sr: float = 1.0 / float(rate)
+	var lp_l: float = 0.0
+	var lp_r: float = 0.0
+	var pk_l: float = 0.0
+	var pk_r: float = 0.0
+	var alpha: float = clampf(TAU * 185.0 * inv_sr, 0.008, 0.28)
+	for i in range(total):
+		var t: float = float(i) * inv_sr
+		var wl: float = s_rng.randf_range(-1.0, 1.0)
+		var wr: float = s_rng.randf_range(-1.0, 1.0)
+		pk_l = 0.96 * pk_l + wl * 0.16
+		pk_r = 0.96 * pk_r + wr * 0.16
+		lp_l += alpha * (pk_l - lp_l)
+		lp_r += alpha * (pk_r - lp_r)
+		var throb_l: float = 0.65 + 0.35 * sin(TAU * 1.25 * t) * sin(TAU * 0.5 * t + 0.3)
+		var throb_r: float = 0.65 + 0.35 * cos(TAU * 1.5 * t) * sin(TAU * 0.5 * t + 1.1)
+		var sub: float = sin(TAU * 46.0 * t) * 0.36 + sin(TAU * 69.0 * t) * 0.16
+		buf_l[i] = sub * 0.6 + lp_l * 2.2 * throb_l
+		buf_r[i] = sub * 0.6 + lp_r * 2.2 * throb_r
+	return _build_stereo_loop(buf_l, buf_r, rate, 0.78)
+
+
+static func synth_sub_thump() -> AudioStreamWAV:
+	var dur: float = 0.38
+	var total: int = int(round(dur * float(MIX_RATE)))
 	var pcm := PackedByteArray()
 	pcm.resize(total * 2)
+	var inv_sr: float = 1.0 / float(MIX_RATE)
+	var ph: float = 0.0
 	for i in range(total):
-		var sample_i: int = clampi(int(round(buf[i] * norm * 32767.0)), -32767, 32767)
-		pcm.encode_s16(i * 2, sample_i)
+		var t: float = float(i) * inv_sr
+		var u: float = float(i) / float(total - 1)
+		var f: float = lerpf(56.0, 22.0, pow(u, 0.55))
+		ph += TAU * f * inv_sr
+		var env: float = minf(1.0, t / 0.008) * exp(-t * 8.5)
+		var v: float = tanh(sin(ph) * env * 1.45) * 0.85
+		pcm.encode_s16(i * 2, clampi(int(round(v * 32767.0)), -32767, 32767))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = MIX_RATE
 	wav.stereo = false
-	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	wav.loop_begin = 0
-	wav.loop_end = total
+	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
 	wav.data = pcm
 	return wav
 
@@ -1638,14 +2195,29 @@ func shutdown() -> void:
 			var sp: AudioStreamPlayer2D = sp_v as AudioStreamPlayer2D
 			sp.stop()
 			sp.stream = null
-	if ambient_player != null and is_instance_valid(ambient_player):
-		ambient_player.stop()
-		ambient_player.stream = null
+	if _amb_deck_a != null and is_instance_valid(_amb_deck_a):
+		_amb_deck_a.stop()
+		_amb_deck_a.stream = null
+	if _amb_deck_b != null and is_instance_valid(_amb_deck_b):
+		_amb_deck_b.stop()
+		_amb_deck_b.stream = null
+	ambient_player = null
+	if _impeller_player != null and is_instance_valid(_impeller_player):
+		_impeller_player.stop()
+		_impeller_player.stream = null
+	if _density_bed_player != null and is_instance_valid(_density_bed_player):
+		_density_bed_player.stop()
+		_density_bed_player.stream = null
 	if chatter_bg_player != null and is_instance_valid(chatter_bg_player):
 		chatter_bg_player.stop()
 		chatter_bg_player.stream = null
 	streams.clear()
 	variant_streams.clear()
 	_chatter_clips.clear()
+	_ambient_streams.clear()
 	_ambient_stream = null
+	_impeller_stream = null
+	_density_stream = null
+	_sub_thump_stream = null
+	_recent_combat_ms.clear()
 	g = null

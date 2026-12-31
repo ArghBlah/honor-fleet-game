@@ -1678,6 +1678,10 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 				dest_flt["is_reserve_fleet"] = true
 	(dest_flt["ships"] as Array).append(new_ship)
 	if faction_id == state.player_faction:
+		var clbl_c: String = str(state.class_label_for(cid)).to_upper()
+		var is_cap_c: bool = float(state.CLASS_POWER.get(cid, 0.0)) >= 55.0 or clbl_c.contains(" BC") or clbl_c.contains(" BB") or clbl_c.contains(" SD") or clbl_c.contains(" CLAC") or clbl_c.contains(" DN")
+		if is_cap_c:
+			state.queue_stinger("capital_commissioned")
 		state.add_log("BuShips COMMISSIONING: %s (%s) launched from %s into %s [SHAKEDOWN — right-click a friendly star for 90d shakedown cruise]!" % [
 			str(new_ship["name"]), state.class_label_for(cid), yname, str(dest_flt["name"])], "info")
 

@@ -82,6 +82,10 @@ func active_lod_tier() -> int:
 	return _lod_tier
 
 
+func get_backdrop_spec() -> Dictionary:
+	return _backdrop.get_spec() if _backdrop != null else {}
+
+
 func poll_backdrop_bake() -> void:
 	if _backdrop != null and g != null:
 		_backdrop.poll_bake(g)

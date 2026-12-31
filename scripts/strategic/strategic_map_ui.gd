@@ -23,6 +23,7 @@ const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")
 const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
@@ -2910,6 +2911,8 @@ func _draw_dive_fx_overlay() -> void:
 func open_system_view(sys_id: String, seamless: bool = false, instant: bool = false) -> void:
 	if state == null or not state.systems.has(sys_id):
 		return
+	if not instant:
+		UiAudioType.play_cue("dive_in")
 	system_view_active = true
 	system_view_sys_id = sys_id
 	_zoom_in_star_notches = 0
@@ -2941,6 +2944,8 @@ func open_system_view(sys_id: String, seamless: bool = false, instant: bool = fa
 func close_system_view(reset_zoom: bool = true, seamless: bool = false, instant: bool = false) -> void:
 	if not system_view_active and not (star_system_view != null and star_system_view.visible):
 		return
+	if not instant:
+		UiAudioType.play_cue("dive_out")
 	var prev_sid: String = system_view_sys_id
 	system_view_active = false
 	_zoom_in_star_notches = 0
@@ -3650,10 +3655,24 @@ func _open_fleet_org_modal(fid: String) -> void:
 
 
 var _audio: Variant = null
+var _music_mgr: Variant = null
 
 
 func set_audio_engine(aud: Variant) -> void:
 	_audio = aud
+
+
+func set_music_manager(mm: Variant) -> void:
+	_music_mgr = mm
+
+
+func _drain_pending_stingers() -> void:
+	if state == null or state.pending_stingers.is_empty():
+		return
+	while not state.pending_stingers.is_empty():
+		var sk: String = str(state.pending_stingers.pop_front())
+		if _music_mgr != null and _music_mgr.has_method("play_stinger"):
+			_music_mgr.play_stinger(sk)
 
 
 func _play_sfx(kind: String, intensity: float = 0.85) -> void:
@@ -4223,6 +4242,7 @@ func _process(delta: float) -> void:
 			command_battle_requested.emit(emit_enc)
 		return
 	# Step 4X map construction / commissioning pulses
+	_drain_pending_stingers()
 	_scan_map_pulses()
 	if not _strategic_map_pulses.is_empty():
 		var wp_i: int = 0
@@ -4352,6 +4372,7 @@ func _process(delta: float) -> void:
 		var halted_mid_cycle: bool = false
 		if state.pending_breakthrough_pause:
 			state.pending_breakthrough_pause = false
+			UiAudioType.play_cue("breakthrough_ping")
 			CommandCycleType.record_item(state, "research", "info", "BuRes Breakthrough", "Research breakthrough achieved — inspect BuRes.", "", "bures")
 			_show_toast("BuRes Breakthrough logged for Cycle Briefing.")
 		if GalacticEventsType.has_pending_decision(state) and galactic_event_cue_btn != null and not galactic_event_cue_btn.visible:
@@ -4747,6 +4768,8 @@ func _gui_input(event: InputEvent) -> void:
 			var redraw_hover := false
 			if nh != hover_sys_id:
 				hover_sys_id = nh
+				if nh != "":
+					UiAudioType.play_cue("hover_tick")
 				redraw_hover = true
 			if nf != hover_fleet_id:
 				hover_fleet_id = nf

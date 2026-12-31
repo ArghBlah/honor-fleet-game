@@ -13,6 +13,7 @@ const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")
 
 signal changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
@@ -81,6 +82,7 @@ func _build_ui() -> void:
 	mode_yards_btn = Button.new()
 	mode_yards_btn.text = "Shipyards & Drydock"
 	mode_yards_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		mode = "yards"
 		refresh(state)
 	)
@@ -88,6 +90,7 @@ func _build_ui() -> void:
 	mode_designer_btn = Button.new()
 	mode_designer_btn.text = "Modular Ship Designer"
 	mode_designer_btn.pressed.connect(func() -> void:
+		UiAudioType.play_cue("tab_switch")
 		mode = "designer"
 		refresh(state)
 	)
@@ -128,6 +131,7 @@ func _build_ui() -> void:
 		if state == null or selected_yard_sys == "":
 			return
 		var res := BuShipsType.expand_shipyard_slips(state, state.player_faction, selected_yard_sys)
+		UiAudioType.play_cue("drydock_order" if bool(res.get("ok", false)) else "reject_thud")
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(expand_btn)
@@ -139,6 +143,7 @@ func _build_ui() -> void:
 		if state == null or selected_yard_sys == "":
 			return
 		var res := BuShipsType.upgrade_shipyard_tier(state, state.player_faction, selected_yard_sys)
+		UiAudioType.play_cue("drydock_order" if bool(res.get("ok", false)) else "reject_thud")
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(tier_btn)
@@ -150,6 +155,7 @@ func _build_ui() -> void:
 		if state == null or selected_yard_sys == "":
 			return
 		var res := BuShipsType.charter_private_yard(state, state.player_faction, selected_yard_sys)
+		UiAudioType.play_cue("drydock_order" if bool(res.get("ok", false)) else "reject_thud")
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(charter_btn)
@@ -162,6 +168,7 @@ func _build_ui() -> void:
 		if state == null:
 			return
 		var res := BuShipsType.hire_privateer_squadron(state, state.player_faction, selected_yard_sys)
+		UiAudioType.play_cue("drydock_order" if bool(res.get("ok", false)) else "reject_thud")
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(privateer_btn)
@@ -668,6 +675,7 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		var cap_cid := cid
 		qbtn.pressed.connect(func() -> void:
 			var res := BuShipsType.queue_ship(state, state.player_faction, selected_yard_sys, cap_cid, selected_target_fleet)
+			UiAudioType.play_cue("keel_laid" if bool(res.get("ok", false)) else "reject_thud")
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(qbtn)
@@ -770,6 +778,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		up_b.text = "Up"
 		up_b.disabled = (i == 0)
 		up_b.pressed.connect(func() -> void:
+			UiAudioType.play_cue("toggle_click")
 			BuShipsType.reorder_build(state, selected_yard_sys, cap_jid, -1)
 			changed.emit("Reordered shipyard queue.")
 		)
@@ -778,6 +787,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		dn_b.text = "Dn"
 		dn_b.disabled = (i == q.size() - 1)
 		dn_b.pressed.connect(func() -> void:
+			UiAudioType.play_cue("toggle_click")
 			BuShipsType.reorder_build(state, selected_yard_sys, cap_jid, 1)
 			changed.emit("Reordered shipyard queue.")
 		)
@@ -787,6 +797,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		cn_b.tooltip_text = "Cancel hull and refund 100% if unstarted (75% if under construction) + 100% crew."
 		cn_b.pressed.connect(func() -> void:
 			var res := BuShipsType.cancel_build(state, state.player_faction, selected_yard_sys, cap_jid)
+			UiAudioType.play_cue("toggle_click" if bool(res.get("ok", false)) else "reject_thud")
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(cn_b)
@@ -826,6 +837,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				bslep.tooltip_text = "Queue BuRes Mk.%d SLEP modernization for all %d eligible orbiting hulls (%d Cr, %d Spares total; queues as many as treasury/spares allow)." % [smk, slep_cnt, scr, ssp]
 				bslep.pressed.connect(func() -> void:
 					var bres: Dictionary = BuShipsType.queue_batch_slep(state, state.player_faction, selected_yard_sys)
+					UiAudioType.play_cue("drydock_order" if bool(bres.get("ok", false)) else "reject_thud")
 					changed.emit(str(bres.get("msg", "")))
 				)
 				pipeline_bar.add_child(bslep)
@@ -847,6 +859,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				var cap_tc: String = str(cp["target_class"])
 				ubtn.pressed.connect(func() -> void:
 					var ures: Dictionary = BuShipsType.queue_batch_class_upgrade(state, state.player_faction, selected_yard_sys, cap_fc, cap_tc)
+					UiAudioType.play_cue("drydock_order" if bool(ures.get("ok", false)) else "reject_thud")
 					changed.emit(str(ures.get("msg", "")))
 				)
 				pipeline_bar.add_child(ubtn)
@@ -953,6 +966,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				comm_b.tooltip_text = "Commission captured prize into active fleet (requires 90d Shakedown)."
 				comm_b.pressed.connect(func() -> void:
 					var res_c: Dictionary = BuShipsType.commission_prize_ship(state, state.player_faction, selected_yard_sys, cap_puid)
+					UiAudioType.play_cue("keel_laid" if bool(res_c.get("ok", false)) else "reject_thud")
 					changed.emit(str(res_c.get("msg", "")))
 				)
 				hb.add_child(comm_b)
@@ -961,6 +975,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				scrap_b.tooltip_text = "Scrap prize hull for Credits & Spares."
 				scrap_b.pressed.connect(func() -> void:
 					var res_s: Dictionary = BuShipsType.scrap_prize_ship(state, state.player_faction, selected_yard_sys, cap_puid)
+					UiAudioType.play_cue("drydock_order" if bool(res_s.get("ok", false)) else "reject_thud")
 					changed.emit(str(res_s.get("msg", "")))
 				)
 				hb.add_child(scrap_b)
@@ -969,6 +984,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				rev_b.tooltip_text = "Turn prize over to BuRes to Reverse-Engineer an enemy technology lead."
 				rev_b.pressed.connect(func() -> void:
 					var res_r: Dictionary = BuShipsType.reverse_engineer_prize_ship(state, state.player_faction, selected_yard_sys, cap_puid)
+					UiAudioType.play_cue("breakthrough_ping" if bool(res_r.get("ok", false)) else "reject_thud")
 					changed.emit(str(res_r.get("msg", "")))
 				)
 				hb.add_child(rev_b)
@@ -977,6 +993,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				pbtn.text = "Normal" if is_p else "Prioritize"
 				var cap_uid := uid
 				pbtn.pressed.connect(func() -> void:
+					UiAudioType.play_cue("toggle_click")
 					var now_p := BuShipsType.toggle_repair_priority(state, selected_yard_sys, cap_uid)
 					changed.emit("Drydock priority %s." % ("enabled" if now_p else "cleared"))
 				)
@@ -992,6 +1009,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				var cap_sfid := str(flt["id"])
 				sbtn.pressed.connect(func() -> void:
 					var res_slep: Dictionary = BuShipsType.queue_slep_modernization(state, state.player_faction, selected_yard_sys, cap_sfid, cap_suid)
+					UiAudioType.play_cue("drydock_order" if bool(res_slep.get("ok", false)) else "reject_thud")
 					changed.emit(str(res_slep.get("msg", "")))
 				)
 				hb.add_child(sbtn)

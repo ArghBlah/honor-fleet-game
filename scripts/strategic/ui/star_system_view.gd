@@ -11,6 +11,7 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
+const UiAudioType = preload("res://scripts/audio/ui_audio.gd")
 
 signal exit_to_galaxy()
 signal exit_to_galaxy_seamless()
@@ -363,6 +364,7 @@ func _build_overlay_bars() -> void:
 	btn_orbits.custom_minimum_size = Vector2(70.0, 26.0)
 	btn_orbits.toggled.connect(func(on: bool) -> void:
 		show_orbits = on
+		UiAudioType.play_cue("toggle_click")
 		_update_toggle_styles()
 		queue_redraw()
 	)
@@ -375,6 +377,7 @@ func _build_overlay_bars() -> void:
 	btn_traffic.custom_minimum_size = Vector2(72.0, 26.0)
 	btn_traffic.toggled.connect(func(on: bool) -> void:
 		show_traffic = on
+		UiAudioType.play_cue("toggle_click")
 		_update_toggle_styles()
 		queue_redraw()
 	)
@@ -388,6 +391,7 @@ func _build_overlay_bars() -> void:
 	btn_sensors.tooltip_text = "Toggle system sensor satellite arrays & active ping coverage"
 	btn_sensors.toggled.connect(func(on: bool) -> void:
 		show_sensors = on
+		UiAudioType.play_cue("toggle_click")
 		_update_toggle_styles()
 		queue_redraw()
 	)
@@ -400,6 +404,7 @@ func _build_overlay_bars() -> void:
 	btn_hyper.custom_minimum_size = Vector2(102.0, 26.0)
 	btn_hyper.toggled.connect(func(on: bool) -> void:
 		show_hyper_limit = on
+		UiAudioType.play_cue("toggle_click")
 		_update_toggle_styles()
 		queue_redraw()
 	)
@@ -410,6 +415,7 @@ func _build_overlay_bars() -> void:
 	btn_center.custom_minimum_size = Vector2(68.0, 26.0)
 	btn_center.tooltip_text = "Reset system camera"
 	btn_center.pressed.connect(func() -> void:
+		UiAudioType.play_cue("toggle_click")
 		_zoom_anchor_active = false
 		_cam_pan_vel = Vector2.ZERO
 		_cam_target_center = Vector2.ZERO
@@ -525,6 +531,7 @@ func _build_overlay_bars() -> void:
 		if state != null and active_sys_id != "":
 			_cancel_custom_buoy_placement()
 			var res := SensorNetSystemType.upgrade_sensor_net(state, state.player_faction, active_sys_id)
+			UiAudioType.play_cue("confirm_chime" if bool(res.get("ok", false)) else "reject_thud")
 			refresh_from_state()
 			emit_signal("sensor_net_changed", str(res.get("msg", "")))
 	)
@@ -559,6 +566,7 @@ func _build_overlay_bars() -> void:
 		if state != null and active_sys_id != "":
 			_cancel_custom_buoy_placement()
 			var res := SensorNetSystemType.repair_sensor_net(state, state.player_faction, active_sys_id)
+			UiAudioType.play_cue("drydock_order" if bool(res.get("ok", false)) else "reject_thud")
 			refresh_from_state()
 			emit_signal("sensor_net_changed", str(res.get("msg", "")))
 	)
@@ -819,6 +827,7 @@ func _confirm_reposition_buoys() -> void:
 	if state == null or active_sys_id == "" or _queued_repo_positions.is_empty():
 		return
 	var res: Dictionary = SensorNetSystemType.reposition_sensor_buoys(state, state.player_faction, active_sys_id, _queued_repo_positions)
+	UiAudioType.play_cue("confirm_chime" if bool(res.get("ok", false)) else "reject_thud")
 	if bool(res.get("ok", false)):
 		_repositioning_buoys = false
 		_selected_repo_slot = -1
@@ -1397,11 +1406,14 @@ func _gui_input(event: InputEvent) -> void:
 			var next_pl: String = str(hp.get("id", "")) if not hp.is_empty() else ""
 			var next_wh: bool = _is_over_wormhole(mm.position)
 			var hov_changed: bool = (next_exit != hover_exit_id) or (next_fleet != hover_fleet_id) or (next_inst != hover_install_id) or (next_pl != hover_planet_id) or (next_wh != hover_wormhole) or _placing_buoys or _repositioning_buoys
+			var new_target_hov: bool = (next_exit != "" and next_exit != hover_exit_id) or (next_fleet != "" and next_fleet != hover_fleet_id) or (next_inst != "" and next_inst != hover_install_id) or (next_pl != "" and next_pl != hover_planet_id) or (next_wh and not hover_wormhole)
 			hover_exit_id = next_exit
 			hover_fleet_id = next_fleet
 			hover_install_id = next_inst
 			hover_planet_id = next_pl
 			hover_wormhole = next_wh
+			if new_target_hov:
+				UiAudioType.play_cue("hover_tick")
 			if hov_changed:
 				queue_redraw()
 
