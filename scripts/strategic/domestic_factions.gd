@@ -6,6 +6,13 @@ extends RefCounted
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const BLOC_ORDER := ["merchants", "nobility", "admiralty", "public"]
+const BLOC_ALIASES := {
+	"navy": "admiralty",
+	"merchant": "merchants",
+	"crown": "nobility",
+	"populist": "public",
+	"frontier": "public",
+}
 const MAX_ACTIVE_MANDATES := 2
 const MANDATE_CADENCE_DAYS := 85.0
 const CRACK_THRESHOLD := 32.0
@@ -600,13 +607,28 @@ static func _effective_loyalty_floor(state, faction_id: String) -> float:
 
 
 static func adjust_bloc(state, faction_id: String, bloc_id: String, delta: float) -> void:
-	if state == null or not state.empires.has(faction_id) or not BLOC_ORDER.has(bloc_id):
+	if state == null or not state.empires.has(faction_id):
+		return
+	var use_bloc: String = bloc_id
+	var use_delta: float = delta
+	if use_bloc == "reformers":
+		nudge_bloc_lean(state, faction_id, "admiralty", use_delta * 1.5)
+		use_bloc = "admiralty"
+		use_delta = use_delta * 0.5
+	elif use_bloc == "old_guard":
+		nudge_bloc_lean(state, faction_id, "admiralty", -use_delta * 1.5)
+		use_bloc = "admiralty"
+		use_delta = use_delta * 0.5
+	elif BLOC_ALIASES.has(use_bloc):
+		use_bloc = str(BLOC_ALIASES[use_bloc])
+	if not BLOC_ORDER.has(use_bloc):
+		push_warning("DomesticFactions.adjust_bloc: unknown bloc_id '%s'" % bloc_id)
 		return
 	var df := ensure_empire_factions(state, faction_id)
 	var blocs: Dictionary = df["blocs"]
-	var bd: Dictionary = blocs[bloc_id]
+	var bd: Dictionary = blocs[use_bloc]
 	var cur := float(bd.get("loyalty", 60.0))
-	var nxt := clampf(cur + delta, _effective_loyalty_floor(state, faction_id), 100.0)
+	var nxt := clampf(cur + use_delta, _effective_loyalty_floor(state, faction_id), 100.0)
 	bd["loyalty"] = nxt
 	# If rallied above threshold, clear any active crack warning fuse cleanly
 	if nxt >= RALLY_CLEAR_THRESHOLD and float(bd.get("crack_fuse_days", 0.0)) > 0.0:

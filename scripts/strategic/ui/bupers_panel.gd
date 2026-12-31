@@ -782,8 +782,8 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var m_pct_b := roundi(float(off.get("morale", 72.0)))
 	var m_txt_b := " [M:%d%%]" % m_pct_b if (not off.is_empty() and not bool(off.get("acting", false))) else ""
 	var l_top := Label.new()
-	l_top.text = "%s: %s (%s)%s%s%s%s%s%s%s" % [role, str(off.get("name", "Vacant")), grade, m_txt_b, bloc_tag, al_tag, rtag, sp_tag, cas_txt, exp_tag]
-	l_top.tooltip_text = l_top.text
+	l_top.text = "%s: %s (%s)%s%s%s" % [role, str(off.get("name", "Vacant")), grade, sp_tag, cas_txt, exp_tag]
+	l_top.tooltip_text = "%s: %s (%s)%s%s%s%s%s%s%s" % [role, str(off.get("name", "Vacant")), grade, m_txt_b, bloc_tag, al_tag, rtag, sp_tag, cas_txt, exp_tag]
 	l_top.clip_text = true
 	l_top.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	l_top.max_lines_visible = 1
@@ -794,6 +794,17 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	CicThemeType.apply_bold(l_top)
 	vb.add_child(l_top)
 	var detail_parts := PackedStringArray()
+	var meta_bits := PackedStringArray()
+	if m_txt_b != "":
+		meta_bits.append(m_txt_b.strip_edges())
+	if bloc_tag != "":
+		meta_bits.append(bloc_tag.strip_edges())
+	if al_tag != "":
+		meta_bits.append(al_tag.strip_edges())
+	if rtag != "":
+		meta_bits.append(rtag.strip_edges())
+	if not meta_bits.is_empty():
+		detail_parts.append(" ".join(meta_bits))
 	if role == "CO":
 		var pers := str(off.get("personality", "steady"))
 		detail_parts.append("Personality: %s" % OfficerPersonalityType.display_name(pers))
@@ -1600,6 +1611,7 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		var pc := PanelContainer.new()
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pc.custom_minimum_size = Vector2(0.0, 96.0)
 		pc.clip_contents = true
 		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.78, 0.30, 0.88) if is_rare else Color(0.24, 0.42, 0.60, 0.72), 0.22 if is_rare else 0.0, 3, 8.0, 4.0))
 		cand_box.add_child(pc)

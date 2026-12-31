@@ -227,9 +227,23 @@ static func set_active_palette(pid: String) -> String:
 	return _active_palette
 
 
+static var _cb_palette_cache: Dictionary = {}
+
+
 static func palette_def(pid: String = "") -> Dictionary:
 	var use_id := _active_palette if pid == "" else sanitize_palette(pid)
-	return PALETTES[use_id] as Dictionary
+	var base: Dictionary = PALETTES[use_id] as Dictionary
+	if _colorblind_mode == "off" or not COLORBLIND_TOKEN_OVERRIDES.has(_colorblind_mode):
+		return base
+	var ckey: String = use_id + "|" + _colorblind_mode
+	if _cb_palette_cache.has(ckey):
+		return _cb_palette_cache[ckey] as Dictionary
+	var merged: Dictionary = base.duplicate()
+	var ov: Dictionary = COLORBLIND_TOKEN_OVERRIDES[_colorblind_mode] as Dictionary
+	for k in ov.keys():
+		merged[k] = ov[k]
+	_cb_palette_cache[ckey] = merged
+	return merged
 
 
 static func palette_label(pid: String = "") -> String:

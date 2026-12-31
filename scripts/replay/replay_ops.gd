@@ -85,6 +85,89 @@ func _export_replay_debug(replay_record) -> void:
 		roundi(float(json_text.length()) / 1024.0), cache.size(), ProjectSettings.globalize_path(battle_path), battle_kb])
 
 
+func manual_export_replay_debug() -> Dictionary:
+	var history: Array = g.replay_history
+	var live_rec = g.cycle_event_log
+	var include_live: bool = false
+	if live_rec != null:
+		var already_in_hist: bool = (not history.is_empty() and history[history.size() - 1] == live_rec)
+		var has_live_data: bool = (not (live_rec.samples as Array).is_empty()) or (not (live_rec.events as Array).is_empty())
+		include_live = (not already_in_hist) and has_live_data
+	if history.is_empty() and not include_live:
+		return {
+			"ok": false,
+			"message": "No battle replay data recorded yet (start a tactical battle first).",
+		}
+	var cache: PackedStringArray = g.replay_cycle_json_cache
+	if cache.size() != history.size():
+		cache.clear()
+		for rec in history:
+			if rec != null:
+				cache.append(JSON.stringify(g._json_safe(_pack_replay_cycle(rec))))
+		g.replay_cycle_json_cache = cache
+	var export_chunks: PackedStringArray = cache.duplicate()
+	var total_dur: float = 0.0
+	for rec in history:
+		if rec != null:
+			total_dur += float(rec.duration)
+	if include_live:
+		var live_packed: Dictionary = _pack_replay_cycle(live_rec)
+		if float(live_packed.get("duration", 0.0)) <= 0.0:
+			live_packed["duration"] = float(g.cycle_t)
+		if (live_packed.get("end_snapshot", {}) as Dictionary).is_empty():
+			live_packed["end_snapshot"] = g._battle_snapshot()
+		live_packed["in_progress"] = true
+		export_chunks.append(JSON.stringify(g._json_safe(live_packed)))
+		total_dur += float(live_packed["duration"])
+	if export_chunks.is_empty():
+		return {
+			"ok": false,
+			"message": "No battle replay data recorded yet.",
+		}
+	var last_json: String = export_chunks[export_chunks.size() - 1]
+	var last_path: String = "user://honor_fleet_last_replay.json"
+	var latest: FileAccess = FileAccess.open(last_path, FileAccess.WRITE)
+	if latest == null:
+		g._log("[color=red]Could not export replay debug file.[/color]")
+		return {
+			"ok": false,
+			"message": "Failed to open %s for writing." % ProjectSettings.globalize_path(last_path),
+		}
+	latest.store_string(last_json)
+	latest.close()
+	var last_kb: int = roundi(float(last_json.length()) / 1024.0)
+	var battle_path: String = "user://honor_fleet_battle_replay.json"
+	var battle_header: String = '{"format":"full_battle","build":"%s","cycle_count":%d,"total_duration":%.2f,"sample_every_s":%.2f,"cycles":[' % [
+		str(g.BUILD_LABEL), export_chunks.size(), total_dur, float(g.REPLAY_SAMPLE_STEP) * float(g.REPLAY_EXPORT_EVERY)]
+	var battle_json: String = battle_header + ",".join(export_chunks) + "]}"
+	var bf: FileAccess = FileAccess.open(battle_path, FileAccess.WRITE)
+	if bf == null:
+		g._log("[color=red]Could not export full battle replay debug file.[/color]")
+		return {
+			"ok": false,
+			"message": "Failed to open %s for writing." % ProjectSettings.globalize_path(battle_path),
+		}
+	bf.store_string(battle_json)
+	bf.close()
+	var battle_kb: int = roundi(float(battle_json.length()) / 1024.0)
+	var abs_battle: String = ProjectSettings.globalize_path(battle_path)
+	var abs_last: String = ProjectSettings.globalize_path(last_path)
+	var live_note: String = " (incl. in-progress cycle)" if include_live else ""
+	g._log("[color=#9fd8ff]Manual replay export: %d cycles%s -> %s (%d KB)[/color]" % [
+		export_chunks.size(), live_note, abs_battle, battle_kb])
+	return {
+		"ok": true,
+		"cycles": export_chunks.size(),
+		"in_progress": include_live,
+		"battle_path": abs_battle,
+		"last_path": abs_last,
+		"battle_kb": battle_kb,
+		"last_kb": last_kb,
+		"message": "Exported %d cycle%s%s (%d KB) -> %s" % [
+			export_chunks.size(), "" if export_chunks.size() == 1 else "s", live_note, battle_kb, abs_battle],
+	}
+
+
 func _enter_replay() -> void:
 	var history: Array = g.replay_history
 	var cur_state: String = str(g.state)

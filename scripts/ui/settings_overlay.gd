@@ -24,6 +24,7 @@ signal radio_subtitles_changed(enabled: bool)
 signal hotkeys_changed()
 signal auto_pause_changed()
 signal tactical_flow_changed(new_mode: String)
+signal export_debug_replay_requested()
 signal closed()
 
 static var _open_count := 0
@@ -105,6 +106,8 @@ var _palette_hdr_lbl: Label
 var _scale_hdr_lbl: Label = null
 var _audio_hdr_lbl: Label
 var _done_btn: Button
+var _export_replay_btn: Button
+var _export_replay_status_lbl: Label
 var _main_card: MilspecPanelType
 var _prev_card: MilspecPanelType
 var audition_btns: Dictionary = {}
@@ -953,10 +956,26 @@ func _build_ui() -> void:
 	cg_note.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 	_hotkeys_page.add_child(cg_note)
 
+	_export_replay_status_lbl = Label.new()
+	_export_replay_status_lbl.visible = false
+	_export_replay_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_export_replay_status_lbl.add_theme_font_size_override("font_size", 11)
+	_export_replay_status_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	vb.add_child(_export_replay_status_lbl)
+
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", 10)
 	vb.add_child(foot)
+	_export_replay_btn = Button.new()
+	_export_replay_btn.text = "Export Debug Replay"
+	_export_replay_btn.tooltip_text = "Write honor_fleet_battle_replay.json & honor_fleet_last_replay.json now (works mid-battle)."
+	_export_replay_btn.focus_mode = Control.FOCUS_NONE
+	_export_replay_btn.pressed.connect(func() -> void: export_debug_replay_requested.emit())
+	foot.add_child(_export_replay_btn)
+	var foot_spacer := Control.new()
+	foot_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(foot_spacer)
 	var reset_hk_btn := Button.new()
 	reset_hk_btn.text = "Reset Hotkeys"
 	reset_hk_btn.focus_mode = Control.FOCUS_NONE
@@ -1464,7 +1483,7 @@ func audition_sound(kind: String) -> AudioStreamWAV:
 	if _audition_streams.has(kind):
 		clip = _audition_streams[kind] as AudioStreamWAV
 	else:
-		clip = TacticalAudioType.synth_clip(kind)
+		clip = TacticalAudioType.load_audition_clip(kind)
 		_audition_streams[kind] = clip
 	if clip == null:
 		return null
@@ -1483,8 +1502,19 @@ func audition_sound(kind: String) -> AudioStreamWAV:
 	return clip
 
 
+func set_export_replay_status(msg: String, is_ok: bool) -> void:
+	if _export_replay_status_lbl == null:
+		return
+	_export_replay_status_lbl.text = msg
+	_export_replay_status_lbl.visible = not msg.is_empty()
+	_export_replay_status_lbl.add_theme_color_override("font_color", CicThemeType.token("good") if is_ok else CicThemeType.token("warn"))
+
+
 func open_modal(initial_tab: String = "") -> void:
 	_set_capturing_action("")
+	if _export_replay_status_lbl != null:
+		_export_replay_status_lbl.visible = false
+		_export_replay_status_lbl.text = ""
 	if initial_tab == "hotkeys" or initial_tab == "audio" or initial_tab == "autopause" or initial_tab == "display":
 		_active_tab = initial_tab
 	if _display_page != null:

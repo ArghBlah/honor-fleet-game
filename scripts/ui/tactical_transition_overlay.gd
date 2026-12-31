@@ -2,6 +2,8 @@
 class_name TacticalTransitionOverlay
 extends Control
 
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+
 const TOTAL_DUR: float = 0.52
 const HOLD_DUR: float = 0.16
 
@@ -92,7 +94,7 @@ func _draw() -> void:
 	draw_line(rect.end, rect.end + Vector2(-b_len, 0.0), b_col, 2.0)
 	draw_line(rect.end, rect.end + Vector2(0.0, -b_len), b_col, 2.0)
 
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = CicThemeType.bold_font()
 	if _title != "":
 		var t_sz: Vector2 = font.get_string_size(_title, HORIZONTAL_ALIGNMENT_CENTER, -1, 13)
 		draw_string(font, Vector2(cx - t_sz.x * 0.5, cy - 12.0), _title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(_accent.r, _accent.g, _accent.b, 0.95 * fade))

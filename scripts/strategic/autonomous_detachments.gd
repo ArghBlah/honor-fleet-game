@@ -12,6 +12,7 @@ const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 const EVAL_IDLE_COOLDOWN_DAYS := 3.5
 const EVAL_LAUNCH_COOLDOWN_DAYS := 8.0
@@ -189,6 +190,8 @@ static func _is_owned_or_allied(state, fid: String, sys_owner: String) -> bool:
 	if DiplomacyType.has_sensor_pact(state, fid, sys_owner):
 		return true
 	var tr_s: String = DiplomacyType.get_treaty(state, fid, sys_owner)
+	if SolarianCrisisType.is_in_grand_alliance(state, fid) and SolarianCrisisType.is_in_grand_alliance(state, sys_owner):
+		return true
 	return tr_s == "alliance" or tr_s == "nap" or tr_s == "trade"
 
 

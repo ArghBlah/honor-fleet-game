@@ -111,20 +111,29 @@ func _draw() -> void:
 		if vr.size.x >= 4.0 and vr.size.y >= 4.0 and vr.size.x <= rad * 1.85:
 			draw_rect(vr, Color(acc.r, acc.g, acc.b, 0.32), false, 1.0)
 
-	# Detected hostiles (red diamonds/dots)
+	# Detected hostiles (alert-colored diamonds for colorblind shape distinction)
+	var h_base: Color = CicThemeType.token("alert")
 	for h_v in _hostiles:
 		var h: Dictionary = h_v as Dictionary
 		var hp: Vector2 = _world_to_radar(Vector2(h.get("pos", Vector2.ZERO)))
-		var hcol: Color = Color(0.96, 0.34, 0.30, 0.95) if bool(h.get("alive", true)) else Color(0.62, 0.28, 0.26, 0.55)
-		draw_circle(hp, 2.3, hcol)
+		var hcol: Color = Color(h_base.r, h_base.g, h_base.b, 0.95) if bool(h.get("alive", true)) else Color(h_base.r * 0.65, h_base.g * 0.65, h_base.b * 0.65, 0.55)
+		var diamond := PackedVector2Array([
+			hp + Vector2(0.0, -2.9),
+			hp + Vector2(2.9, 0.0),
+			hp + Vector2(0.0, 2.9),
+			hp + Vector2(-2.9, 0.0),
+		])
+		draw_colored_polygon(diamond, hcol)
 
-	# Friendly ships (cyan dots, bright ring on selected)
+	# Friendly ships (accent-colored circles, bright ring on selected)
+	var f_base: Color = CicThemeType.token("accent_primary")
+	var f_sel_col: Color = f_base.lightened(0.32)
 	for f_v in _friendlies:
 		var f: Dictionary = f_v as Dictionary
 		var fp: Vector2 = _world_to_radar(Vector2(f.get("pos", Vector2.ZERO)))
 		var falive: bool = bool(f.get("alive", true))
 		var fsel: bool = bool(f.get("selected", false))
-		var fcol: Color = Color(0.58, 0.98, 0.94, 1.0) if fsel else (Color(0.36, 0.84, 0.86, 0.92) if falive else Color(0.75, 0.30, 0.28, 0.65))
+		var fcol: Color = Color(f_sel_col.r, f_sel_col.g, f_sel_col.b, 1.0) if fsel else (Color(f_base.r, f_base.g, f_base.b, 0.92) if falive else Color(h_base.r * 0.78, h_base.g * 0.78, h_base.b * 0.78, 0.65))
 		draw_circle(fp, 2.6 if fsel else 2.0, fcol)
 		if fsel:
-			draw_arc(fp, 4.8, 0.0, TAU, 16, Color(0.68, 1.0, 0.96, 0.85), 1.0, true)
+			draw_arc(fp, 4.8, 0.0, TAU, 16, Color(f_sel_col.r, f_sel_col.g, f_sel_col.b, 0.85), 1.0, true)

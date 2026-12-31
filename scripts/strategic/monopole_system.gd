@@ -315,13 +315,14 @@ static func _complete_harvest(state, dep: Dictionary, fac: String) -> void:
 	if new_tier > prev_tier:
 		tdict[fac] = new_tier
 		if new_tier == 1:
-			DomesticFactionsType.adjust_bloc(state, fac, "navy", 8.0)
-			DomesticFactionsType.adjust_bloc(state, fac, "merchant", 8.0)
-			tier_note = " UNLOCKED TIER I (+8% Navy/Merchant, +5% Econ, +6% Missiles, +6% Research)!"
+			DomesticFactionsType.adjust_bloc(state, fac, "admiralty", 8.0)
+			DomesticFactionsType.adjust_bloc(state, fac, "merchants", 8.0)
+			tier_note = " UNLOCKED TIER I (+8% Admiralty/Merchants, +5% Econ, +6% Missiles, +6% Research)!"
 		elif new_tier == 2:
-			DomesticFactionsType.adjust_bloc(state, fac, "navy", 14.0)
-			DomesticFactionsType.adjust_bloc(state, fac, "reformers", 14.0)
-			DomesticFactionsType.adjust_bloc(state, fac, "crown", 14.0)
+			DomesticFactionsType.adjust_bloc(state, fac, "admiralty", 14.0)
+			DomesticFactionsType.nudge_bloc_lean(state, fac, "admiralty", 21.0)
+			DomesticFactionsType.adjust_bloc(state, fac, "admiralty", 7.0)
+			DomesticFactionsType.adjust_bloc(state, fac, "nobility", 14.0)
 			tier_note = " UNLOCKED TIER II (+14% Blocs, +12% Econ, +15% Missiles, +15% Research, +8% Combat)!"
 
 	var fac_name: String = str((state.FACTION_DEFS.get(fac, {}) as Dictionary).get("name", fac.capitalize()))

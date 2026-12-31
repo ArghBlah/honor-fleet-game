@@ -20,6 +20,7 @@ extends RefCounted
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 const SKIRMISH_INIT_REL_PENALTY := -14
 const SKIRMISH_INIT_GRIEVANCE := 18.0
@@ -128,7 +129,7 @@ static func can_initiate_skirmish(state, attacker_fac: String, target_fac: Strin
 	var treaty: String = DiplomacySystemType.get_treaty(state, attacker_fac, target_fac)
 	if treaty == "war":
 		return {"ok": false, "msg": "Already at open war."}
-	if treaty == "alliance":
+	if treaty == "alliance" or (SolarianCrisisType.is_in_grand_alliance(state, attacker_fac) and SolarianCrisisType.is_in_grand_alliance(state, target_fac)):
 		return {"ok": false, "msg": "Cannot initiate a gunboat skirmish against an ally."}
 	var by_fac: Dictionary = stationed_factions_in_system(state, sys_id)
 	if not by_fac.has(attacker_fac) or not by_fac.has(target_fac):

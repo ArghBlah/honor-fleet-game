@@ -165,6 +165,7 @@ const PRIORITIES := {
 
 const BUS_MASTER := "Master"
 const BUS_MUSIC := "Music"
+const BUS_MUSIC_STINGERS := "Music_Stingers"
 const BUS_SFX_WEAPONS := "SFX_Weapons"
 const BUS_SFX_EXPLOSIONS := "SFX_Explosions"
 const BUS_SFX_UI := "SFX_UI"
@@ -192,6 +193,7 @@ var _ambient_stream: AudioStreamWAV = null
 var _ambient_active: bool = false
 var _ambient_strategic: bool = false
 var _ambient_intensity: float = 0.0
+var _ambient_fade: float = 0.0
 var chatter_bg_player: AudioStreamPlayer = null
 var _chatter_clips: Dictionary = {"calm": [], "active": [], "enemy_hit": [], "friendly_hit": []}
 var _enemy_hit_heat: float = 0.0
@@ -289,6 +291,7 @@ static func ensure_audio_buses() -> void:
 			AudioServer.add_bus_effect(master_idx, lim)
 	var music_idx: int = _ensure_bus(BUS_MUSIC, BUS_MASTER)
 	_ensure_bus_lpf(music_idx)
+	_ensure_bus(BUS_MUSIC_STINGERS, BUS_MASTER)
 	var wpn_idx: int = _ensure_bus(BUS_SFX_WEAPONS, BUS_MASTER)
 	if wpn_idx >= 0:
 		var has_comp: bool = false
@@ -410,7 +413,8 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	var eff_chat: float = _eff_chatter()
 	var allowed: bool = enabled and eff_chat > 0.005 and in_battle and sim_running and not (g != null and bool(g.replay_mode)) and GameSettingsType.chatter_sfx_enabled()
 	if not allowed:
-		if chatter_bg_player.playing:
+		var pause_only: bool = enabled and eff_chat > 0.005 and in_battle and (not sim_running) and not (g != null and bool(g.replay_mode)) and GameSettingsType.chatter_sfx_enabled()
+		if chatter_bg_player.playing and not pause_only:
 			chatter_bg_player.stop()
 		_chatter_timer = maxf(_chatter_timer, 0.55)
 		return
@@ -480,15 +484,17 @@ func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0,
 		_ambient_intensity = target_h
 	var eff_sfx: float = _eff_sfx()
 	var should_play: bool = enabled and eff_sfx > 0.005 and (in_battle or is_strategic) and not (g != null and bool(g.replay_mode))
-	if should_play:
-		if in_battle:
-			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
-			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
-			ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity)
-		else:
-			ambient_player.volume_db = linear_to_db(clampf(0.085 * eff_sfx, 0.005, 0.16))
-			ambient_player.pitch_scale = 0.965
-		if not ambient_player.playing:
+	var fade_tgt: float = 1.0 if should_play else 0.0
+	if delta > 0.0:
+		_ambient_fade = move_toward(_ambient_fade, fade_tgt, delta * 4.5)
+	else:
+		_ambient_fade = fade_tgt
+	if should_play or _ambient_fade > 0.01:
+		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if in_battle else 0.085
+		var eff_gain: float = maxf(0.001, amb_gain * maxf(eff_sfx, 0.001) * _ambient_fade)
+		ambient_player.volume_db = linear_to_db(clampf(eff_gain, 0.001, 0.28))
+		ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity) if in_battle else 0.965
+		if should_play and not ambient_player.playing:
 			ambient_player.play()
 	elif ambient_player.playing:
 		ambient_player.stop()
@@ -1528,6 +1534,15 @@ static func synth_ambient_cic() -> AudioStreamWAV:
 	wav.loop_end = total
 	wav.data = pcm
 	return wav
+
+
+# Packet 01 (Build 394): Audition the Build 365 studio WAV variant when present, falling back to procedural synth.
+static func load_audition_clip(kind: String) -> AudioStreamWAV:
+	var wav_path: String = "%s/%s_01.wav" % [SFX_SAMPLE_DIR, kind]
+	var wav: AudioStreamWAV = _load_wav_direct(wav_path)
+	if wav != null:
+		return wav
+	return synth_clip(kind)
 
 
 # Direct RIFF/WAVE PCM loader so raw .wav radio chatter clips play immediately without .import files.

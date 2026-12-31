@@ -36,7 +36,7 @@
 
 ## Phase 1 — Foundation, Critical Bugs & Stability
 
-### [ ] Packet 01 — Critical "Silent Sabotage" Bug Fixes & Live Build 393 UI Overlap Fixes
+### [x] Done (Build 394) — Packet 01 — Critical "Silent Sabotage" Bug Fixes & Live Build 393 UI Overlap Fixes
 - **Target Build:** `Build 394` · **Owner:** `[Antigravity]` · **Effort:** `M`
 - **Goal:** Fix every confirmed live bug that silently disables existing features across 4X AI, Narrative Chains, Tactical VFX, Audio/Music, Accessibility, and live Build 393 HUD layout overlaps.
 - **Exact Tasks & Files/Line Anchors:**

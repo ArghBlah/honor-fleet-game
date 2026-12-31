@@ -1464,7 +1464,16 @@ func fleet_power(flt: Dictionary) -> float:
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var fsl_p: float = float(HighCommandType.fsl_bonuses(self, fid).get("power_mult", 1.0))
 	var mono_p: float = float(MonopoleSystemType.tier_bonuses(self, fid).get("combat_mult", 1.0))
-	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p * mono_p
+	var relic_p: float = 1.0
+	if fid == player_faction:
+		var ch_r: Dictionary = SpotlightChronicleType.ensure_chronicle(self)
+		var relics_v: Variant = ch_r.get("empire_relics", [])
+		if relics_v is Array:
+			for rel_raw in (relics_v as Array):
+				if rel_raw is Dictionary:
+					relic_p *= clampf(float((rel_raw as Dictionary).get("combat_mult", 1.0)), 0.80, 1.50)
+		relic_p = clampf(relic_p, 0.80, 1.60)
+	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p * mono_p * relic_p
 
 
 func neighbors_of(sys_id: String) -> Array:
@@ -1508,7 +1517,8 @@ func is_wormhole_blocked_for(from_id: String, to_id: String, faction_id: String)
 		if not (bool(sd.get("wormhole_locked", false)) or float(sd.get("wormhole_lockout_days", 0.0)) > 0.01):
 			continue
 		var lf: String = str(sd.get("wormhole_lockout_faction", ""))
-		if lf != "" and faction_id != lf and DiplomacySystemType.get_treaty(self, faction_id, lf) != "alliance":
+		var is_ally: bool = DiplomacySystemType.get_treaty(self, faction_id, lf) == "alliance" or (SolarianCrisisType.is_in_grand_alliance(self, faction_id) and SolarianCrisisType.is_in_grand_alliance(self, lf))
+		if lf != "" and faction_id != lf and not is_ally:
 			return true
 	return false
 
@@ -1995,6 +2005,8 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 	var role := str(flt.get("role", "patrol"))
 	var fid := str(flt["faction"])
 	if role == "guard":
+		if fid != "pirates" and fid != "solarian" and fid != player_faction:
+			EmpireAiType.maybe_sortie_guard_fleet(self, flt)
 		flt["ai_wait"] = 25.0
 		return
 	if PatrolOpsType.is_raider_fleet(self, flt):

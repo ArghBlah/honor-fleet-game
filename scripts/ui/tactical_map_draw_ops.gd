@@ -1063,7 +1063,13 @@ func draw_map() -> void:
 	_deferred_map_h = map_h
 	var use_deferred_lbl: bool = g.vector_vfx != null and g.vector_vfx.label_overlay_canvas != null and bool(g.vector_vfx.label_overlay_canvas.visible)
 	if not frame_lbls.is_empty():
-		var safe_bounds := Rect2(8.0, 44.0, maxf(120.0, g_size.x - 16.0), maxf(120.0, map_h - 56.0))
+		var safe_left: float = 12.0
+		if g != null and g.roster_frame != null and g.roster_frame.visible:
+			safe_left = g.roster_frame.position.x + g.roster_frame.size.x + (96.0 if GameSettingsType.show_zoom_meter() else 12.0)
+		var safe_right: float = g_size.x - 12.0
+		if g != null and g.card_frame != null and g.card_frame.visible:
+			safe_right = minf(safe_right, g.card_frame.position.x - 10.0)
+		var safe_bounds := Rect2(safe_left, 44.0, maxf(160.0, safe_right - safe_left), maxf(120.0, map_h - 56.0))
 		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls, 4.0, 10, safe_bounds)
 		_deferred_labels = frame_lbls.duplicate()
 		_deferred_placed = placed_lbls
@@ -1845,6 +1851,8 @@ func _paint_zoom_meter(canvas: CanvasItem, font: Font, map_h: float) -> void:
 	if map_h < 220.0:
 		return
 	var panel_x: float = 14.0
+	if g != null and g.roster_frame != null and g.roster_frame.visible:
+		panel_x = maxf(panel_x, g.roster_frame.position.x + g.roster_frame.size.x + 12.0)
 	var panel_w: float = 76.0
 	var track_h: float = clampf((map_h - 120.0) * 0.60, 190.0, 290.0)
 	var panel_h: float = track_h + 48.0

@@ -1747,6 +1747,10 @@ func _build_panel_frames() -> void:
 	g.add_child(g.roster_frame)
 	g.roster_frame.setup("roster", "FLEET", Color(0.62, 0.86, 0.8), g.fleet_roster, Vector2(30.0, 38.0), ROSTER_W)
 	g.roster_frame.max_auto_h = free_h * 0.6
+	g.roster_frame.resized.connect(func() -> void:
+		if g != null:
+			g.queue_redraw()
+	)
 	# Build 132: Collapsible left-edge Fleet Roster drawer toggle.
 	g.roster_toggle_btn = Button.new()
 	g.roster_toggle_btn.text = "◀"

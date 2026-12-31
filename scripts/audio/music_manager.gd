@@ -108,14 +108,15 @@ func setup() -> void:
 		g.add_child(_deck_b)
 	else:
 		_deck_b.bus = music_bus
+	var stinger_bus: StringName = &"Music_Stingers" if AudioServer.get_bus_index("Music_Stingers") >= 0 else music_bus
 	if _stinger_player == null:
 		_stinger_player = AudioStreamPlayer.new()
 		_stinger_player.name = "MusicStingerPlayer"
-		_stinger_player.bus = music_bus
+		_stinger_player.bus = stinger_bus
 		_stinger_player.volume_db = -80.0
 		g.add_child(_stinger_player)
 	else:
-		_stinger_player.bus = music_bus
+		_stinger_player.bus = stinger_bus
 	if _stingers == null:
 		_stingers = MusicStingersType.new()
 	if DisplayServer.get_name() != "headless":
@@ -166,13 +167,11 @@ static func classify_track_substate(ctx: String, stem: String) -> String:
 
 
 # Build 387: Pure adaptive sub-state resolvers for tactical battles and 4X strategic map.
-static func resolve_battle_substate(has_contact: bool, shots_fired: bool, combat_heat: float, capital_lost: bool, close_energy: bool) -> String:
+static func resolve_battle_substate(_has_contact: bool, shots_fired: bool, combat_heat: float, capital_lost: bool, close_energy: bool) -> String:
 	if capital_lost or close_energy or combat_heat >= 0.78:
 		return "battle_climax"
 	if shots_fired or combat_heat >= 0.42:
 		return "battle_engaged"
-	if has_contact:
-		return "battle_stalk"
 	return "battle_stalk"
 
 
@@ -220,6 +219,7 @@ static func _parse_context_and_title(stem: String) -> Dictionary:
 		"-3": " III",
 		"-4": " IV",
 		"-5": " V",
+		"(1)": " II",
 		"(2)": " II",
 		"(3)": " III",
 		"(4)": " IV",

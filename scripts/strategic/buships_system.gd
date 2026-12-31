@@ -1652,14 +1652,30 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 					str(new_ship["name"]), state.class_label_for(cid), yname, str(dest_flt["name"])], "info")
 			return
 	if dest_flt.is_empty():
-		# Join existing Reserve Fleet or first friendly orbiting fleet at this shipyard if under 48 ships
-		for flt in state.fleets_in_system(sys_id):
-			if str(flt.get("faction", "")) == faction_id and str(flt.get("delivery_target_fleet_id", "")) == "" and (flt["ships"] as Array).size() < 48:
-				dest_flt = flt
-				break
-	if dest_flt.is_empty():
-		dest_flt = state._create_fleet(faction_id, "%s Reserve Fleet" % sys_name, sys_id, "guard", [])
-		dest_flt["is_reserve_fleet"] = true
+		if faction_id != state.player_faction:
+			# Packet 01 (Build 394): Route newly built AI warships into mobile patrol squadrons
+			# (capping local guard fleets at 4 hulls) so AI empires deploy their navy instead of
+			# trapping every new capital ship in immobile shipyard guard fleets forever.
+			for flt_p in state.fleets_in_system(sys_id):
+				if str(flt_p.get("faction", "")) == faction_id and str(flt_p.get("role", "patrol")) != "guard" and str(flt_p.get("delivery_target_fleet_id", "")) == "" and (flt_p["ships"] as Array).size() < 18:
+					dest_flt = flt_p
+					break
+			if dest_flt.is_empty():
+				for flt_g in state.fleets_in_system(sys_id):
+					if str(flt_g.get("faction", "")) == faction_id and str(flt_g.get("role", "patrol")) == "guard" and str(flt_g.get("delivery_target_fleet_id", "")) == "" and (flt_g["ships"] as Array).size() < 4:
+						dest_flt = flt_g
+						break
+			if dest_flt.is_empty():
+				dest_flt = state._create_fleet(faction_id, "%s Battle Squadron" % sys_name, sys_id, "patrol", [])
+		else:
+			# Join existing Reserve Fleet or first friendly orbiting fleet at this shipyard if under 48 ships
+			for flt in state.fleets_in_system(sys_id):
+				if str(flt.get("faction", "")) == faction_id and str(flt.get("delivery_target_fleet_id", "")) == "" and (flt["ships"] as Array).size() < 48:
+					dest_flt = flt
+					break
+			if dest_flt.is_empty():
+				dest_flt = state._create_fleet(faction_id, "%s Reserve Fleet" % sys_name, sys_id, "guard", [])
+				dest_flt["is_reserve_fleet"] = true
 	(dest_flt["ships"] as Array).append(new_ship)
 	if faction_id == state.player_faction:
 		state.add_log("BuShips COMMISSIONING: %s (%s) launched from %s into %s [SHAKEDOWN — right-click a friendly star for 90d shakedown cruise]!" % [

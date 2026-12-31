@@ -74,6 +74,63 @@ static func _bfs_hops(state, start_sid: String, max_hops: int) -> Dictionary:
 	return hop_map
 
 
+# Packet 01 (Build 394): Allow oversized AI shipyard guard fleets to split off a mobile strike wing
+# during wartime or when a nearby friendly system is besieged or blockaded.
+static func maybe_sortie_guard_fleet(state, flt: Dictionary) -> bool:
+	if state == null or flt.is_empty():
+		return false
+	if str(flt.get("role", "patrol")) != "guard":
+		return false
+	var fid: String = str(flt.get("faction", ""))
+	if fid == "" or fid == "pirates" or fid == "solarian" or fid == str(state.player_faction):
+		return false
+	var cur_s: String = str(flt.get("system_id", ""))
+	if cur_s == "" or not state.systems.has(cur_s):
+		return false
+	var ships_arr: Array = flt.get("ships", []) as Array
+	if ships_arr.size() < 4:
+		return false
+	var at_war: bool = false
+	for wf_k in state.PLAYABLE_FACTIONS:
+		var wf_s: String = str(wf_k)
+		if wf_s != fid and state.empires.has(wf_s) and bool(state.is_hostile(fid, wf_s)):
+			at_war = true
+			break
+	var hops_map: Dictionary = _bfs_hops(state, cur_s, 2)
+	var nearby_crisis: bool = false
+	var adj_crisis: bool = false
+	for h_sid_raw in hops_map.keys():
+		var h_sid: String = str(h_sid_raw)
+		if not state.systems.has(h_sid):
+			continue
+		var h_sys: Dictionary = state.systems[h_sid] as Dictionary
+		if str(h_sys.get("owner", "")) != fid:
+			continue
+		var has_siege: bool = not (h_sys.get("siege", {}) as Dictionary).is_empty()
+		var has_blk: bool = str(h_sys.get("blockaded_by", "")) != ""
+		if has_siege or has_blk:
+			nearby_crisis = true
+			if int(hops_map[h_sid]) <= 1:
+				adj_crisis = true
+				break
+	var min_split: int = 4 if adj_crisis else 6
+	if ships_arr.size() < min_split:
+		return false
+	if not at_war and not nearby_crisis:
+		return false
+	var garrison_keep: int = 3
+	var strike_ships: Array = ships_arr.slice(garrison_keep)
+	if strike_ships.is_empty():
+		return false
+	flt["ships"] = ships_arr.slice(0, garrison_keep)
+	var sys_name: String = str((state.systems[cur_s] as Dictionary).get("name", cur_s))
+	var wing: Dictionary = state._create_fleet(fid, "%s Strike Wing" % sys_name, cur_s, "patrol", strike_ships)
+	wing["ai_wait"] = 3.0
+	flt["ai_wait"] = 25.0
+	state.invalidate_fleet_cache()
+	return true
+
+
 static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 	if state == null or flt.is_empty():
 		return false

@@ -2143,7 +2143,8 @@ func draw_objectives_hud(font: Font) -> void:
 	var panel_w := 300.0
 	if g.roster_frame != null and g.roster_frame.visible:
 		panel_x = g.roster_frame.position.x
-		panel_y = g.roster_frame.position.y + g.roster_frame.size.y + 10.0
+		var rf_h: float = maxf(g.roster_frame.size.y, g.roster_frame.get_combined_minimum_size().y)
+		panel_y = g.roster_frame.position.y + rf_h + 10.0
 		panel_w = maxf(280.0, g.roster_frame.size.x)
 	var max_bottom_y: float = (g.comms_frame.position.y - 10.0) if (g.comms_frame != null and g.comms_frame.visible) else (g.size.y - 110.0)
 	var has_drill: bool = not guided_steps.is_empty()

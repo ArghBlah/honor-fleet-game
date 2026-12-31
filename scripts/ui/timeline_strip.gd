@@ -81,7 +81,7 @@ func _draw() -> void:
 	var c_label: Color = pal.get("text_muted", Color(0.62, 0.72, 0.8))
 	var c_main: Color = pal.get("text_main", PLAYHEAD_COLOR)
 
-	var font := ThemeDB.fallback_font
+	var font: Font = CicThemeType.mono_font()
 	var w := size.x
 	var h := size.y
 	var track_y := h - 15.0

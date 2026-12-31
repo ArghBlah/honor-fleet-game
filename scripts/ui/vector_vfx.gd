@@ -1263,11 +1263,12 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 
 	# C. Additive HDR Light Show Rings & Sparks (true Geometry Wars neon!)
 	if not (g.fx_rings as Array).is_empty() or not (g.fx_sparks as Array).is_empty():
-		var grow := clampf(px / 28.0, 1.0, 2.2)
+		var grow := clampf(px / 28.0, 0.35, 2.2)
 		var max_ring_r := minf(float(g.size.x), cam_map_h) * 0.35
 		var ring_pts := PackedVector2Array()
 		var ring_glow_cols := PackedColorArray()
 		var ring_core_cols := PackedColorArray()
+		var static_tick: int = floori(float(g.game_time) * 14.0)
 		for r in g.fx_rings:
 			var age := float(r["age"])
 			if age < 0.0:
@@ -1279,34 +1280,64 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			var radius := minf(max_ring_r, lerpf(float(r["r0"]), float(r["r1"]), 1.0 - pow(1.0 - t, 2.0)) * grow)
 			var col: Color = r["col"]
 			var alpha := 1.0 - t
-			var segs := 20 if int(r["sides"]) >= 10 else int(r["sides"])
-			var rot := 0.0 if int(r["sides"]) >= 10 else float(r["rot0"]) + float(r["spin"]) * age
+			var arc_half: float = float(r.get("arc_half", PI))
 			var glow_c := Color(col.r * hdr_boost, col.g * hdr_boost, col.b * hdr_boost, 0.25 * alpha)
 			var core_c := Color(minf(3.0, col.r * hdr_boost * 1.15 + 0.25), minf(3.0, col.g * hdr_boost * 1.15 + 0.25), minf(3.0, col.b * hdr_boost * 1.15 + 0.25), 0.95 * alpha)
-			# Build 117: transform cached unit-circle table instead of calling Vector2.from_angle() per segment.
-			var unit_pts := unit_circle(segs)
-			if absf(rot) < 0.0001:
-				var prev := c + unit_pts[0] * radius
-				for i in range(1, segs + 1):
-					var nxt := c + unit_pts[i] * radius
-					ring_pts.append(prev)
-					ring_pts.append(nxt)
+			if arc_half < PI - 0.01:
+				var arc_center: float = float(r.get("arc_center", 0.0))
+				var a0: float = arc_center - arc_half
+				var a1: float = arc_center + arc_half
+				var segs_a: int = 16
+				var prev_a: Vector2 = c + Vector2.from_angle(a0) * radius
+				for ai in range(1, segs_a + 1):
+					var ang_i: float = lerpf(a0, a1, float(ai) / float(segs_a))
+					var nxt_a: Vector2 = c + Vector2.from_angle(ang_i) * radius
+					ring_pts.append(prev_a)
+					ring_pts.append(nxt_a)
 					ring_glow_cols.append(glow_c)
 					ring_core_cols.append(core_c)
-					prev = nxt
+					prev_a = nxt_a
+				# Build 332: Crisp radar-static interference ticks along the directional EM wavefront
+				var t_rng := RandomNumberGenerator.new()
+				t_rng.seed = absi(int(round(float(r.get("rot0", 0.0)) * 1000.0)) + static_tick * 53)
+				var tick_glow := Color(col.r * hdr_boost, col.g * hdr_boost, col.b * hdr_boost, 0.20 * alpha)
+				var tick_core := Color(minf(3.0, col.r * hdr_boost * 1.25 + 0.35), minf(3.0, col.g * hdr_boost * 1.25 + 0.35), minf(3.0, col.b * hdr_boost * 1.25 + 0.35), 0.85 * alpha)
+				for _ti in range(5):
+					var ta: float = t_rng.randf_range(a0 + 0.06, a1 - 0.06)
+					var dir_t: Vector2 = Vector2.from_angle(ta)
+					var t_len: float = t_rng.randf_range(2.8, 6.5) * grow
+					var r_off: float = radius + t_rng.randf_range(-1.5, 2.0) * grow
+					ring_pts.append(c + dir_t * maxf(2.0, r_off - t_len * 0.4))
+					ring_pts.append(c + dir_t * (r_off + t_len * 0.6))
+					ring_glow_cols.append(tick_glow)
+					ring_core_cols.append(tick_core)
 			else:
-				var cr := cos(rot) * radius
-				var sr := sin(rot) * radius
-				var u0: Vector2 = unit_pts[0]
-				var prev := Vector2(c.x + u0.x * cr - u0.y * sr, c.y + u0.x * sr + u0.y * cr)
-				for i in range(1, segs + 1):
-					var ui: Vector2 = unit_pts[i]
-					var nxt := Vector2(c.x + ui.x * cr - ui.y * sr, c.y + ui.x * sr + ui.y * cr)
-					ring_pts.append(prev)
-					ring_pts.append(nxt)
-					ring_glow_cols.append(glow_c)
-					ring_core_cols.append(core_c)
-					prev = nxt
+				var segs := 20 if int(r["sides"]) >= 10 else int(r["sides"])
+				var rot := 0.0 if int(r["sides"]) >= 10 else float(r["rot0"]) + float(r["spin"]) * age
+				# Build 117: transform cached unit-circle table instead of calling Vector2.from_angle() per segment.
+				var unit_pts := unit_circle(segs)
+				if absf(rot) < 0.0001:
+					var prev := c + unit_pts[0] * radius
+					for i in range(1, segs + 1):
+						var nxt := c + unit_pts[i] * radius
+						ring_pts.append(prev)
+						ring_pts.append(nxt)
+						ring_glow_cols.append(glow_c)
+						ring_core_cols.append(core_c)
+						prev = nxt
+				else:
+					var cr := cos(rot) * radius
+					var sr := sin(rot) * radius
+					var u0: Vector2 = unit_pts[0]
+					var prev := Vector2(c.x + u0.x * cr - u0.y * sr, c.y + u0.x * sr + u0.y * cr)
+					for i in range(1, segs + 1):
+						var ui: Vector2 = unit_pts[i]
+						var nxt := Vector2(c.x + ui.x * cr - ui.y * sr, c.y + ui.x * sr + ui.y * cr)
+						ring_pts.append(prev)
+						ring_pts.append(nxt)
+						ring_glow_cols.append(glow_c)
+						ring_core_cols.append(core_c)
+						prev = nxt
 		if not ring_pts.is_empty():
 			canvas.draw_multiline_colors(ring_pts, ring_glow_cols, 5.0)
 			canvas.draw_multiline_colors(ring_pts, ring_core_cols, 1.6)
@@ -1330,6 +1361,47 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			spark_cols.append(Color(col.r * hdr_boost * 1.2, col.g * hdr_boost * 1.2, col.b * hdr_boost * 1.2, alpha))
 		if not spark_pts.is_empty():
 			canvas.draw_multiline_colors(spark_pts, spark_cols, 2.0)
+
+		# Build 326/394: Crisp HDR 4-point white/cyan diamond PD/CM intercept bursts
+		var burst_pts := PackedVector2Array()
+		var burst_cols := PackedColorArray()
+		for r_d in g.fx_rings:
+			var age_d: float = float(r_d["age"])
+			var life_d: float = float(r_d["life"])
+			if age_d < 0.0 or age_d > life_d * 0.55 or not bool(r_d.get("is_intercept", false)):
+				continue
+			var cd: Vector2 = g._fx_centre(r_d, mid_world, mid_screen, px) + Vector2(r_d["off"]) * grow
+			if not view.has_point(cd):
+				continue
+			var fd: float = clampf(1.0 - age_d / maxf(0.01, life_d * 0.55), 0.0, 1.0)
+			var sr_d: float = lerpf(5.0, 16.0, 1.0 - fd) * grow
+			var cr_d: float = sr_d * 0.42
+			var dcol_outer := Color(0.55 * hdr_boost * 1.2, 0.96 * hdr_boost * 1.2, 1.0 * hdr_boost * 1.2, fd * 0.92)
+			var dcol_core := Color(1.0 * hdr_boost * 1.35, 1.0 * hdr_boost * 1.35, 1.0 * hdr_boost * 1.35, fd * 0.98)
+			burst_pts.append(cd + Vector2(-sr_d, 0.0))
+			burst_pts.append(cd + Vector2(sr_d, 0.0))
+			burst_cols.append(dcol_outer)
+			burst_pts.append(cd + Vector2(0.0, -sr_d))
+			burst_pts.append(cd + Vector2(0.0, sr_d))
+			burst_cols.append(dcol_outer)
+			var dp0 := cd + Vector2(0.0, -cr_d)
+			var dp1 := cd + Vector2(cr_d, 0.0)
+			var dp2 := cd + Vector2(0.0, cr_d)
+			var dp3 := cd + Vector2(-cr_d, 0.0)
+			burst_pts.append(dp0)
+			burst_pts.append(dp1)
+			burst_cols.append(dcol_core)
+			burst_pts.append(dp1)
+			burst_pts.append(dp2)
+			burst_cols.append(dcol_core)
+			burst_pts.append(dp2)
+			burst_pts.append(dp3)
+			burst_cols.append(dcol_core)
+			burst_pts.append(dp3)
+			burst_pts.append(dp0)
+			burst_cols.append(dcol_core)
+		if not burst_pts.is_empty():
+			canvas.draw_multiline_colors(burst_pts, burst_cols, 1.8)
 
 	# D. Active Hull Breach Flames, Electrical Arcs & Wreck Secondary Cook-Offs
 	var flame_pts := PackedVector2Array()

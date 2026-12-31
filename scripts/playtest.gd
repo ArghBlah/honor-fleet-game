@@ -253,7 +253,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "393"
+const BUILD_LABEL := "394"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -508,8 +508,10 @@ var _cached_live_msl_n: int = 0
 # Build 387: Adaptive music sub-state & stinger tracking.
 var _music_battle_shots_fired: bool = false
 var _music_battle_capital_lost: bool = false
+var _music_battle_capital_lost_sec: float = 0.0
 var _music_last_game_time: float = -1.0
 var _music_recent_4x_defeat: bool = false
+var _music_recent_4x_defeat_sec: float = 0.0
 var _cached_threat_close: bool = false
 var _boot_initializing: bool = false
 var battle_end_pending := false
@@ -871,6 +873,16 @@ func _export_replay_debug(replay_record) -> void:
 	replay_ops._export_replay_debug(replay_record)
 
 
+func _on_export_debug_replay_requested() -> void:
+	if replay_ops == null:
+		if settings_ui != null:
+			settings_ui.set_export_replay_status("Replay system not initialized.", false)
+		return
+	var res: Dictionary = replay_ops.manual_export_replay_debug()
+	if settings_ui != null:
+		settings_ui.set_export_replay_status(str(res.get("message", "")), bool(res.get("ok", false)))
+
+
 func _ready() -> void:
 	engineering_ops = EngineeringOpsType.new(self)
 	boarding_ops = BoardingOpsType.new(self)
@@ -1024,6 +1036,7 @@ func _ready() -> void:
 	)
 	settings_ui.auto_pause_changed.connect(_sync_auto_pause_from_settings)
 	settings_ui.tactical_flow_changed.connect(_on_tactical_flow_changed)
+	settings_ui.export_debug_replay_requested.connect(_on_export_debug_replay_requested)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	radio_subtitle_banner = RadioSubtitleBannerType.new()
@@ -4589,7 +4602,7 @@ func _process(delta: float) -> void:
 		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta, in_strat_audio)
 		tactical_audio.step_cic_chatter(delta, in_tac_audio, state == "exec", live_msl_n)
 		var in_battle_mix: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario"
-		var tac_paused_mix: bool = (state != "exec") or PauseMenuOverlayType.is_open()
+		var tac_paused_mix: bool = ((state != "exec" and state != "over") or PauseMenuOverlayType.is_open()) and not SettingsOverlayType.is_open()
 		tactical_audio.step_mix(delta, tac_paused_mix, in_battle_mix)
 	if music_manager != null:
 		var music_ctx: String = "intro"
@@ -4599,6 +4612,9 @@ func _process(delta: float) -> void:
 			music_sub = "intro_main"
 		elif strategic_ui != null and strategic_ui.visible:
 			music_ctx = "4x"
+			if _music_recent_4x_defeat_sec > 0.0:
+				_music_recent_4x_defeat_sec = maxf(0.0, _music_recent_4x_defeat_sec - delta)
+			_music_recent_4x_defeat = _music_recent_4x_defeat_sec > 0.0
 			var at_war_m: bool = false
 			var crisis_m: bool = false
 			if strategic_state != null:
@@ -4611,6 +4627,10 @@ func _process(delta: float) -> void:
 			if game_time < _music_last_game_time or state == "place":
 				_music_battle_shots_fired = false
 				_music_battle_capital_lost = false
+				_music_battle_capital_lost_sec = 0.0
+			elif state == "exec" and _music_battle_capital_lost_sec > 0.0:
+				_music_battle_capital_lost_sec = maxf(0.0, _music_battle_capital_lost_sec - delta)
+				_music_battle_capital_lost = _music_battle_capital_lost_sec > 0.0
 			_music_last_game_time = game_time
 			if not _music_battle_shots_fired and (not missiles.is_empty() or not beam_effects.is_empty()):
 				_music_battle_shots_fired = true
@@ -6887,12 +6907,16 @@ func _toggle_wedge_interpose() -> void:
 	queue_redraw()
 
 
-# Build 329: Find an alive powered ally actively interposing its rolled wedge within 6 hx of target.
-func _find_wedge_interposer(target: Dictionary, _from_point: Vector2) -> Dictionary:
+# Build 329 / Build 394: Find an alive powered ally actively interposing its rolled wedge within 6 hx
+# and geometrically inside a +/-35 deg cone between target and incoming threat bearing.
+func _find_wedge_interposer(target: Dictionary, from_point: Vector2) -> Dictionary:
 	if target.is_empty():
 		return {}
 	var tid: String = str(target.get("id", ""))
 	var t_pos: Vector2 = Vector2(target.get("pos", Vector2.ZERO))
+	var has_threat_dir: bool = from_point.is_finite() and (from_point - t_pos).length_squared() > 0.01
+	var to_threat: Vector2 = (from_point - t_pos) if has_threat_dir else Vector2.ZERO
+	var max_cone: float = deg_to_rad(35.0)
 	var allies: Array = hostiles if _is_hostile(target) else friendlies
 	for ally_raw in allies:
 		var ally: Dictionary = ally_raw
@@ -6904,8 +6928,13 @@ func _find_wedge_interposer(target: Dictionary, _from_point: Vector2) -> Diction
 			continue
 		if str(ally.get("wedge_side", "")) == "" or float(ally.get("wedge_roll_left", 0.0)) > 0.0:
 			continue
-		if Vector2(ally.get("pos", Vector2.ZERO)).distance_to(t_pos) > 6.0:
+		var a_pos: Vector2 = Vector2(ally.get("pos", Vector2.ZERO))
+		if a_pos.distance_to(t_pos) > 6.0:
 			continue
+		if has_threat_dir:
+			var to_ally: Vector2 = a_pos - t_pos
+			if to_ally.length_squared() <= 0.01 or absf(to_threat.angle_to(to_ally)) > max_cone:
+				continue
 		var ip_id: String = str(ally.get("interpose_target_id", ""))
 		if ip_id == tid or str(_escort_partner(ally).get("id", "")) == tid:
 			return ally
@@ -7404,6 +7433,7 @@ func _end_game() -> void:
 	launch_btn.disabled = true
 	boarding_ops._secure_boardings()
 	var _won_music: bool = (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won") or (not (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost") and not _any_alive(hostiles))
+	_music_recent_4x_defeat_sec = 0.0 if _won_music else 240.0
 	_music_recent_4x_defeat = not _won_music
 	if music_manager != null:
 		music_manager.play_stinger("battle_victory" if _won_music else "battle_defeat")
@@ -8779,6 +8809,7 @@ func _ship_explodes(s: Dictionary) -> void:
 	if tactical_audio != null:
 		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
 	if tons >= 450000:
+		_music_battle_capital_lost_sec = 75.0
 		_music_battle_capital_lost = true
 		if music_manager != null:
 			music_manager.play_stinger("capital_loss_hostile" if _is_hostile(s) else "capital_loss_friendly")

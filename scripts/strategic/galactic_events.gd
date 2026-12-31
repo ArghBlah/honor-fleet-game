@@ -435,13 +435,13 @@ static func on_system_entered(state, flt: Dictionary, sys_id: String) -> bool:
 	var surveyed: Dictionary = ch.get("surveyed_anomaly_systems", {})
 	if bool(surveyed.get(sys_id, false)):
 		return false
-	surveyed[sys_id] = true
-	ch["surveyed_anomaly_systems"] = surveyed
 	if not active_event(state).is_empty() or ANOMALY_ARC_DEFS.is_empty():
 		return false
 	var cds: Dictionary = ch.get("event_cooldowns", {})
 	if float(state.day_float) < float(cds.get(CAT_ANOMALY, 0.0)):
 		return false
+	surveyed[sys_id] = true
+	ch["surveyed_anomaly_systems"] = surveyed
 	var trig: Array = ch.get("triggered_event_arcs", [])
 	var candidates: Array = []
 	for a_item in ANOMALY_ARC_DEFS:

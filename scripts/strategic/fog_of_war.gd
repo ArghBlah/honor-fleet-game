@@ -212,6 +212,16 @@ static func _has_oni_recon_beacon(state, viewer_faction: String, sys_id: String)
 	return str(rec.get("faction", "")) == viewer_faction
 
 
+static func _system_sensor_mod_mult(sys: Dictionary) -> float:
+	var bonus: float = 0.0
+	var mods_v: Variant = sys.get("modifiers", [])
+	if mods_v is Array:
+		for m_raw in (mods_v as Array):
+			if m_raw is Dictionary:
+				bonus += float((m_raw as Dictionary).get("sensor_bonus", 0.0))
+	return 1.0 + clampf(bonus, -0.35, 0.75)
+
+
 static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}, sim_time: float = 0.0, entity_stealth_mult: float = 1.0) -> bool:
 	if state == null or not state.systems.has(sys_id):
 		return false
@@ -238,6 +248,7 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 	var shared_owner := (owner != "" and DiplomacySystemType.has_sensor_pact(state, viewer_faction, owner))
 
 	# Friendly fleets physically in system check direct sensor radius (active sweeps pierce stealth)
+	s_mult *= _system_sensor_mod_mult(sys)
 	for flt_item in state.fleets_in_system(sys_id):
 		var fd: Dictionary = flt_item
 		if str(fd.get("faction", "")) != viewer_faction:
