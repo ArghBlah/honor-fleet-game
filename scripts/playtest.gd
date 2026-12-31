@@ -257,7 +257,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "400"
+const BUILD_LABEL := "401"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -412,6 +412,12 @@ var _plain_regex: RegEx = null
 var last_player_screen := Vector2.ZERO
 var zoom := 1.0
 var _zoom_target := -1.0
+var _cam_pan_vel := Vector2.ZERO
+var _cam_target_pos := Vector2.ZERO
+var _cam_fly_active: bool = false
+var _hitstop_left: float = 0.0
+var _zoom_pulse: float = 0.0
+var _roster_tween: Tween = null
 var _zoom_anchor_screen := Vector2.ZERO
 var estimate_strip: Control
 var cms: Array = []
@@ -2927,12 +2933,22 @@ func _over_cmd_panel(p: Vector2) -> bool:
 
 
 func _zoom_to_cluster(world_pos: Vector2) -> void:
-	cam_follow = false
-	cam_pos = world_pos
+	_fly_camera_to(world_pos)
 	var target_px: float = 5.2
 	var mult: float = maxf(2.2, target_px / maxf(0.1, last_px))
 	_zoom_target = clampf(zoom * mult, ZOOM_MIN, ZOOM_MAX)
 	_zoom_anchor_screen = last_mid_screen
+
+
+func _fly_camera_to(world_pos: Vector2) -> void:
+	cam_follow = false
+	_cam_pan_vel = Vector2.ZERO
+	if DisplayServer.get_name() == "headless":
+		cam_pos = world_pos
+		_cam_fly_active = false
+		return
+	_cam_target_pos = world_pos
+	_cam_fly_active = true
 	queue_redraw()
 
 
@@ -4119,8 +4135,7 @@ func _refresh_tactical_radar() -> void:
 
 
 func _pan_camera_to_world(world_pos: Vector2) -> void:
-	cam_follow = false
-	cam_pos = world_pos
+	_fly_camera_to(world_pos)
 	_refresh_tactical_radar()
 	queue_redraw()
 
@@ -4729,6 +4744,19 @@ func _process(delta: float) -> void:
 		need_fx_redraw = true
 	if need_fx_redraw:
 		queue_redraw()
+	# Build 401 (Packet 08): Decay capital micro-zoom pulse smoothly
+	if _zoom_pulse > 0.0001:
+		_zoom_pulse = maxf(0.0, _zoom_pulse - minf(delta, 0.1) * 0.16)
+		queue_redraw()
+	# Build 401 (Packet 08): Critically damped fly-to camera easing
+	if _cam_fly_active:
+		var dt_fly: float = minf(delta, 0.1)
+		cam_pos = cam_pos.lerp(_cam_target_pos, 1.0 - exp(-12.0 * dt_fly))
+		if cam_pos.distance_squared_to(_cam_target_pos) <= 0.0025:
+			cam_pos = _cam_target_pos
+			_cam_fly_active = false
+		_refresh_tactical_radar()
+		queue_redraw()
 	# Build 325 (Pass C): Critically damped smooth tactical wheel zoom easing
 	if _zoom_target > 0.0 and absf(_zoom_target - zoom) > 0.001:
 		var old_z_e: float = zoom
@@ -4765,11 +4793,22 @@ func _process(delta: float) -> void:
 					pan.y -= 1.0
 				elif mp_e.y >= size.y - EDGE_PX:
 					pan.y += 1.0
-	if pan != Vector2.ZERO and last_px > 0.0:
-		cam_follow = false
-		cam_pos += pan.normalized() * ((PAN_PX_PER_S * GameSettingsType.camera_pan_speed()) / last_px) * delta
-		_refresh_tactical_radar()
-		queue_redraw()
+	# Build 401 (Packet 08): Damped exponential pan inertia matching 4X Galaxy Map
+	var dt_pan: float = minf(delta, 0.1)
+	if last_px > 0.0:
+		if pan != Vector2.ZERO:
+			cam_follow = false
+			_cam_fly_active = false
+			var target_v: Vector2 = pan.normalized() * ((PAN_PX_PER_S * GameSettingsType.camera_pan_speed()) / last_px)
+			_cam_pan_vel = _cam_pan_vel.lerp(target_v, 1.0 - exp(-14.0 * dt_pan))
+		elif _cam_pan_vel.length_squared() > 0.0004:
+			_cam_pan_vel *= exp(-12.0 * dt_pan)
+			if _cam_pan_vel.length() * last_px < 2.0:
+				_cam_pan_vel = Vector2.ZERO
+		if _cam_pan_vel != Vector2.ZERO:
+			cam_pos += _cam_pan_vel * dt_pan
+			_refresh_tactical_radar()
+			queue_redraw()
 	_flush_log()
 	if replay_mode:
 		if vector_vfx != null:
@@ -4781,6 +4820,13 @@ func _process(delta: float) -> void:
 	if state != "exec":
 		if vector_vfx != null:
 			vector_vfx.step(delta, 0.0, false)
+		return
+	# Build 401 (Packet 08): Dramatic real-time micro-hitstop on onscreen capital detonations
+	if _hitstop_left > 0.0:
+		_hitstop_left = maxf(0.0, _hitstop_left - minf(delta, 0.05))
+		if vector_vfx != null:
+			vector_vfx.step(delta, 0.0, false)
+		queue_redraw()
 		return
 	var exec_dt: float = minf(delta, 0.1) * TIME_SCALE * sim_speed
 	_sim_accum = minf(_sim_accum + exec_dt, SIM_STEP * 32.0)
@@ -4836,7 +4882,26 @@ func _sync_speed_buttons() -> void:
 func _toggle_roster_drawer() -> void:
 	roster_drawer_collapsed = not roster_drawer_collapsed
 	if roster_frame != null:
-		roster_frame.visible = not roster_drawer_collapsed
+		if _roster_tween != null and _roster_tween.is_valid():
+			_roster_tween.kill()
+		if DisplayServer.get_name() == "headless":
+			roster_frame.visible = not roster_drawer_collapsed
+			roster_frame.modulate.a = 1.0
+		elif not roster_drawer_collapsed:
+			roster_frame.visible = true
+			roster_frame.modulate.a = 0.0
+			_roster_tween = create_tween()
+			_roster_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			_roster_tween.tween_property(roster_frame, "modulate:a", 1.0, 0.12)
+		else:
+			_roster_tween = create_tween()
+			_roster_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+			_roster_tween.tween_property(roster_frame, "modulate:a", 0.0, 0.10)
+			_roster_tween.tween_callback(func() -> void:
+				if roster_frame != null and roster_drawer_collapsed:
+					roster_frame.visible = false
+					roster_frame.modulate.a = 1.0
+			)
 	_sync_roster_toggle_btn()
 
 
@@ -7459,6 +7524,10 @@ func _start_showcase_if_applicable(sc: Dictionary) -> void:
 	_on_start_battle_pressed()
 	showcase_director.prepare_battle(self)
 	cam_follow = true
+	_cam_pan_vel = Vector2.ZERO
+	_cam_fly_active = false
+	_hitstop_left = 0.0
+	_zoom_pulse = 0.0
 	showcase_overlay.sync(showcase_director.status(), sim_speed)
 	_update_status()
 	queue_redraw()
@@ -8921,6 +8990,11 @@ func _ship_explodes(s: Dictionary) -> void:
 		_music_battle_capital_lost = true
 		if music_manager != null:
 			music_manager.play_stinger("capital_loss_hostile" if _is_hostile(s) else "capital_loss_friendly")
+		if GameSettingsType.screen_shake_enabled() and not replay_mode and DisplayServer.get_name() != "headless" and last_px > 0.001:
+			var exp_sp: Vector2 = last_mid_screen + (Vector2(s["pos"]) - last_mid_world) * last_px
+			if Rect2(Vector2.ZERO, size).has_point(exp_sp):
+				_hitstop_left = 0.07
+				_zoom_pulse = 0.04
 
 
 # Build 366: Beat 2 of catastrophic 3-beat ship death — detonation, UV hull shatter & blast wave.

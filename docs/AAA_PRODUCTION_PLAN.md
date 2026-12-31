@@ -200,7 +200,7 @@
 
 ---
 
-### [ ] Packet 08 — Kinetic Game Feel, Smooth Tactical Camera & 4X Map Visual Polish
+### [x] Done (Build 401) — Packet 08 — Kinetic Game Feel, Smooth Tactical Camera & 4X Map Visual Polish
 - **Target Build:** `Build 401` · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Give tactical ships, camera, orders, and the 4X galaxy map tactile AAA weight and responsiveness.
 - **Exact Tasks & Files/Line Anchors:**

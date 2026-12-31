@@ -26,6 +26,8 @@ var _det_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var shake_trauma: float = 0.0
 var shake_max_px: float = 14.0
+var _shake_dir := Vector2.ZERO
+var _shake_dir_kick: float = 0.0
 
 
 var _pause_decay_active: bool = false
@@ -37,6 +39,13 @@ func add_trauma(amount: float) -> void:
 		return
 	_pause_decay_active = false
 	shake_trauma = minf(1.0, shake_trauma + amount)
+
+
+func add_directional_trauma(amount: float, screen_dir: Vector2) -> void:
+	add_trauma(amount)
+	if screen_dir.length_squared() > 0.0001 and amount > 0.02:
+		_shake_dir = screen_dir.normalized()
+		_shake_dir_kick = clampf(_shake_dir_kick + amount * 1.25, 0.0, 1.0)
 
 
 func set_seed(seed_val: int) -> void:
@@ -52,8 +61,10 @@ func step_pause_shake_decay(real_dt: float) -> bool:
 		_pause_decay_active = true
 		_pause_decay_rate = maxf(shake_trauma / 0.15, 0.01)
 	shake_trauma = maxf(0.0, shake_trauma - _pause_decay_rate * real_dt)
+	_shake_dir_kick = maxf(0.0, _shake_dir_kick - real_dt * 6.5)
 	if shake_trauma <= 0.001:
 		shake_trauma = 0.0
+		_shake_dir_kick = 0.0
 		_pause_decay_active = false
 		return false
 	return true
@@ -73,6 +84,8 @@ func reset() -> void:
 	_smoke_cursor = 0
 	_fireball_cursor = 0
 	shake_trauma = 0.0
+	_shake_dir = Vector2.ZERO
+	_shake_dir_kick = 0.0
 	_pause_decay_active = false
 	_pause_decay_rate = 0.0
 
@@ -505,9 +518,10 @@ func step(delta: float, sim_dt: float) -> bool:
 	pending_audio_events.clear()
 
 	# Decay camera micro-shake trauma smoothly (pauses cleanly when sim_dt == 0)
-	if sim_dt > 0.0 and shake_trauma > 0.001:
+	if sim_dt > 0.0 and (shake_trauma > 0.001 or _shake_dir_kick > 0.001):
 		_pause_decay_active = false
 		shake_trauma = maxf(0.0, shake_trauma - sim_dt * 1.45)
+		_shake_dir_kick = maxf(0.0, _shake_dir_kick - sim_dt * 4.5)
 		any_active = true
 
 	# Multi-stage detonation choreography
@@ -638,14 +652,31 @@ func step(delta: float, sim_dt: float) -> bool:
 	return any_active
 
 
+static func _shake_hash1(n: float) -> float:
+	return fract_f(sin(n * 127.1 + 311.7) * 43758.5453123) * 2.0 - 1.0
+
+
+static func fract_f(v: float) -> float:
+	return v - floorf(v)
+
+
+static func _shake_noise_1d(t: float) -> float:
+	var i: float = floorf(t)
+	var f: float = t - i
+	var u: float = f * f * (3.0 - 2.0 * f)
+	return lerpf(_shake_hash1(i), _shake_hash1(i + 1.0), u)
+
+
 func get_shake_offset(visual_time: float) -> Vector2:
-	if shake_trauma <= 0.001:
+	if shake_trauma <= 0.001 and _shake_dir_kick <= 0.001:
 		return Vector2.ZERO
 	var power: float = shake_trauma * shake_trauma
-	var ox: float = sin(visual_time * 57.3) * 0.62 + sin(visual_time * 93.7) * 0.38
-	var oy: float = cos(visual_time * 63.1) * 0.62 + sin(visual_time * 101.9) * 0.38
-	return Vector2(ox, oy) * (power * shake_max_px)
+	# Smooth 1D value noise replaces periodic sine wobble + directional blast recoil
+	var nx: float = _shake_noise_1d(visual_time * 32.0) * 0.68 + _shake_noise_1d(visual_time * 67.0 + 19.3) * 0.32
+	var ny: float = _shake_noise_1d(visual_time * 35.0 + 41.7) * 0.68 + _shake_noise_1d(visual_time * 71.0 + 83.1) * 0.32
+	var kick: Vector2 = _shake_dir * (_shake_dir_kick * shake_max_px * 0.72)
+	return Vector2(nx, ny) * (power * shake_max_px) + kick
 
 
 func has_urgent_vfx() -> bool:
-	return shake_trauma > 0.001 or not detonations.is_empty() or not shockwaves.is_empty() or not fireballs.is_empty()
+	return shake_trauma > 0.001 or _shake_dir_kick > 0.001 or not detonations.is_empty() or not shockwaves.is_empty() or not fireballs.is_empty()

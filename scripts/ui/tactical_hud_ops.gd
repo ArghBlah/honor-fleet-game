@@ -45,6 +45,7 @@ var _drawer_title_lbl: Label
 var _drawer_pages: Dictionary = {}
 var _active_drawer: String = ""
 var _pause_auto_opened: bool = false
+var _drawer_tween: Tween = null
 
 
 func _init(host: Control) -> void:
@@ -2361,15 +2362,28 @@ func open_orders_drawer(key: String) -> void:
 	g.move_child(g.orders_drawer_panel, g.get_child_count() - 1)
 	_position_orders_drawer()
 	call_deferred("_position_orders_drawer")
+	if DisplayServer.get_name() != "headless":
+		if _drawer_tween != null and _drawer_tween.is_valid():
+			_drawer_tween.kill()
+		g.orders_drawer_panel.modulate.a = 0.0
+		var target_pos_d: Vector2 = g.orders_drawer_panel.position
+		g.orders_drawer_panel.position = target_pos_d + Vector2(18.0, 0.0)
+		_drawer_tween = g.create_tween()
+		_drawer_tween.set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_drawer_tween.tween_property(g.orders_drawer_panel, "modulate:a", 1.0, 0.12)
+		_drawer_tween.tween_property(g.orders_drawer_panel, "position", target_pos_d, 0.12)
 	_sync_order_tile_styles()
 
 
 func close_orders_drawer() -> void:
 	_active_drawer = ""
+	if _drawer_tween != null and _drawer_tween.is_valid():
+		_drawer_tween.kill()
 	if g.options_btn != null:
 		g.options_btn.set_pressed_no_signal(false)
 	if g.orders_drawer_panel != null:
 		g.orders_drawer_panel.visible = false
+		g.orders_drawer_panel.modulate.a = 1.0
 	_sync_order_tile_styles()
 
 

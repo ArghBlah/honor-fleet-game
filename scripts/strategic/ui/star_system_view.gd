@@ -122,6 +122,7 @@ var _sensor_dome_tex_foul: GradientTexture2D = null
 var _neb_tex_a: GradientTexture2D = null
 var _neb_tex_b: GradientTexture2D = null
 var _star_bloom_cache: Dictionary = {}
+var _planet_tex_cache: Dictionary = {}
 var _atmo_tex: GradientTexture2D = null
 var _scratch_poly := PackedVector2Array()
 var _scratch_lit := PackedVector2Array()
@@ -129,6 +130,108 @@ var _placed_label_rects: Array = []
 var _skip_entry_fade_once: bool = false
 var _external_dive_control: bool = false
 var _base_bar_top: float = 58.0
+
+
+func _exit_tree() -> void:
+	_planet_tex_cache.clear()
+	_star_bloom_cache.clear()
+	_atmo_tex = null
+	_belt_wisp_tex = null
+	_sensor_dome_tex_cyan = null
+	_sensor_dome_tex_foul = null
+	_neb_tex_a = null
+	_neb_tex_b = null
+
+
+static func _planet_hash(x: float, y: float, z: float, s: float) -> float:
+	var n: float = sin(x * 127.1 + y * 311.7 + z * 74.7 + s * 19.3) * 43758.5453123
+	return n - floorf(n)
+
+
+static func _planet_noise3(p: Vector3, s: float) -> float:
+	var i := Vector3(floorf(p.x), floorf(p.y), floorf(p.z))
+	var f := Vector3(p.x - i.x, p.y - i.y, p.z - i.z)
+	f = Vector3(f.x * f.x * (3.0 - 2.0 * f.x), f.y * f.y * (3.0 - 2.0 * f.y), f.z * f.z * (3.0 - 2.0 * f.z))
+	var n000: float = _planet_hash(i.x, i.y, i.z, s)
+	var n100: float = _planet_hash(i.x + 1.0, i.y, i.z, s)
+	var n010: float = _planet_hash(i.x, i.y + 1.0, i.z, s)
+	var n110: float = _planet_hash(i.x + 1.0, i.y + 1.0, i.z, s)
+	var n001: float = _planet_hash(i.x, i.y, i.z + 1.0, s)
+	var n101: float = _planet_hash(i.x + 1.0, i.y, i.z + 1.0, s)
+	var n011: float = _planet_hash(i.x, i.y + 1.0, i.z + 1.0, s)
+	var n111: float = _planet_hash(i.x + 1.0, i.y + 1.0, i.z + 1.0, s)
+	var nx00: float = lerpf(n000, n100, f.x)
+	var nx10: float = lerpf(n010, n110, f.x)
+	var nx01: float = lerpf(n001, n101, f.x)
+	var nx11: float = lerpf(n011, n111, f.x)
+	return lerpf(lerpf(nx00, nx10, f.y), lerpf(nx01, nx11, f.y), f.z)
+
+
+func _get_shaded_planet_tex(pid: String, pcol: Color, is_habitable: bool, is_ringed: bool) -> ImageTexture:
+	var kind_key: String = "hab" if is_habitable else ("gas" if is_ringed else "rock")
+	var cache_key: String = "%s|%s|%s" % [pid, kind_key, pcol.to_html(false)]
+	if _planet_tex_cache.has(cache_key):
+		return _planet_tex_cache[cache_key] as ImageTexture
+	const TEX_SZ: int = 96
+	var img: Image = Image.create_empty(TEX_SZ, TEX_SZ, false, Image.FORMAT_RGBA8)
+	var seed_f: float = float(absi(pid.hash()) & 255) * 0.37
+	var light_dir := Vector3(0.88, -0.14, 0.45).normalized()
+	var atmo_col: Color = Color(0.42, 0.80, 1.0) if is_habitable else pcol.lightened(0.35)
+	for py in range(TEX_SZ):
+		var v: float = ((float(py) + 0.5) / float(TEX_SZ)) * 2.0 - 1.0
+		for px_i in range(TEX_SZ):
+			var u: float = ((float(px_i) + 0.5) / float(TEX_SZ)) * 2.0 - 1.0
+			var r2: float = u * u + v * v
+			if r2 > 1.0:
+				continue
+			var nz: float = sqrt(maxf(0.0, 1.0 - r2))
+			var nvec := Vector3(u, v, nz)
+			var ndotl: float = nvec.dot(light_dir)
+			var diff: float = smoothstep(-0.22, 0.72, ndotl)
+			var lit_f: float = 0.08 + 0.92 * diff
+			var surf: Color = pcol
+			var city_glow: float = 0.0
+			if is_ringed:
+				# Gas giant turbulent latitudinal bands + subtle storm oval
+				var band_n: float = _planet_noise3(Vector3(u * 1.4, v * 5.2, nz * 1.4), seed_f)
+				var swirl: float = sin((v * 9.5) + band_n * 2.2) * 0.5 + 0.5
+				surf = pcol.darkened(0.28).lerp(pcol.lightened(0.28), swirl)
+				var st_d: float = Vector2((u - 0.18) * 1.8, (v - 0.24) * 3.4).length()
+				if st_d < 0.35:
+					surf = surf.lerp(pcol.lightened(0.42).lerp(Color(0.95, 0.68, 0.44), 0.35), (1.0 - st_d / 0.35) * 0.55)
+			elif is_habitable:
+				# Terrestrial oceans, fBM continents, polar ice caps & nightside city lights
+				var h_n: float = _planet_noise3(nvec * 2.8, seed_f) * 0.65 + _planet_noise3(nvec * 6.0, seed_f + 7.1) * 0.35
+				var is_polar: bool = absf(v) + (h_n - 0.5) * 0.18 > 0.78
+				if is_polar:
+					surf = Color(0.86, 0.92, 0.96)
+				elif h_n > 0.50:
+					surf = Color(0.22, 0.44, 0.28).lerp(Color(0.48, 0.46, 0.34), clampf((h_n - 0.50) * 3.2, 0.0, 1.0))
+					if ndotl < -0.05:
+						var cn: float = _planet_noise3(nvec * 18.0, seed_f + 13.7)
+						if cn > 0.66:
+							city_glow = smoothstep(-0.05, -0.35, ndotl) * ((cn - 0.66) / 0.34)
+				else:
+					surf = Color(0.08, 0.22, 0.44).lerp(pcol.lerp(Color(0.14, 0.42, 0.62), 0.5), clampf(h_n * 1.8, 0.0, 1.0))
+				# Soft wispy cloud deck
+				var cl: float = _planet_noise3(Vector3(nvec.x * 3.5, nvec.y * 5.0, nvec.z * 3.5), seed_f + 21.3)
+				if cl > 0.60:
+					surf = surf.lerp(Color(0.92, 0.96, 1.0), (cl - 0.60) * 1.35)
+			else:
+				# Cratered rocky / barren world with mineral mottling
+				var rk: float = _planet_noise3(nvec * 3.6, seed_f) * 0.6 + _planet_noise3(nvec * 8.5, seed_f + 3.9) * 0.4
+				surf = pcol.darkened(0.32).lerp(pcol.lightened(0.22), rk)
+			var fresnel: float = pow(clampf(1.0 - nz, 0.0, 1.0), 3.0) * (0.25 + 0.75 * diff)
+			var out_c := Color(
+				clampf(surf.r * lit_f + atmo_col.r * fresnel * 0.52 + 1.0 * city_glow * 0.85, 0.0, 1.0),
+				clampf(surf.g * lit_f + atmo_col.g * fresnel * 0.52 + 0.78 * city_glow * 0.85, 0.0, 1.0),
+				clampf(surf.b * lit_f + atmo_col.b * fresnel * 0.52 + 0.34 * city_glow * 0.85, 0.0, 1.0),
+				clampf((1.0 - sqrt(r2)) * 28.0, 0.0, 1.0)
+			)
+			img.set_pixel(px_i, py, out_c)
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+	_planet_tex_cache[cache_key] = tex
+	return tex
 
 
 func _place_orrery_label_rect(base_rect: Rect2, anchor: Vector2) -> Rect2:
@@ -1537,29 +1640,18 @@ func _draw() -> void:
 		var is_p_sel := (pid == selected_body_id) or (pid == hover_planet_id)
 		var to_star: Vector2 = (center - pp).normalized() if center.distance_to(pp) > 1.0 else Vector2(-0.7, -0.7)
 		var sun_ang: float = to_star.angle()
-		if bool(pd.get("ringed", false)):
+		var is_hab_p: bool = bool(pd.get("primary", false)) or bool(pd.get("habitable", false))
+		var is_ring_p: bool = bool(pd.get("ringed", false))
+		if is_ring_p:
 			draw_arc(pp, pr * 1.72, 0.18, TAU - 0.18, 28, Color(pcol.r, pcol.g, pcol.b, 0.44), 1.8, true)
-		# Nightside base sphere (deeper shadow contrast for crisp crescent terminator)
-		draw_circle(pp, pr, pcol.darkened(0.76))
-		# Dayside lit hemisphere facing the system star
-		_scratch_lit.clear()
-		var seg_p: int = 16
-		var perp_v := to_star.orthogonal()
-		for k in range(seg_p + 1):
-			var a_k: float = sun_ang - PI * 0.5 + (float(k) / float(seg_p)) * PI
-			_scratch_lit.append(pp + Vector2.from_angle(a_k) * pr)
-		for k in range(seg_p, -1, -1):
-			var t_k: float = -1.0 + 2.0 * (float(k) / float(seg_p))
-			var term_pt: Vector2 = pp + perp_v * (t_k * pr) + to_star * (sqrt(maxf(0.0, 1.0 - t_k * t_k)) * pr * 0.28)
-			_scratch_lit.append(term_pt)
-		draw_colored_polygon(_scratch_lit, pcol.lightened(0.08))
-		# Warm sunlit specular crescent rim facing the central star
-		draw_arc(pp, pr * 0.94, sun_ang - 1.08, sun_ang + 1.08, 18, Color(1.0, 0.96, 0.86, 0.82), 1.6, true)
-		# Subtle outer silhouette ring
-		draw_arc(pp, pr, 0.0, TAU, 24, Color(pcol.r, pcol.g, pcol.b, 0.42), 1.0, true)
-		if bool(pd.get("primary", false)) or bool(pd.get("habitable", false)):
+		# Build 401 (Packet 08): Cached procedural shaded planet sphere rotating toward the central star
+		var p_tex: ImageTexture = _get_shaded_planet_tex(pid, pcol, is_hab_p, is_ring_p)
+		draw_set_transform(pp, sun_ang, Vector2.ONE)
+		draw_texture_rect(p_tex, Rect2(-pr, -pr, pr * 2.0, pr * 2.0), false)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if is_hab_p:
 			if _atmo_tex == null:
-				_atmo_tex = CicWidgetsType.make_radial_glow_texture(Color(0.36, 0.84, 0.92, 0.0), Color(0.36, 0.84, 0.92, 0.22), Color(0.0, 0.0, 0.0, 0.0), 64)
+				_atmo_tex = CicWidgetsType.make_radial_glow_texture(Color(0.36, 0.84, 0.92, 0.0), Color(0.36, 0.84, 0.92, 0.24), Color(0.0, 0.0, 0.0, 0.0), 64)
 			var ar_p: float = pr * 1.48
 			draw_texture_rect(_atmo_tex, Rect2(pp - Vector2(ar_p, ar_p), Vector2(ar_p * 2.0, ar_p * 2.0)), false)
 		if bool(pd.get("primary", false)):

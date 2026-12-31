@@ -42,8 +42,15 @@ var _frame_launch_puffs: int = 0
 var _leaker_cache: Dictionary = {}
 # Build 345/356: smoothed longitudinal roll angles (degrees) driven strictly by simulation time during exec.
 var _ship_roll_deg: Dictionary = {}
+var _ship_roll_rate: Dictionary = {}
 var _last_roll_game_time: float = -1.0
 var _frame_roll_dt: float = 0.0
+# Build 401 (Packet 08): Kinetic ship weight, RCS attitude puffs, damped impact shudder & order ripples.
+var _rcs_puffs: Array = []
+var _rcs_last_emit: Dictionary = {}
+var _ship_shudder: Dictionary = {}
+var _order_ripples: Array = []
+var _last_real_ms: int = 0
 # Build 384/385: 3-tier graduated tactical icon LOD + 0-100 zoom meter + hybrid formation clustering state.
 var _lod_tier: int = TacticalLodClusterType.TIER_MODELS
 var _lod_ovl_alpha: float = 1.0
@@ -80,6 +87,26 @@ func poll_backdrop_bake() -> void:
 		_backdrop.poll_bake(g)
 
 
+func trigger_hull_shudder(sid: String, hit_dir: Vector2) -> void:
+	if sid == "":
+		return
+	var d: Vector2 = hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	_ship_shudder[sid] = {"age": 0.0, "dur": 0.18, "dir": d}
+
+
+func add_order_ripple(world_pos: Vector2, kind: String = "move") -> void:
+	if not world_pos.is_finite():
+		return
+	var col := Color(0.32, 0.94, 0.88, 0.92)
+	if kind == "waypoint":
+		col = Color(1.0, 0.80, 0.34, 0.92)
+	elif kind == "target":
+		col = Color(1.0, 0.38, 0.30, 0.94)
+	if _order_ripples.size() >= 18:
+		_order_ripples.pop_front()
+	_order_ripples.append({"pos": world_pos, "age": 0.0, "dur": 0.35, "col": col, "kind": kind})
+
+
 func shutdown() -> void:
 	if _backdrop != null:
 		_backdrop.shutdown()
@@ -87,20 +114,68 @@ func shutdown() -> void:
 	_deferred_font = null
 	_deferred_labels.clear()
 	_deferred_placed.clear()
+	_rcs_puffs.clear()
+	_rcs_last_emit.clear()
+	_ship_shudder.clear()
+	_order_ripples.clear()
 	g = null
 
 
 func draw_map() -> void:
 	var draw_start_us: int = Time.get_ticks_usec()
 	var cur_gt: float = float(g.game_time)
+	var now_real_ms: int = Time.get_ticks_msec()
+	var real_dt: float = clampf(float(now_real_ms - _last_real_ms) / 1000.0, 0.0, 0.08) if _last_real_ms > 0 else 0.016
+	_last_real_ms = now_real_ms
 	if _last_roll_game_time < 0.0 or cur_gt < _last_roll_game_time:
 		_ship_roll_deg.clear()
+		_ship_roll_rate.clear()
+		_rcs_puffs.clear()
+		_rcs_last_emit.clear()
+		_ship_shudder.clear()
+		_order_ripples.clear()
 		_frame_roll_dt = 0.0
 	elif str(g.state) == "exec" and cur_gt > _last_roll_game_time:
 		_frame_roll_dt = clampf(cur_gt - _last_roll_game_time, 0.0, 0.25)
 	else:
 		_frame_roll_dt = 0.0
 	_last_roll_game_time = cur_gt
+	# Step order ripples in real time (orders happen while paused)
+	if not _order_ripples.is_empty():
+		var w_rip: int = 0
+		for ri in range(_order_ripples.size()):
+			var rip: Dictionary = _order_ripples[ri] as Dictionary
+			var r_age: float = float(rip["age"]) + real_dt
+			if r_age < float(rip["dur"]):
+				rip["age"] = r_age
+				_order_ripples[w_rip] = rip
+				w_rip += 1
+		_order_ripples.resize(w_rip)
+	# Step RCS attitude puffs & damped hull impact shudder strictly with sim time (freezes on pause)
+	if _frame_roll_dt > 0.0:
+		if not _rcs_puffs.is_empty():
+			var w_p: int = 0
+			for pi in range(_rcs_puffs.size()):
+				var pf: Dictionary = _rcs_puffs[pi] as Dictionary
+				var pa: float = float(pf["age"]) + _frame_roll_dt
+				if pa < float(pf["life"]):
+					pf["age"] = pa
+					pf["pos"] = Vector2(pf["pos"]) + Vector2(pf["vel"]) * _frame_roll_dt
+					_rcs_puffs[w_p] = pf
+					w_p += 1
+			_rcs_puffs.resize(w_p)
+		if not _ship_shudder.is_empty():
+			var drop_sh: Array = []
+			for sk in _ship_shudder.keys():
+				var sh: Dictionary = _ship_shudder[sk] as Dictionary
+				var sa: float = float(sh["age"]) + _frame_roll_dt
+				if sa >= float(sh["dur"]):
+					drop_sh.append(sk)
+				else:
+					sh["age"] = sa
+					_ship_shudder[sk] = sh
+			for dsk in drop_sh:
+				_ship_shudder.erase(dsk)
 	_frame_beams_by_ship.clear()
 	_frame_pds_by_ship.clear()
 	_frame_launch_puffs = 0
@@ -197,7 +272,7 @@ func draw_map() -> void:
 		g.cam_pos = bounds.get_center()
 	var mid_world: Vector2 = Vector2(g.cam_pos)
 	var span: float = maxf(60.0, maxf(bounds.size.x, bounds.size.y) * 1.4)
-	var px: float = minf(g_size.x, map_h) * 0.8 / span * float(g.zoom)
+	var px: float = minf(g_size.x, map_h) * 0.8 / span * float(g.zoom) * (1.0 + float(g._zoom_pulse))
 	var mid_screen: Vector2 = Vector2(g_size.x * 0.5, map_h * 0.5)
 	if g.vector_vfx != null and not bool(g.replay_mode):
 		mid_screen += g.vector_vfx.get_camera_shake_offset()
@@ -1235,10 +1310,56 @@ func draw_map() -> void:
 			g.draw_rect(at_r, t_col, false, 1.0)
 			g.draw_string(font, Vector2(at_r.position.x + 5.0, at_r.end.y - 3.5), aim_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.82, 0.56, 0.98))
 
-	for fl_item in (g.flash as Array):
-		var fl: Dictionary = fl_item
-		var fs: Vector2 = mid_screen + (Vector2(fl["pos"]) - mid_world) * px + Vector2(-8, -18 - 14.0 * float(fl["age"]))
-		g.draw_string(font, fs, str(fl["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.3, 0.3, clampf(1.0 - float(fl["age"]) / 2.5, 0.0, 1.0)))
+	# Build 401 (Packet 08): Pop-scaled, outlined, severity-graded floating damage text with anti-stack jitter
+	var fl_arr: Array = g.flash as Array
+	for fl_i in range(fl_arr.size()):
+		var fl: Dictionary = fl_arr[fl_i]
+		var fl_age: float = float(fl["age"])
+		var fl_txt: String = str(fl["text"])
+		var fl_up: String = fl_txt.to_upper()
+		var base_sz: int = 16
+		var fl_col := Color(1.0, 0.44, 0.34)
+		if fl_up.find("KILL") >= 0 or fl_up.find("CRIT") >= 0 or fl_up.find("BREACH") >= 0 or fl_up.find("MAG") >= 0 or fl_up.find("DESTR") >= 0:
+			base_sz = 20
+			fl_col = Color(1.0, 0.84, 0.28) if fl_up.find("MAG") >= 0 else Color(1.0, 0.28, 0.24)
+		elif fl_up.find("SIDE") >= 0 or fl_up.find("GLANC") >= 0 or fl_up.find("SHIELD") >= 0 or fl_up.find("BLOCK") >= 0:
+			base_sz = 13
+			fl_col = Color(0.60, 0.90, 1.0)
+		var pop_s: float = lerpf(1.35, 1.0, clampf(fl_age / 0.16, 0.0, 1.0))
+		var draw_sz: int = maxi(11, roundi(float(base_sz) * pop_s))
+		var jitter_x: float = sin(float(fl_i) * 2.399 + float(absi(fl_txt.hash()) & 15)) * 18.0
+		var fl_alpha: float = clampf(1.0 - fl_age / 2.5, 0.0, 1.0)
+		var fs: Vector2 = mid_screen + (Vector2(fl["pos"]) - mid_world) * px + Vector2(jitter_x - 10.0, -20.0 - 18.0 * fl_age)
+		var sh_col := Color(0.01, 0.02, 0.04, fl_alpha * 0.92)
+		g.draw_string(font, fs + Vector2(1.0, 1.0), fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, sh_col)
+		g.draw_string(font, fs + Vector2(-1.0, 0.0), fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, sh_col)
+		g.draw_string(font, fs, fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, Color(fl_col.r, fl_col.g, fl_col.b, fl_alpha))
+	# Build 401 (Packet 08): Subtle cyan-white RCS attitude puffs (px >= 6.0)
+	if px >= 6.0 and not _rcs_puffs.is_empty():
+		for pf_v in _rcs_puffs:
+			var pf: Dictionary = pf_v as Dictionary
+			var psc: Vector2 = mid_screen + (Vector2(pf["pos"]) - mid_world) * px
+			if not view.has_point(psc):
+				continue
+			var pt: float = clampf(float(pf["age"]) / maxf(0.05, float(pf["life"])), 0.0, 1.0)
+			var pr_px: float = lerpf(1.6, 5.0, pt) * clampf(px / 14.0, 0.7, 1.6)
+			g.draw_circle(psc, pr_px, Color(0.72, 0.94, 1.0, (1.0 - pt) * 0.42))
+	# Build 401 (Packet 08): 0.35s expanding reticle ripples on right-click move/waypoint/target orders
+	if not _order_ripples.is_empty():
+		for rip_v in _order_ripples:
+			var rip: Dictionary = rip_v as Dictionary
+			var rsc: Vector2 = mid_screen + (Vector2(rip["pos"]) - mid_world) * px
+			var rt: float = clampf(float(rip["age"]) / maxf(0.05, float(rip["dur"])), 0.0, 1.0)
+			var rc: Color = rip["col"] as Color
+			var ra: float = (1.0 - rt) * rc.a
+			var r_rad: float = lerpf(6.0, 34.0, 1.0 - pow(1.0 - rt, 2.2))
+			g.draw_arc(rsc, r_rad, 0.0, TAU, 32, Color(rc.r, rc.g, rc.b, ra), maxf(1.0, 2.2 * (1.0 - rt * 0.5)), true)
+			var br_in: float = lerpf(18.0, 5.0, rt)
+			var br_out: float = br_in + 6.0
+			for bi in range(4):
+				var ba: float = float(bi) * PI * 0.5 + PI * 0.25
+				var bd := Vector2.from_angle(ba)
+				g.draw_line(rsc + bd * br_in, rsc + bd * br_out, Color(rc.r, rc.g, rc.b, ra), 1.6, true)
 
 	if GameSettingsType.chatter_callouts_enabled() and g.bridge_chatter != null and not (g.bridge_chatter.active_callouts as Array).is_empty():
 		_draw_bridge_callouts(mid_world, mid_screen, px, view, font)
@@ -1569,21 +1690,46 @@ func _ship_visual_roll_deg(s: Dictionary) -> float:
 	var rolling: bool = float(s.get("wedge_roll_left", 0.0)) > 0.0
 	var wside: String = str(s.get("wedge_target", "")) if rolling else settled_side
 	var target_deg: float = 0.0
-	var rate_dps: float = 65.0
+	var roll_k: float = 4.2
 	if wside == "starboard":
 		target_deg = 90.0
-		rate_dps = 110.0
+		roll_k = 5.5
 	elif wside == "port":
 		target_deg = -90.0
-		rate_dps = 110.0
+		roll_k = 5.5
 	else:
 		var cur_f: float = float(s.get("facing", 0.0))
 		var plan_f: float = float(s.get("plan_facing", cur_f))
 		var turn_diff: float = wrapf(plan_f - cur_f, -PI, PI)
 		if absf(turn_diff) > 0.04:
 			target_deg = clampf(rad_to_deg(turn_diff) * 0.65, -24.0, 24.0)
-	var next_deg: float = move_toward(cur_deg, target_deg, rate_dps * _frame_roll_dt)
+	var next_deg: float = lerpf(cur_deg, target_deg, 1.0 - exp(-roll_k * _frame_roll_dt))
+	if absf(next_deg - target_deg) < 0.08:
+		next_deg = target_deg
+	var ang_vel: float = absf(next_deg - cur_deg) / maxf(0.001, _frame_roll_dt)
 	_ship_roll_deg[sid] = next_deg
+	_ship_roll_rate[sid] = ang_vel
+	# Emit subtle bow/stern RCS attitude puffs during active pivots/rolls (px >= 6.0)
+	if float(g.last_px) >= 6.0 and not bool(s.get("is_station", false)) and bool(s.get("alive", false)):
+		var cur_f_p: float = float(s.get("facing", 0.0))
+		var turn_diff_p: float = absf(wrapf(float(s.get("plan_facing", cur_f_p)) - cur_f_p, -PI, PI))
+		if turn_diff_p > 0.12 or ang_vel > 18.0:
+			var cur_gt_p: float = float(g.game_time)
+			var last_t_p: float = float(_rcs_last_emit.get(sid, -99.0))
+			if cur_gt_p - last_t_p >= 0.09:
+				_rcs_last_emit[sid] = cur_gt_p
+				var fwd_p := Vector2.from_angle(cur_f_p)
+				var side_p := Vector2(-fwd_p.y, fwd_p.x)
+				var s_pos := Vector2(s.get("pos", Vector2.ZERO))
+				var s_vel := Vector2(s.get("vel", Vector2.ZERO))
+				var half_w: float = maxf(0.45, float(g._ship_half_length(int(g._ship_tons(s)), 1.0)) * 0.65)
+				var s_sign: float = 1.0 if wrapf(float(s.get("plan_facing", cur_f_p)) - cur_f_p, -PI, PI) >= 0.0 else -1.0
+				for end_i in [-1.0, 1.0]:
+					if _rcs_puffs.size() >= 64:
+						_rcs_puffs.pop_front()
+					var p_off: Vector2 = fwd_p * (end_i * half_w)
+					var jet_dir: Vector2 = side_p * (-end_i * s_sign)
+					_rcs_puffs.append({"pos": s_pos + p_off, "vel": s_vel + jet_dir * 0.65, "age": 0.0, "life": 0.34})
 	return next_deg
 
 
@@ -3024,6 +3170,12 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var cad_flash: float = clampf((hit_until_t - float(g.game_time)) / hit_dur_t, 0.0, 1.0)
 	var cad_hull_frac: float = float(g._health_fraction(s))
 	var l_px: float = float(g.last_px)
+	var sid_sh: String = str(s.get("id", ""))
+	if _ship_shudder.has(sid_sh):
+		var sh_d: Dictionary = _ship_shudder[sid_sh] as Dictionary
+		var sh_t: float = clampf(float(sh_d["age"]) / maxf(0.01, float(sh_d["dur"])), 0.0, 1.0)
+		var sh_amp: float = (1.0 - sh_t) * (1.0 - sh_t) * 2.8 * sin(sh_t * PI * 6.0)
+		sc += (sh_d["dir"] as Vector2) * sh_amp
 	var sel_ship: String = str(g.selected_ship)
 	var is_host: bool = bool(g._is_hostile(s))
 	if bool(g._is_hulk(s)) or bool(s.get("going_critical", false)):
@@ -3517,6 +3669,12 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 	var s_clip := Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
 	var p_range: float = float(g.PASSIVE_SHIP_RANGE)
 	var l_px: float = float(g.last_px)
+	var sid_sh: String = str(s.get("id", ""))
+	if _ship_shudder.has(sid_sh):
+		var sh_d: Dictionary = _ship_shudder[sid_sh] as Dictionary
+		var sh_t: float = clampf(float(sh_d["age"]) / maxf(0.01, float(sh_d["dur"])), 0.0, 1.0)
+		var sh_amp: float = (1.0 - sh_t) * (1.0 - sh_t) * 2.8 * sin(sh_t * PI * 6.0)
+		sc += (sh_d["dir"] as Vector2) * sh_amp
 	var gt: float = float(g.game_time)
 	if StealthType.active(s):
 		var steel := Color(0.62, 0.74, 0.86)

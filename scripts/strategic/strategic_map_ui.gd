@@ -56,6 +56,7 @@ const GalaxyMapGeometryType = preload("res://scripts/strategic/galaxy_map_geomet
 const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
 const GunboatDiplomacyType = preload("res://scripts/strategic/gunboat_diplomacy.gd")
 const FleetShipRowType = preload("res://scripts/strategic/ui/fleet_ship_row.gd")
+const GALAXY_BACKDROP_SHADER = preload("res://shaders/galaxy_backdrop.gdshader")
 
 const FAST_HEAVY_INTERVAL := 0.28
 const GALAXY_ZOOM_MIN := 0.34
@@ -83,6 +84,21 @@ var drag_start_cam := Vector2.ZERO
 var _box_selecting := false
 var _box_start := Vector2.ZERO
 var _box_end := Vector2.ZERO
+# Build 401 (Packet 08): GPU barred-spiral galaxy shader, build/commission pulses & 0.35s battle star-zoom.
+var _galaxy_bg_rect: ColorRect = null
+var _galaxy_bg_mat: ShaderMaterial = null
+var _strategic_map_pulses: Array = []
+var _pulse_seen_forts: Dictionary = {}
+var _pulse_seen_yards: Dictionary = {}
+var _pulse_seen_jobs: Dictionary = {}
+var _pulse_tracker_init: bool = false
+var _battle_dive_active: bool = false
+var _battle_dive_t: float = 0.0
+const BATTLE_DIVE_DUR: float = 0.35
+var _battle_dive_enc: Dictionary = {}
+var _battle_dive_start_cam := Vector2.ZERO
+var _battle_dive_start_zoom: float = 1.0
+var _battle_dive_target_cam := Vector2.ZERO
 var _box_additive := false
 var _rmb_click_down := false
 var _rmb_press_shift := false
@@ -354,7 +370,92 @@ func _init() -> void:
 
 func _ready() -> void:
 	_build_hud()
+	if _galaxy_bg_rect == null:
+		_galaxy_bg_rect = ColorRect.new()
+		_galaxy_bg_rect.name = "GalaxyBackdropRect"
+		_galaxy_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_galaxy_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_galaxy_bg_rect.show_behind_parent = true
+		_galaxy_bg_mat = ShaderMaterial.new()
+		_galaxy_bg_mat.shader = GALAXY_BACKDROP_SHADER
+		_galaxy_bg_rect.material = _galaxy_bg_mat
+		add_child(_galaxy_bg_rect)
+		move_child(_galaxy_bg_rect, 0)
 	visible = false
+
+
+func _exit_tree() -> void:
+	_galaxy_bg_mat = null
+	_neb_a_tex = null
+	_neb_b_tex = null
+	_dust_c_tex = null
+	_dust_d_tex = null
+	_galaxy_core_tex = null
+	_strategic_map_pulses.clear()
+
+
+func add_map_pulse(sys_id: String, text: String, col: Color = Color(0.45, 1.0, 0.78)) -> void:
+	if sys_id == "" or (state != null and not state.systems.has(sys_id)):
+		return
+	if _strategic_map_pulses.size() >= 14:
+		_strategic_map_pulses.pop_front()
+	_strategic_map_pulses.append({"sys_id": sys_id, "text": text, "col": col, "age": 0.0, "dur": 2.4})
+
+
+func _scan_map_pulses() -> void:
+	if state == null:
+		return
+	var pf: String = str(state.player_faction)
+	var cur_jobs: Dictionary = {}
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		var sys: Dictionary = state.systems[sid_raw] as Dictionary
+		if str(sys.get("owner", "")) != pf:
+			continue
+		var ft: int = int(state.get_system_fort_tier(sys))
+		var has_y: bool = bool(sys.get("shipyard", false))
+		if _pulse_tracker_init:
+			var prev_ft: int = int(_pulse_seen_forts.get(sid, ft))
+			if ft > prev_ft:
+				add_map_pulse(sid, "+FORT T%d" % ft, Color(0.55, 0.96, 1.0))
+			var prev_y: bool = bool(_pulse_seen_yards.get(sid, has_y))
+			if has_y and not prev_y:
+				add_map_pulse(sid, "+SHIPYARD", Color(0.55, 1.0, 0.72))
+		_pulse_seen_forts[sid] = ft
+		_pulse_seen_yards[sid] = has_y
+		for j_raw in (sys.get("build_queue", []) as Array):
+			if j_raw is Dictionary:
+				var jd: Dictionary = j_raw as Dictionary
+				var jid: String = str(jd.get("id", ""))
+				if jid != "":
+					cur_jobs[jid] = {"sid": sid, "class_id": str(jd.get("class_id", "")), "days_done": float(jd.get("days_done", 0.0)), "days_total": float(jd.get("days_total", 1.0))}
+					if _pulse_tracker_init and not _pulse_seen_jobs.has(jid):
+						add_map_pulse(sid, "+KEEL: %s" % str(state.class_label_for(str(jd.get("class_id", "")))).to_upper(), Color(1.0, 0.86, 0.36))
+	if _pulse_tracker_init:
+		for prev_jid in _pulse_seen_jobs.keys():
+			if not cur_jobs.has(prev_jid):
+				var pj: Dictionary = _pulse_seen_jobs[prev_jid] as Dictionary
+				var d_done: float = float(pj.get("days_done", 0.0))
+				var d_tot: float = maxf(1.0, float(pj.get("days_total", 1.0)))
+				if d_done / d_tot >= 0.78:
+					add_map_pulse(str(pj.get("sid", "")), "+%s" % str(state.class_label_for(str(pj.get("class_id", "")))).to_upper(), Color(0.50, 1.0, 0.76))
+	_pulse_seen_jobs = cur_jobs
+	_pulse_tracker_init = true
+
+
+func _start_battle_zoom_dive(enc: Dictionary) -> void:
+	if _battle_dive_active:
+		return
+	var sys_id: String = str(enc.get("system_id", ""))
+	if DisplayServer.get_name() == "headless" or system_view_active or sys_id == "" or state == null or not state.systems.has(sys_id):
+		command_battle_requested.emit(enc)
+		return
+	_battle_dive_active = true
+	_battle_dive_t = 0.0
+	_battle_dive_enc = enc
+	_battle_dive_start_cam = cam_world
+	_battle_dive_start_zoom = map_zoom
+	_battle_dive_target_cam = Vector2((state.systems[sys_id] as Dictionary)["pos"])
 
 
 func _notification(what: int) -> void:
@@ -3785,14 +3886,14 @@ func _update_speed_buttons() -> void:
 
 
 func _on_command_battle_pressed() -> void:
-	if state == null or state.pending_encounter.is_empty():
+	if state == null or state.pending_encounter.is_empty() or _battle_dive_active:
 		return
 	sim_paused = true
 	_encounter_recon_active = false
 	encounter_panel.visible = false
 	if encounter_recon_banner != null:
 		encounter_recon_banner.visible = false
-	command_battle_requested.emit(state.pending_encounter.duplicate(true))
+	_start_battle_zoom_dive(state.pending_encounter.duplicate(true))
 
 
 func _on_auto_resolve_pressed() -> void:
@@ -4075,6 +4176,35 @@ func _process(delta: float) -> void:
 	if _dive_active:
 		_step_dive(minf(delta, 0.05))
 		return
+	# Build 401 (Packet 08): 0.35s cubic ease-in star-zoom before entering tactical battle
+	if _battle_dive_active:
+		_battle_dive_t += minf(delta, 0.05)
+		var bt: float = clampf(_battle_dive_t / BATTLE_DIVE_DUR, 0.0, 1.0)
+		var be: float = bt * bt * bt
+		cam_world = _battle_dive_start_cam.lerp(_battle_dive_target_cam, be)
+		map_zoom = lerpf(_battle_dive_start_zoom, minf(GALAXY_ZOOM_MAX, _battle_dive_start_zoom * 2.15), be)
+		target_map_zoom = map_zoom
+		queue_redraw()
+		if bt >= 1.0:
+			var emit_enc: Dictionary = _battle_dive_enc
+			_battle_dive_active = false
+			_battle_dive_enc = {}
+			command_battle_requested.emit(emit_enc)
+		return
+	# Step 4X map construction / commissioning pulses
+	_scan_map_pulses()
+	if not _strategic_map_pulses.is_empty():
+		var wp_i: int = 0
+		for pi in range(_strategic_map_pulses.size()):
+			var pl: Dictionary = _strategic_map_pulses[pi] as Dictionary
+			var pa: float = float(pl["age"]) + delta
+			if pa < float(pl["dur"]):
+				pl["age"] = pa
+				_strategic_map_pulses[wp_i] = pl
+				wp_i += 1
+		_strategic_map_pulses.resize(wp_i)
+		if not system_view_active:
+			queue_redraw()
 	if _auto_slow_timer > 0.0:
 		_auto_slow_timer -= delta
 		if _auto_slow_timer <= 0.0 and not _auto_slow_is_soft_pause and auto_slow_panel != null:
@@ -6456,6 +6586,8 @@ func _draw() -> void:
 	_quest_charm_rects.clear()
 	_flashpoint_charm_rect = Rect2()
 	if not visible or state == null or (system_view_active and not _dive_active):
+		if _galaxy_bg_rect != null:
+			_galaxy_bg_rect.visible = false
 		return
 	if _pending_initial_fit and size.x > 120.0 and size.y > 120.0:
 		_pending_initial_fit = false
@@ -6464,26 +6596,20 @@ func _draw() -> void:
 	var font_bold: Font = CicThemeType.mono_bold_font()
 	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
 	var dive_fade: float = clampf(_galaxy_dive_fade, 0.0, 1.0)
-	# Deep galactic petrol-slate backdrop + subtle deep-space dust wisps with gentle parallax
-	draw_rect(Rect2(Vector2.ZERO, size), CicThemeType.token("bg_space"))
-	# Build 369: Galaxy Map Visual Atmosphere — volumetric galactic dust arm, layered nebulae & 3-layer parallax spectral starfield
-	if _neb_a_tex == null:
-		_neb_a_tex = CicWidgetsType.make_radial_glow_texture(Color(0.09, 0.28, 0.34, 0.30), Color(0.04, 0.14, 0.20, 0.13), Color(0.0, 0.0, 0.0, 0.0), 128)
-	if _neb_b_tex == null:
-		_neb_b_tex = CicWidgetsType.make_radial_glow_texture(Color(0.18, 0.16, 0.28, 0.24), Color(0.07, 0.10, 0.18, 0.10), Color(0.0, 0.0, 0.0, 0.0), 128)
-	if _dust_c_tex == null:
-		_dust_c_tex = CicWidgetsType.make_radial_glow_texture(Color(0.20, 0.32, 0.40, 0.18), Color(0.08, 0.18, 0.24, 0.07), Color(0.0, 0.0, 0.0, 0.0), 128)
-	if _dust_d_tex == null:
-		_dust_d_tex = CicWidgetsType.make_radial_glow_texture(Color(0.32, 0.23, 0.15, 0.16), Color(0.14, 0.10, 0.10, 0.06), Color(0.0, 0.0, 0.0, 0.0), 128)
-	if _galaxy_core_tex == null:
-		_galaxy_core_tex = CicWidgetsType.make_radial_glow_texture(Color(0.28, 0.36, 0.46, 0.15), Color(0.12, 0.19, 0.28, 0.06), Color(0.0, 0.0, 0.0, 0.0), 128)
-	var par_off: Vector2 = -cam_world * 0.22 * clampf(map_zoom, 0.55, 1.45)
-	var neb_mod := Color(1.0, 1.0, 1.0, dive_fade * (1.0 if is_frontier else 0.78))
-	draw_texture_rect(_galaxy_core_tex, Rect2(size * Vector2(-0.10, 0.18) + par_off * 0.22, size * Vector2(1.22, 0.62)), false, neb_mod)
-	draw_texture_rect(_neb_a_tex, Rect2(size * Vector2(0.00, -0.02) + par_off * 0.38, size * Vector2(0.78, 0.86)), false, neb_mod)
-	draw_texture_rect(_neb_b_tex, Rect2(size * Vector2(0.28, 0.18) + par_off * 0.30, size * Vector2(0.72, 0.78)), false, neb_mod)
-	draw_texture_rect(_dust_c_tex, Rect2(size * Vector2(0.14, 0.26) + par_off * 0.52, size * Vector2(0.58, 0.54)), false, neb_mod)
-	draw_texture_rect(_dust_d_tex, Rect2(size * Vector2(0.46, 0.06) + par_off * 0.44, size * Vector2(0.52, 0.48)), false, neb_mod)
+	# Build 401 (Packet 08): Lightweight GPU barred-spiral galaxy & dust-lane shader backdrop
+	var bg_col_g: Color = CicThemeType.token("bg_space")
+	if _galaxy_bg_rect != null and _galaxy_bg_mat != null and size.y > 1.0:
+		_galaxy_bg_rect.visible = true
+		_galaxy_bg_mat.set_shader_parameter("u_vp_size", size)
+		_galaxy_bg_mat.set_shader_parameter("u_cam_offset", cam_world)
+		_galaxy_bg_mat.set_shader_parameter("u_zoom", map_zoom)
+		_galaxy_bg_mat.set_shader_parameter("u_aspect", size.x / size.y)
+		_galaxy_bg_mat.set_shader_parameter("u_anim_t", anim_t)
+		_galaxy_bg_mat.set_shader_parameter("u_dive_fade", dive_fade)
+		_galaxy_bg_mat.set_shader_parameter("u_frontier_mix", 1.0 if is_frontier else 0.0)
+		_galaxy_bg_mat.set_shader_parameter("u_bg_col", bg_col_g)
+	else:
+		draw_rect(Rect2(Vector2.ZERO, size), bg_col_g)
 	_draw_galaxy_parallax_stars(dive_fade)
 	# Whisper-faint (3-5% opacity max) polar sector coordinate grid beneath territory washes
 	if show_cic_grid:
@@ -6918,10 +7044,31 @@ func _draw() -> void:
 		elif vis_reason == "sensor_pact":
 			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[PACT]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.45, 0.92, 1.0, 0.88 * node_fade))
 		if bool(s["shipyard"]):
-			# Crisp outer shipyard diamond ring
+			# Crisp outer shipyard diamond ring + Build 401 circular progress arc for active keels
 			var dr := base_r + 4.5
 			var d_poly := PackedVector2Array([sp + Vector2(0, -dr), sp + Vector2(dr, 0), sp + Vector2(0, dr), sp + Vector2(-dr, 0), sp + Vector2(0, -dr)])
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95 * node_fade), 1.6)
+			if owner_id == state.player_faction:
+				var bq_s: Array = s.get("build_queue", []) as Array
+				if not bq_s.is_empty() and (bq_s[0] is Dictionary):
+					var job0: Dictionary = bq_s[0] as Dictionary
+					var frac_b: float = clampf(float(job0.get("days_done", 0.0)) / maxf(1.0, float(job0.get("days_total", 1.0))), 0.02, 1.0)
+					var arc_r: float = dr + 4.2
+					draw_arc(sp, arc_r, 0.0, TAU, 28, Color(0.32, 0.60, 0.54, 0.26 * node_fade), 2.0, true)
+					draw_arc(sp, arc_r, -PI * 0.5, -PI * 0.5 + TAU * frac_b, 28, Color(1.0, 0.86, 0.34, 0.94 * node_fade), 2.2, true)
+		# Build 401 (Packet 08): Expanding pulses & floating callouts for fort upgrades, keels & commissions
+		if not _strategic_map_pulses.is_empty():
+			for pl_v in _strategic_map_pulses:
+				var pl: Dictionary = pl_v as Dictionary
+				if str(pl["sys_id"]) != str(sid):
+					continue
+				var pt_n: float = clampf(float(pl["age"]) / maxf(0.1, float(pl["dur"])), 0.0, 1.0)
+				var pc: Color = pl["col"] as Color
+				var pa_n: float = (1.0 - pt_n) * node_fade
+				draw_arc(sp, base_r + 6.0 + pt_n * 38.0, 0.0, TAU, 32, Color(pc.r, pc.g, pc.b, pa_n * 0.86), 2.2 * (1.0 - pt_n * 0.45), true)
+				var p_txt: String = str(pl["text"])
+				var py_off: float = -base_r - 16.0 - pt_n * 28.0
+				draw_string(font_bold, sp + Vector2(-56.0, py_off), p_txt, HORIZONTAL_ALIGNMENT_CENTER, 112.0, GameSettingsType.scaled_px(10), Color(pc.r, pc.g, pc.b, pa_n))
 		# Build 326 (Pass D): Covert hidden yard marker (e.g. Bolthole) — dashed amber-violet inner diamond bracket
 		if (str(sid) == "bolthole" or bool(s.get("covert_yard", false))) and (sys_vis or owner_id == state.player_faction):
 			var cdr: float = base_r + 9.0
@@ -7670,7 +7817,12 @@ func _draw_transit_chevrons(a: Vector2, b: Vector2, col: Color) -> void:
 	var perp := Vector2(-dir.y, dir.x)
 	var clusters: int = clampi(int(slen / 95.0), 1, 3)
 	for ci in range(clusters):
-		var frac: float = float(ci + 1) / float(clusters + 1)
+		var base_frac: float = float(ci) / float(clusters)
+		var frac: float = fposmod(base_frac + anim_t * 0.32, 1.0)
+		var edge_fade: float = clampf(minf(frac, 1.0 - frac) / 0.14, 0.0, 1.0)
+		if edge_fade <= 0.02:
+			continue
+		var c_col := Color(col.r, col.g, col.b, col.a * edge_fade)
 		var base_p: Vector2 = a.lerp(b, frac)
 		for k in range(-1, 2):
 			var cp: Vector2 = base_p + dir * (float(k) * 5.2)
@@ -7679,4 +7831,4 @@ func _draw_transit_chevrons(a: Vector2, b: Vector2, col: Color) -> void:
 				cp + dir * 2.2,
 				cp - dir * 3.8 - perp * 3.2,
 			])
-			draw_polyline(pts, col, 1.35, true)
+			draw_polyline(pts, c_col, 1.35, true)

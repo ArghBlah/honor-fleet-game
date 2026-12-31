@@ -61,7 +61,10 @@ func _move_click(event: InputEventMouseButton) -> void:
 		return
 	# Build 261: Shift+Right-Click/Drag chains a waypoint onto the active course (bypassing ship/enemy menus).
 	if event.shift_pressed:
-		g._issue_move_order(_screen_to_world(start_sc), dragged, drag.angle(), true)
+		var wp_world: Vector2 = _screen_to_world(start_sc)
+		g._issue_move_order(wp_world, dragged, drag.angle(), true)
+		if g.tactical_map_draw_ops != null:
+			g.tactical_map_draw_ops.add_order_ripple(wp_world, "waypoint")
 	else:
 		# Build 77/115: a plain right-click on your own ship opens the Ship Menu; a plain right-click on
 		# a detected (or struck/boardable) enemy ship opens the Enemy Target Command Menu (Engage, Kite, Fire, Board, Surrender)!
@@ -80,8 +83,13 @@ func _move_click(event: InputEventMouseButton) -> void:
 					e_under = g._ship(str(h_cl.get("lead_id", "")))
 			if not dragged and not e_under.is_empty():
 				g.ship_menu_ops._open_enemy_target_menu(e_under, start_sc, event.global_position)
+				if g.tactical_map_draw_ops != null:
+					g.tactical_map_draw_ops.add_order_ripple(Vector2(e_under.get("pos", _screen_to_world(start_sc))), "target")
 			else:
-				g._issue_move_order(_screen_to_world(start_sc), dragged, drag.angle(), false)
+				var mv_world: Vector2 = _screen_to_world(start_sc)
+				g._issue_move_order(mv_world, dragged, drag.angle(), false)
+				if g.tactical_map_draw_ops != null:
+					g.tactical_map_draw_ops.add_order_ripple(mv_world, "move")
 	g._update_status()
 	g.queue_redraw()
 

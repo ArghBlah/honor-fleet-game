@@ -591,6 +591,13 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 			_add_vent_body(ship_pos, ship_vel + out_dir * vfx_rng.randf_range(0.18, 0.75) + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * 0.15, _v == 0)
 	add_warp_impulse(Vector2(ship.get("pos", Vector2.ZERO)), clampf(8.0 + float(hull_damage) * 0.35, 8.0, 26.0), 22.0, Color(1.0, 0.55, 0.25))
 	add_camera_trauma(clampf(0.08 + float(hull_damage) * 0.0045 + float(hits) * 0.015, 0.08, 0.36), Vector2(ship.get("pos", Vector2.ZERO)), 0.12)
+	if g != null and g.tactical_map_draw_ops != null and g.tactical_map_draw_ops.has_method("trigger_hull_shudder"):
+		var s_hit_dir: Vector2 = -Vector2.from_angle(float(ship.get("facing", 0.0)))
+		if side == "port":
+			s_hit_dir = Vector2.from_angle(float(ship.get("facing", 0.0)) + PI * 0.5)
+		elif side == "starboard":
+			s_hit_dir = Vector2.from_angle(float(ship.get("facing", 0.0)) - PI * 0.5)
+		g.tactical_map_draw_ops.trigger_hull_shudder(sid, s_hit_dir)
 
 
 func spawn_ship_breakup(ship: Dictionary, col: Color, exploded: bool) -> void:
@@ -674,16 +681,25 @@ func trigger_ship_explosion(ship: Dictionary, heft: float, is_reactor_breach: bo
 func add_camera_trauma(amount: float, world_pos: Vector2 = Vector2.INF, min_offscreen_scale: float = 0.15) -> void:
 	if breakup_vfx == null or amount <= 0.0:
 		return
+	if not GameSettingsType.screen_shake_enabled():
+		return
 	var scale_f: float = 1.0
+	var blast_dir := Vector2.ZERO
 	if world_pos.is_finite() and g != null and cam_px > 0.01:
 		var sp: Vector2 = cam_mid_screen + (world_pos - cam_mid_world) * cam_px
 		var vp_rect := Rect2(Vector2.ZERO, Vector2(g.size.x, cam_map_h))
+		var from_center: Vector2 = cam_mid_screen - sp
+		if from_center.length_squared() > 4.0:
+			blast_dir = from_center.normalized()
 		if not vp_rect.has_point(sp):
 			var near_p := Vector2(clampf(sp.x, 0.0, vp_rect.size.x), clampf(sp.y, 0.0, vp_rect.size.y))
 			var off_px: float = sp.distance_to(near_p)
 			var span: float = maxf(400.0, vp_rect.size.length() * 0.85)
 			scale_f = clampf(1.0 - (off_px / span) * 0.85, min_offscreen_scale, 1.0)
-	breakup_vfx.add_trauma(amount * scale_f)
+	if blast_dir != Vector2.ZERO:
+		breakup_vfx.add_directional_trauma(amount * scale_f, blast_dir)
+	else:
+		breakup_vfx.add_trauma(amount * scale_f)
 
 
 func get_camera_shake_offset() -> Vector2:
