@@ -46,6 +46,7 @@ var _drawer_pages: Dictionary = {}
 var _active_drawer: String = ""
 var _pause_auto_opened: bool = false
 var _drawer_tween: Tween = null
+var _last_drawer_layout_sig: String = ""
 
 
 func _init(host: Control) -> void:
@@ -1994,7 +1995,8 @@ func _layout_tactical_hud() -> void:
 		if g.roster_frame.position.y < 34.0 or g.roster_frame.position.y > maxf(38.0, view.y - 40.0):
 			g.roster_frame.position.y = 38.0
 	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
-		_position_orders_drawer()
+		_last_drawer_layout_sig = ""
+		_position_orders_drawer(true)
 	if g.intel_briefing_panel != null and g.intel_briefing_panel.visible:
 		_position_intel_briefing()
 
@@ -2360,8 +2362,8 @@ func open_orders_drawer(key: String) -> void:
 		g.options_frame.visible = false
 	g.orders_drawer_panel.visible = true
 	g.move_child(g.orders_drawer_panel, g.get_child_count() - 1)
-	_position_orders_drawer()
-	call_deferred("_position_orders_drawer")
+	_last_drawer_layout_sig = ""
+	_position_orders_drawer(true)
 	if DisplayServer.get_name() != "headless":
 		if _drawer_tween != null and _drawer_tween.is_valid():
 			_drawer_tween.kill()
@@ -2377,6 +2379,7 @@ func open_orders_drawer(key: String) -> void:
 
 func close_orders_drawer() -> void:
 	_active_drawer = ""
+	_last_drawer_layout_sig = ""
 	if _drawer_tween != null and _drawer_tween.is_valid():
 		_drawer_tween.kill()
 	if g.options_btn != null:
@@ -2387,12 +2390,23 @@ func close_orders_drawer() -> void:
 	_sync_order_tile_styles()
 
 
-func _position_orders_drawer() -> void:
+func _position_orders_drawer(force: bool = false) -> void:
 	if g.orders_drawer_panel == null or not g.orders_drawer_panel.visible:
 		return
 	var view: Vector2 = g.size
 	if view.x <= 0.0 or view.y <= 0.0:
 		view = g.get_viewport_rect().size
+	var card_x: float = g.card_frame.position.x if g.card_frame != null else (view.x - 354.0)
+	var card_bottom: float = (g.card_frame.position.y + g.card_frame.size.y) if g.card_frame != null else (view.y - _effective_bottom_bar_h(view, float(g._cmd_panel_h())) - 12.0)
+	var cm_inline_vis: bool = false
+	if g.countermissile_ops != null:
+		var cm_box: Variant = g.countermissile_ops.get("_cm_inline_box")
+		if cm_box is Control:
+			cm_inline_vis = (cm_box as Control).visible
+	var layout_sig: String = "%s|%dx%d|%d,%d|%d" % [_active_drawer, roundi(view.x), roundi(view.y), roundi(card_x), roundi(card_bottom), 1 if cm_inline_vis else 0]
+	if not force and layout_sig == _last_drawer_layout_sig:
+		return
+	_last_drawer_layout_sig = layout_sig
 	g.orders_drawer_panel.reset_size()
 	var min_sz: Vector2 = g.orders_drawer_panel.get_combined_minimum_size()
 	var max_w: float = maxf(380.0, minf(680.0, view.x - 376.0))
@@ -2402,8 +2416,6 @@ func _position_orders_drawer() -> void:
 	var actual_w: float = maxf(dsz.x, actual_min.x)
 	var actual_h: float = maxf(dsz.y, actual_min.y)
 	var cmd_h: float = _effective_bottom_bar_h(view, float(g._cmd_panel_h()))
-	var card_x: float = g.card_frame.position.x if g.card_frame != null else (view.x - 354.0)
-	var card_bottom: float = (g.card_frame.position.y + g.card_frame.size.y) if g.card_frame != null else (view.y - cmd_h - 12.0)
 	var px: float = maxf(10.0, card_x - actual_w - 14.0)
 	var py: float = clampf(card_bottom - actual_h, 44.0, maxf(44.0, view.y - cmd_h - actual_h - 12.0))
 	g.orders_drawer_panel.position = Vector2(px, py)
@@ -2450,7 +2462,7 @@ func refresh_orders_grid(incoming_count: int, is_cm_pause: bool) -> void:
 		b_tile.disabled = g.board_btn.disabled
 	_sync_order_tile_styles()
 	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
-		_position_orders_drawer()
+		_position_orders_drawer(false)
 
 
 # ---------- Post-Start Battle Intelligence & Briefing Dossier ----------

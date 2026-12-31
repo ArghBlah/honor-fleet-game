@@ -257,7 +257,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "401"
+const BUILD_LABEL := "402"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -896,6 +896,9 @@ func _on_export_debug_replay_requested() -> void:
 
 
 func _ready() -> void:
+	var root_vp: Viewport = get_viewport()
+	if root_vp != null:
+		root_vp.gui_embed_subwindows = true
 	engineering_ops = EngineeringOpsType.new(self)
 	boarding_ops = BoardingOpsType.new(self)
 	mutiny_ops = MutinyOpsType.new(self)
@@ -4279,6 +4282,9 @@ func _order_text(item: Dictionary) -> String:
 	return "#%d  T+%.1f  %s: %s" % [int(item.get("order_id", 0)), float(item["t"]), who, what]
 
 
+var _last_order_list_sig: String = ""
+
+
 func _refresh_order_list() -> void:
 	if order_list == null:
 		return
@@ -4298,6 +4304,20 @@ func _refresh_order_list() -> void:
 			var pi: Dictionary = pi_item
 			if not bool(pi.get("fired", false)):
 				pod_ignites.append(pi)
+	var sig_parts := PackedStringArray()
+	for item in sorted:
+		var it_d: Dictionary = item
+		sig_parts.append("Q%d:%.1f:%s" % [int(it_d.get("order_id", 0)), float(it_d["t"]), _order_text(it_d)])
+	for pr_item in pod_rolls:
+		var pr_s: Dictionary = pr_item
+		sig_parts.append("P%d:%.1f:%d:%d" % [int(pr_s.get("order_id", 0)), float(pr_s.get("roll_delay", 0.0)), int(pr_s.get("count", 0)), 1 if bool(pr_s.get("hold_fire", false)) else 0])
+	for pi_item in pod_ignites:
+		var pi_s: Dictionary = pi_item
+		sig_parts.append("I%d:%.1f:%d:%d:%s" % [int(pi_s.get("order_id", 0)), float(pi_s.get("ignite_delay", 0.0)), int(pi_s.get("pods", 0)), int(pi_s.get("missiles", 0)), str(pi_s.get("target_id", ""))])
+	var list_sig: String = "%s|%s|%s" % [str(replay_mode), str(state), ";".join(sig_parts)]
+	if list_sig == _last_order_list_sig:
+		return
+	_last_order_list_sig = list_sig
 	order_list.clear()
 	if sorted.is_empty() and pod_rolls.is_empty() and pod_ignites.is_empty():
 		order_list.add_item("No orders queued", 0)

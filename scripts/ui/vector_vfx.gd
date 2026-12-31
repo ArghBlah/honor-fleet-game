@@ -90,6 +90,9 @@ var cam_map_h := 600.0
 var visual_time := 0.0
 var _shake_time := 0.0
 var idle_redraw_accum := 0.0
+var _last_nebula_sig: String = ""
+var _last_vignette_size: Vector2 = Vector2.ZERO
+var _last_neon_sig: String = ""
 
 # Persistent hull damage & breakup state (reset each battle)
 var breaches_by_ship: Dictionary = {}   # ship_id -> Array of breach dicts
@@ -146,6 +149,9 @@ func reset() -> void:
 	impact_puffs = []
 	puff_cursor = 0
 	_shake_time = 0.0
+	_last_nebula_sig = ""
+	_last_vignette_size = Vector2.ZERO
+	_last_neon_sig = ""
 	if breakup_vfx != null:
 		breakup_vfx.reset()
 	if ship_sprite_layer != null:
@@ -179,6 +185,9 @@ func shutdown() -> void:
 	shockwave_mat = null
 	vignette_mat = null
 	nebula_mat = null
+	_last_nebula_sig = ""
+	_last_vignette_size = Vector2.ZERO
+	_last_neon_sig = ""
 	g = null
 
 
@@ -308,6 +317,7 @@ func set_bloom_enabled(on: bool) -> void:
 		ship_3d_layer.set_hdr_passthrough(on)
 	if world_env != null and world_env.environment != null:
 		world_env.environment.glow_enabled = on
+	_last_neon_sig = ""
 	if neon_canvas != null:
 		neon_canvas.queue_redraw()
 
@@ -329,14 +339,40 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 	if ship_3d_layer != null:
 		ship_3d_layer.visible = show_battle_vfx
 	if neon_canvas != null:
+		var was_neon_vis: bool = neon_canvas.visible
 		neon_canvas.visible = show_battle_vfx
 		if neon_canvas.visible:
-			neon_canvas.queue_redraw()
+			var cur_state_v: String = str(g.state)
+			var neon_sig: String = "%d,%d|%d,%d|%.2f|%.0f|%.3f|%.3f|%d|%d|%d|%d|%d|%d|%d|%s" % [
+				roundi(mid_world.x * 4.0),
+				roundi(mid_world.y * 4.0),
+				roundi(mid_screen.x * 2.0),
+				roundi(mid_screen.y * 2.0),
+				px,
+				map_h,
+				visual_time,
+				float(g.game_time),
+				1 if bloom_enabled else 0,
+				(g.beam_effects as Array).size(),
+				(g.laser_head_effects as Array).size(),
+				(g.explosion_effects as Array).size(),
+				embers.size(),
+				warp_waves.size(),
+				wreck_chunks.size(),
+				cur_state_v,
+			]
+			if cur_state_v == "exec" or not was_neon_vis or neon_sig != _last_neon_sig:
+				_last_neon_sig = neon_sig
+				neon_canvas.queue_redraw()
 	if vignette_canvas != null:
+		var was_vig_vis: bool = vignette_canvas.visible
 		vignette_canvas.visible = show_battle_vfx
 		if vignette_canvas.visible:
-			vignette_canvas.vp_size = g.size
-			vignette_canvas.queue_redraw()
+			var vp_sz_v: Vector2 = g.size
+			if not was_vig_vis or vp_sz_v != _last_vignette_size:
+				_last_vignette_size = vp_sz_v
+				vignette_canvas.vp_size = vp_sz_v
+				vignette_canvas.queue_redraw()
 	if nebula_canvas != null:
 		nebula_canvas.visible = show_battle_vfx
 	if label_overlay_canvas != null:
@@ -349,18 +385,42 @@ func sync_nebula_backdrop(vp_size: Vector2, spec: Dictionary, mid_world: Vector2
 	if nebula_canvas == null or nebula_mat == null:
 		return
 	var sz := Vector2(maxf(64.0, vp_size.x), maxf(64.0, vp_size.y))
+	var seed_f: float = float(absi(int(spec.get("seed", 1905))) % 10000)
+	var void_col: Color = spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
+	var neb_a: Color = spec.get("neb_col_a", Color(0.09, 0.22, 0.34, 1.0)) as Color
+	var neb_b: Color = spec.get("neb_col_b", Color(0.24, 0.16, 0.30, 1.0)) as Color
+	var neb_band: Color = spec.get("neb_col_band", Color(0.32, 0.28, 0.24, 1.0)) as Color
+	var neb_str: float = float(spec.get("neb_strength", 0.48))
+	var clamped_int: float = clampf(intensity, 0.45, 1.35)
+	var cam_off := Vector2(mid_world.x * 0.00055, mid_world.y * 0.00055)
+	var neb_sig: String = "%dx%d|%.0f|%.3f|%.3f|%.4f,%.4f|%.3f|%s|%s|%s|%s" % [
+		roundi(sz.x),
+		roundi(sz.y),
+		seed_f,
+		clamped_int,
+		sim_time,
+		cam_off.x,
+		cam_off.y,
+		neb_str,
+		void_col.to_html(false),
+		neb_a.to_html(false),
+		neb_b.to_html(false),
+		neb_band.to_html(false),
+	]
+	if nebula_canvas.visible and neb_sig == _last_nebula_sig:
+		return
+	_last_nebula_sig = neb_sig
 	nebula_canvas.vp_size = sz
 	nebula_canvas.visible = true
-	var seed_f: float = float(absi(int(spec.get("seed", 1905))) % 10000)
-	nebula_mat.set_shader_parameter("u_void_col", spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color)
-	nebula_mat.set_shader_parameter("u_neb_a", spec.get("neb_col_a", Color(0.09, 0.22, 0.34, 1.0)) as Color)
-	nebula_mat.set_shader_parameter("u_neb_b", spec.get("neb_col_b", Color(0.24, 0.16, 0.30, 1.0)) as Color)
-	nebula_mat.set_shader_parameter("u_neb_band", spec.get("neb_col_band", Color(0.32, 0.28, 0.24, 1.0)) as Color)
-	nebula_mat.set_shader_parameter("u_neb_strength", float(spec.get("neb_strength", 0.48)))
-	nebula_mat.set_shader_parameter("u_intensity", clampf(intensity, 0.45, 1.35))
+	nebula_mat.set_shader_parameter("u_void_col", void_col)
+	nebula_mat.set_shader_parameter("u_neb_a", neb_a)
+	nebula_mat.set_shader_parameter("u_neb_b", neb_b)
+	nebula_mat.set_shader_parameter("u_neb_band", neb_band)
+	nebula_mat.set_shader_parameter("u_neb_strength", neb_str)
+	nebula_mat.set_shader_parameter("u_intensity", clamped_int)
 	nebula_mat.set_shader_parameter("u_seed", seed_f)
 	nebula_mat.set_shader_parameter("u_sim_time", sim_time)
-	nebula_mat.set_shader_parameter("u_cam_offset", Vector2(mid_world.x * 0.00055, mid_world.y * 0.00055))
+	nebula_mat.set_shader_parameter("u_cam_offset", cam_off)
 	nebula_mat.set_shader_parameter("u_aspect", sz.x / sz.y)
 	nebula_mat.set_shader_parameter("u_vp_size", sz)
 	nebula_mat.set_shader_parameter("u_band_slope", clampf(sin(seed_f * 0.17) * 0.42, -0.45, 0.45))

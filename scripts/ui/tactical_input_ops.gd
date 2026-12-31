@@ -14,6 +14,7 @@ const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd
 const MutinyOpsType = preload("res://scripts/combat/mutiny_ops.gd")
 
 var g: Control
+var _last_hover_redraw_ms: int = 0
 func _init(host: Control) -> void:
 	g = host
 
@@ -180,9 +181,21 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		var moved_to: Vector2 = mm.position
-		if moved_to.distance_to(Vector2(g.map_hover)) > 2.0:
-			g.map_hover = moved_to
-			g.queue_redraw()
+		var is_interactive_drag: bool = str(g.drag_key) != "" or bool(g._both_cam_pan) or bool(g.move_pending) or bool(g.box_pending) or bool(g.fire_aiming) or bool(g.blind_aiming) or bool(g.probe_aiming) or bool(g.board_aiming) or bool(g.replay_dragging)
+		if is_interactive_drag:
+			if moved_to.distance_to(Vector2(g.map_hover)) > 2.0:
+				g.map_hover = moved_to
+				g.queue_redraw()
+		elif not bool(g._over_cmd_panel(moved_to)):
+			var now_ms: int = Time.get_ticks_msec()
+			if str(g.state) != "exec":
+				if moved_to.distance_to(Vector2(g.map_hover)) > 5.0 and (now_ms - _last_hover_redraw_ms) >= 50:
+					g.map_hover = moved_to
+					_last_hover_redraw_ms = now_ms
+					g.queue_redraw()
+			elif moved_to.distance_to(Vector2(g.map_hover)) > 2.0:
+				g.map_hover = moved_to
+				g.queue_redraw()
 		if str(g.drag_key) != "" and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			_drag_placed_ships(_screen_to_world(mm.position))
 			g.accept_event()

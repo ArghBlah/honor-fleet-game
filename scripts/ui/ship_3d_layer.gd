@@ -32,6 +32,9 @@ var _wreck_used_counts: Dictionary = {}   # model_path -> int active wreck chunk
 var _frame_total: int = 0
 var _sim_time: float = 0.0
 var _last_vp_size := Vector2i.ZERO
+var _cur_sig_parts: PackedStringArray = PackedStringArray()
+var _last_committed_sig: String = ""
+var _force_vp_update: bool = true
 
 const TRIM_ALBEDO_PATH := "res://assets/ship_models/shared/naval_trim_albedo.png"
 const TRIM_NORMAL_PATH := "res://assets/ship_models/shared/naval_trim_normal.png"
@@ -201,11 +204,13 @@ static func _msaa_enum_for_samples(samples: int) -> int:
 func set_msaa_level(samples: int) -> void:
 	if _sub_vp != null:
 		_sub_vp.msaa_3d = _msaa_enum_for_samples(samples)
+		_force_vp_update = true
 
 
 func set_hdr_passthrough(on: bool) -> void:
 	if _sub_vp != null:
 		_sub_vp.use_hdr_2d = on
+		_force_vp_update = true
 
 
 func _ensure_shared_vfx_resources() -> void:
@@ -558,6 +563,7 @@ func _load_prototype(model_path: String) -> Node3D:
 		if is_station:
 			_calibrate_station_materials(proto)
 	_proto_cache[model_path] = proto
+	_force_vp_update = true
 	return proto
 
 
@@ -851,6 +857,7 @@ func _sync_viewport_size(vp_size: Vector2) -> void:
 		_sub_vp.size = target
 		_camera.size = float(h)
 		_camera.position = Vector3(float(w) * 0.5, -float(h) * 0.5, 500.0)
+		_force_vp_update = true
 
 
 func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0, env_colors: Dictionary = {}) -> void:
@@ -859,6 +866,7 @@ func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0, en
 	_sync_viewport_size(vp_size)
 	_frame_total = 0
 	_sim_time = sim_time
+	_cur_sig_parts.clear()
 	for k in _used_counts.keys():
 		_used_counts[k] = 0
 	for wk in _wreck_used_counts.keys():
@@ -885,6 +893,8 @@ func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0, en
 			_sky_mat.sky_horizon_color = neb_b.lerp(sun_col, 0.25).darkened(0.20)
 			_sky_mat.ground_bottom_color = neb_a.darkened(0.78)
 			_sky_mat.ground_horizon_color = neb_b.darkened(0.55)
+			_force_vp_update = true
+	_cur_sig_parts.append("%dx%d|%.2f,%.2f|%.3f|%s" % [_last_vp_size.x, _last_vp_size.y, ld.x, ld.y, _sim_time, _last_sky_sig])
 
 
 func add_ship(
@@ -909,6 +919,20 @@ func add_ship(
 	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
 	node.basis = (yaw_b * roll_b).scaled(Vector3.ONE * draw_length_px)
 	_apply_tactical_vfx(node, hull_frac, hit_flash, vfx)
+	_cur_sig_parts.append("S:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d" % [
+		model_path.hash(),
+		roundi(screen_pos.x * 4.0),
+		roundi(screen_pos.y * 4.0),
+		roundi(facing * 100.0),
+		roundi(roll_deg * 20.0),
+		roundi(draw_length_px * 4.0),
+		roundi(hull_frac * 50.0),
+		roundi(hit_flash * 40.0),
+		roundi(float(vfx.get("wedge_frac", 0.0)) * 20.0),
+		roundi(float(vfx.get("thrust_frac", 0.0)) * 20.0),
+		(1 if bool(vfx.get("is_hostile", false)) else 0) | (2 if bool(vfx.get("coasting", false)) else 0) | (4 if bool(vfx.get("overthrust", false)) else 0) | (8 if bool(vfx.get("impeller_damaged", false)) else 0) | (16 if bool(vfx.get("is_dark", false)) else 0) | (32 if bool(vfx.get("is_station", false)) else 0),
+		roundi(float(vfx.get("dmg_seed", 0.0)) * 10.0),
+	])
 	_frame_total += 1
 	return true
 
@@ -932,6 +956,15 @@ func add_escape_pod(
 	var pitch_b := Basis(Vector3.UP, deg_to_rad(pitch_deg))
 	var roll_b := Basis(Vector3.RIGHT, PI * 0.5 + deg_to_rad(roll_deg))
 	node.basis = (yaw_b * pitch_b * roll_b).scaled(Vector3.ONE * draw_length_px)
+	_cur_sig_parts.append("P:%d:%d:%d:%d:%d:%d:%d" % [
+		model_path.hash(),
+		roundi(screen_pos.x * 4.0),
+		roundi(screen_pos.y * 4.0),
+		roundi(yaw * 100.0),
+		roundi(roll_deg * 10.0),
+		roundi(pitch_deg * 10.0),
+		roundi(draw_length_px * 4.0),
+	])
 	_frame_total += 1
 	return true
 
@@ -986,6 +1019,17 @@ func add_wreck_chunk(
 		smat.set_shader_parameter("sec_flash", clampf(sec_flash, 0.0, 1.0))
 		smat.set_shader_parameter("dmg_seed", dmg_seed)
 		smat.set_shader_parameter("sim_time", _sim_time)
+	_cur_sig_parts.append("W:%d:%d:%d:%d:%d:%d:%d:%d:%d" % [
+		model_path.hash(),
+		roundi(screen_pos.x * 4.0),
+		roundi(screen_pos.y * 4.0),
+		roundi(facing * 100.0),
+		roundi(roll_deg * 10.0),
+		roundi(pitch_deg * 10.0),
+		roundi(draw_length_px * 4.0),
+		roundi(seam_heat * 20.0),
+		roundi(sec_flash * 20.0),
+	])
 	_frame_total += 1
 	return true
 
@@ -1081,11 +1125,24 @@ func commit_frame() -> void:
 			(wpool[wi] as Node3D).visible = false
 	var has_ships: bool = _frame_total > 0 and visible
 	_display_sprite.visible = has_ships
-	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ONCE if has_ships else SubViewport.UPDATE_DISABLED
+	if has_ships:
+		var cur_sig: String = ";".join(_cur_sig_parts)
+		if _force_vp_update or cur_sig != _last_committed_sig:
+			_last_committed_sig = cur_sig
+			_force_vp_update = false
+			_sub_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		else:
+			_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	else:
+		_last_committed_sig = ""
+		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
 func clear_all() -> void:
 	_frame_total = 0
+	_cur_sig_parts.clear()
+	_last_committed_sig = ""
+	_force_vp_update = true
 	for k in _pools.keys():
 		var pool: Array = _pools[k] as Array
 		for item in pool:

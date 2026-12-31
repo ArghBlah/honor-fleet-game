@@ -211,6 +211,11 @@ var _pause_lpf_blend: float = 0.0
 var _explosion_duck: float = 0.0
 var _radio_duck: float = 0.0
 var _radio_voice_player: AudioStreamPlayer = null
+var _applied_lpf_on: bool = false
+var _applied_lpf_blend: float = -1.0
+var _applied_music_db: float = -999.0
+var _applied_wpn_db: float = -999.0
+var _applied_amb_db: float = -999.0
 
 
 static func priority_of(kind: String) -> int:
@@ -330,6 +335,11 @@ func _eff_chatter() -> float:
 
 func setup() -> void:
 	ensure_audio_buses()
+	_applied_lpf_on = false
+	_applied_lpf_blend = -1.0
+	_applied_music_db = -999.0
+	_applied_wpn_db = -999.0
+	_applied_amb_db = -999.0
 	sync_volumes_from_settings()
 	if g == null:
 		return
@@ -547,10 +557,13 @@ func step_mix(delta: float, is_paused: bool, in_battle: bool) -> void:
 	if absf(_pause_lpf_blend - target_pause) < 0.004:
 		_pause_lpf_blend = target_pause
 	var lpf_on: bool = _pause_lpf_blend > 0.01
-	_set_bus_lpf_state(BUS_MUSIC, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1250.0))
-	_set_bus_lpf_state(BUS_SFX_WEAPONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
-	_set_bus_lpf_state(BUS_SFX_EXPLOSIONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
-	_set_bus_lpf_state(BUS_AMBIENCE, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 850.0))
+	if _applied_lpf_blend < 0.0 or lpf_on != _applied_lpf_on or absf(_pause_lpf_blend - _applied_lpf_blend) >= 0.003:
+		_applied_lpf_on = lpf_on
+		_applied_lpf_blend = _pause_lpf_blend
+		_set_bus_lpf_state(BUS_MUSIC, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1250.0))
+		_set_bus_lpf_state(BUS_SFX_WEAPONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
+		_set_bus_lpf_state(BUS_SFX_EXPLOSIONS, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 1650.0))
+		_set_bus_lpf_state(BUS_AMBIENCE, lpf_on, compute_lpf_cutoff_hz(_pause_lpf_blend, 850.0))
 	# Dynamic ducking: capital explosions punch through the mix; active CIC radio ducks music & weapons.
 	_explosion_duck = maxf(0.0, _explosion_duck - delta * 0.72)
 	var radio_active: bool = (chatter_bg_player != null and chatter_bg_player.playing) or (_radio_voice_player != null and is_instance_valid(_radio_voice_player) and _radio_voice_player.playing)
@@ -560,17 +573,29 @@ func step_mix(delta: float, is_paused: bool, in_battle: bool) -> void:
 	var music_idx: int = AudioServer.get_bus_index(BUS_MUSIC)
 	if music_idx >= 0:
 		var music_duck_db: float = -(maxf(_explosion_duck * 5.0, _radio_duck * 3.5) + _pause_lpf_blend * 1.5)
-		AudioServer.set_bus_volume_db(music_idx, music_duck_db)
+		if absf(music_duck_db - _applied_music_db) >= 0.05:
+			_applied_music_db = music_duck_db
+			AudioServer.set_bus_volume_db(music_idx, music_duck_db)
 	var wpn_idx: int = AudioServer.get_bus_index(BUS_SFX_WEAPONS)
 	if wpn_idx >= 0:
 		var wpn_duck_db: float = -maxf(_explosion_duck * 3.0, _radio_duck * 2.5)
-		AudioServer.set_bus_volume_db(wpn_idx, wpn_duck_db)
+		if absf(wpn_duck_db - _applied_wpn_db) >= 0.05:
+			_applied_wpn_db = wpn_duck_db
+			AudioServer.set_bus_volume_db(wpn_idx, wpn_duck_db)
 	var amb_idx: int = AudioServer.get_bus_index(BUS_AMBIENCE)
 	if amb_idx >= 0:
-		AudioServer.set_bus_volume_db(amb_idx, -(_pause_lpf_blend * 3.0 + _radio_duck * 1.5))
+		var amb_duck_db: float = -(_pause_lpf_blend * 3.0 + _radio_duck * 1.5)
+		if absf(amb_duck_db - _applied_amb_db) >= 0.05:
+			_applied_amb_db = amb_duck_db
+			AudioServer.set_bus_volume_db(amb_idx, amb_duck_db)
 
 
 func stop_all() -> void:
+	_applied_lpf_on = false
+	_applied_lpf_blend = -1.0
+	_applied_music_db = -999.0
+	_applied_wpn_db = -999.0
+	_applied_amb_db = -999.0
 	if ambient_player != null and ambient_player.playing:
 		ambient_player.stop()
 	if chatter_bg_player != null and chatter_bg_player.playing:

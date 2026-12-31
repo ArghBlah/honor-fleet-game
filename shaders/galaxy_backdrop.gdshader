@@ -1,9 +1,9 @@
 shader_type canvas_item;
 render_mode unshaded, blend_mix;
 
-// Build 401 (Packet 08): Lightweight GPU barred-spiral galaxy & dark dust-lane backdrop
-// for the 4X Strategic Star Map. Peak luminance stays disciplined (<= 0.36) so star nodes,
-// empire borders, hyper-lanes, and fleet badges remain razor-sharp.
+// Build 402: Soft, widely diffused GPU spiral galaxy & dark dust-lane wash
+// for the 4X Strategic Star Map. Peak luminance stays subtle (<= 0.16 linear)
+// so star nodes, empire borders, hyper-lanes, and fleet badges own the foreground.
 
 uniform vec2 u_vp_size = vec2(1920.0, 1080.0);
 uniform vec2 u_cam_offset = vec2(0.0, 0.0);
@@ -64,37 +64,38 @@ void fragment() {
 	float r = length(gp);
 	float ang = atan(gp.y, gp.x);
 
-	// 2-arm logarithmic spiral + gentle organic warp
+	// 2-arm logarithmic spiral + gentle organic warp (widened & softened)
 	float warp = fbm4(gp * 2.2 + vec2(u_anim_t * 0.0018, -u_anim_t * 0.0011));
 	float spiral_phase = ang * 2.0 - log(r + 0.14) * 3.1 + (warp - 0.5) * 1.75;
-	float arms = pow(max(0.0, 0.5 + 0.5 * cos(spiral_phase)), 2.2);
-	float arm_env = exp(-r * r * 2.45) * smoothstep(0.08, 0.34, r);
+	float arms = pow(max(0.0, 0.5 + 0.5 * cos(spiral_phase)), 1.35);
+	float arm_env = exp(-r * r * 1.25) * smoothstep(0.04, 0.42, r);
 
-	// Galactic bulge / warm central core
-	float core = exp(-r * r * 11.5);
-	float mid_disc = exp(-r * r * 3.2);
+	// Broad, softly diffused galactic glow (no bright central spotlight)
+	float core = exp(-r * r * 2.1);
+	float mid_disc = exp(-r * r * 1.55);
 
-	// Outer nebula & dark cosmic dust-absorption lanes
+	// Outer nebula & subtle cosmic dust-absorption wisps
 	float neb_n = fbm4(gp * 3.1 + vec2(4.3, 1.9) + warp * 0.85);
 	float dust_n = fbm4(gp * 4.8 + vec2(9.1, 3.4) - warp * 0.65);
 	float dust_lane = smoothstep(0.47, 0.76, dust_n) * (arms * 0.72 + mid_disc * 0.35);
+	float diffused_arms = arms * mix(0.45, 1.0, neb_n);
 
 	vec3 void_c = u_bg_col.rgb;
 	vec3 arm_teal = mix(vec3(0.045, 0.145, 0.220), vec3(0.055, 0.210, 0.255), u_frontier_mix);
 	vec3 arm_indigo = mix(vec3(0.095, 0.088, 0.175), vec3(0.115, 0.105, 0.205), u_frontier_mix);
-	vec3 core_warm = vec3(0.26, 0.20, 0.14);
+	vec3 core_warm = vec3(0.085, 0.072, 0.058);
 
 	vec3 col = void_c;
-	col += arm_teal * (arm_env * arms * 0.92 + mid_disc * smoothstep(0.32, 0.82, neb_n) * 0.34);
-	col += arm_indigo * smoothstep(0.38, 0.88, neb_n) * exp(-r * r * 1.35) * 0.58;
-	col += core_warm * core * (0.68 + 0.32 * neb_n);
+	col += arm_teal * (arm_env * diffused_arms * 0.42 + mid_disc * smoothstep(0.28, 0.85, neb_n) * 0.18);
+	col += arm_indigo * smoothstep(0.32, 0.90, neb_n) * exp(-r * r * 0.95) * 0.34;
+	col += core_warm * core * (0.60 + 0.40 * neb_n);
 
-	// Carve dark dust absorption lanes along inner spiral edges
-	col *= (1.0 - dust_lane * 0.56);
+	// Soften dust lane carving so dark rifts read as gentle atmosphere
+	col *= (1.0 - dust_lane * 0.36);
 
-	// Subtle outer radial vignette & dive fade
+	// Subtle outer radial vignette & dive fade (capped <= 0.16 linear)
 	float vig = 1.0 - smoothstep(0.55, 1.18, length(p));
 	col *= mix(0.62, 1.0, vig);
-	col = mix(void_c, min(col, vec3(0.36)), clamp(u_dive_fade, 0.0, 1.0));
+	col = mix(void_c, min(col, vec3(0.16)), clamp(u_dive_fade, 0.0, 1.0));
 	COLOR = vec4(col, 1.0);
 }
