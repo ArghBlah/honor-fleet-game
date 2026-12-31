@@ -5,6 +5,23 @@ extends RefCounted
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+
+# Build 407 (Packet 10): Waypoint arrival trigger actions.
+const WAYPOINT_ACTIONS := ["none", "broadside_coast", "go_silent", "roll_wedge", "drop_cold_pods"]
+const WAYPOINT_ACTION_BADGES := {
+	"broadside_coast": "BRDSD+COAST",
+	"go_silent": "SILENT",
+	"roll_wedge": "ROLL WEDGE",
+	"drop_cold_pods": "COLD PODS",
+}
+const WAYPOINT_ACTION_LABELS := {
+	"none": "Clear Arrival Action",
+	"broadside_coast": "Broadside & Coast",
+	"go_silent": "Go Silent",
+	"roll_wedge": "Roll Wedge",
+	"drop_cold_pods": "Drop Cold Pods",
+}
 
 var g: Control
 
@@ -319,7 +336,86 @@ func _clear_move_route(hd: Dictionary) -> void:
 	hd.erase("dest")
 	hd.erase("dest_has_facing")
 	hd.erase("dest_facing")
+	hd.erase("dest_action")
 	hd.erase("waypoints")
+
+
+static func waypoint_action_badge(action: String) -> String:
+	return str(WAYPOINT_ACTION_BADGES.get(action, ""))
+
+
+func move_waypoint_pos(helm: Dictionary, wp_idx: int, new_world: Vector2) -> void:
+	if helm.is_empty():
+		return
+	if wp_idx < 0:
+		if helm.has("dest"):
+			helm["dest"] = new_world
+			helm.erase("move_arrived")
+	else:
+		var wps: Array = helm.get("waypoints", [])
+		if wp_idx >= 0 and wp_idx < wps.size():
+			var wpd: Dictionary = wps[wp_idx] as Dictionary
+			wpd["pos"] = new_world
+			wps[wp_idx] = wpd
+			helm["waypoints"] = wps
+
+
+func set_waypoint_action(helm: Dictionary, wp_idx: int, action: String) -> void:
+	if helm.is_empty():
+		return
+	var act: String = action if action in WAYPOINT_ACTIONS else "none"
+	if wp_idx < 0:
+		if act == "none":
+			helm.erase("dest_action")
+		else:
+			helm["dest_action"] = act
+	else:
+		var wps: Array = helm.get("waypoints", [])
+		if wp_idx >= 0 and wp_idx < wps.size():
+			var wpd: Dictionary = wps[wp_idx] as Dictionary
+			if act == "none":
+				wpd.erase("action")
+			else:
+				wpd["action"] = act
+			wps[wp_idx] = wpd
+			helm["waypoints"] = wps
+	var hname: String = str(helm.get("name", "Formation"))
+	var wp_tag: String = "WP1" if wp_idx < 0 else ("WP%d" % (wp_idx + 2))
+	if act == "none":
+		g._log("Cleared arrival trigger on %s (%s)." % [hname, wp_tag])
+	else:
+		g._log("[color=#80f5d8]%s (%s) arrival trigger set: %s.[/color]" % [hname, wp_tag, str(WAYPOINT_ACTION_LABELS.get(act, act))])
+
+
+func remove_waypoint_at(helm: Dictionary, wp_idx: int) -> void:
+	if helm.is_empty():
+		return
+	var wps: Array = helm.get("waypoints", [])
+	if wp_idx < 0:
+		if not wps.is_empty():
+			var nxt: Dictionary = wps.pop_front() as Dictionary
+			helm["dest"] = Vector2(nxt["pos"])
+			helm["dest_has_facing"] = bool(nxt.get("has_facing", false))
+			helm["dest_facing"] = float(nxt.get("facing", 0.0))
+			var nact: String = str(nxt.get("action", ""))
+			if nact != "" and nact != "none":
+				helm["dest_action"] = nact
+			else:
+				helm.erase("dest_action")
+			if wps.is_empty():
+				helm.erase("waypoints")
+			else:
+				helm["waypoints"] = wps
+		else:
+			_clear_move_route(helm)
+			helm["plan_thrust"] = 0.0
+	elif wp_idx >= 0 and wp_idx < wps.size():
+		wps.remove_at(wp_idx)
+		if wps.is_empty():
+			helm.erase("waypoints")
+		else:
+			helm["waypoints"] = wps
+	g._log("Removed waypoint for %s." % str(helm.get("name", "Formation")))
 
 
 func _helm_route_tail(hd: Dictionary) -> Vector2:
@@ -398,6 +494,7 @@ func _issue_move_order(dest: Vector2, has_facing: bool, facing: float, append_wa
 		hd["dest_facing"] = facing
 		hd["coast"] = false
 		hd.erase("move_arrived")
+		hd.erase("dest_action")
 		hd.erase("waypoints")
 		names.append(str(hd["name"]))
 		farthest = maxf(farthest, Vector2(hd["pos"]).distance_to(spot))
@@ -469,27 +566,40 @@ func _steer_to_destination(h: Dictionary, live: bool) -> void:
 	h["coast"] = false
 	var wps: Array = h.get("waypoints", [])
 	var has_next_wp: bool = not wps.is_empty()
-	# Build 261: pass smoothly through intermediate waypoints without braking to a full stop.
+	# Build 261/407: pass smoothly through intermediate waypoints and fire any bound arrival trigger.
 	if has_next_wp and d <= float(g.WAYPOINT_PASS_RADIUS):
+		var passed_action: String = str(h.get("dest_action", ""))
 		var next_wp: Dictionary = wps.pop_front()
 		h["dest"] = Vector2(next_wp["pos"])
 		h["dest_has_facing"] = bool(next_wp.get("has_facing", false))
 		h["dest_facing"] = float(next_wp.get("facing", 0.0))
+		var next_act: String = str(next_wp.get("action", ""))
+		if next_act != "" and next_act != "none":
+			h["dest_action"] = next_act
+		else:
+			h.erase("dest_action")
 		if wps.is_empty():
 			h.erase("waypoints")
 		else:
 			h["waypoints"] = wps
 		if live:
 			g._log("[color=#8fffa0]%s passed waypoint — turning onto next leg (%d leg%s remaining).[/color]" % [h.get("name", "ship"), wps.size() + 1, "s" if wps.size() > 0 else ""])
+			if passed_action != "" and passed_action != "none":
+				_execute_waypoint_action(h, passed_action)
 		to_dest = Vector2(h["dest"]) - Vector2(h["pos"])
 		d = to_dest.length()
 		has_next_wp = not wps.is_empty()
 	if not has_next_wp and d < float(g.MOVE_ARRIVE):
-		# Final destination reached: cut throttle, align arrival heading, finish once stopped.
+		# Final destination reached: cut throttle, align arrival heading, trigger arrival action once.
 		h["plan_thrust"] = 0.0
 		if bool(h.get("dest_has_facing", false)):
 			h["plan_facing"] = float(h["dest_facing"])
-		if speed < float(g.MOVE_STOPPED):
+		if live and not bool(h.get("move_arrived", false)):
+			h["move_arrived"] = true
+			var final_action: String = str(h.get("dest_action", ""))
+			if final_action != "" and final_action != "none":
+				_execute_waypoint_action(h, final_action)
+		if speed < float(g.MOVE_STOPPED) or bool(h.get("coast", false)):
 			_clear_move_route(h)
 			if live:
 				g._log("[color=#8fffa0]%s has reached its move point.[/color]" % h.get("name", "ship"))
@@ -516,6 +626,86 @@ func _steer_to_destination(h: Dictionary, live: bool) -> void:
 		h["plan_thrust"] = clampf(speed * maxf(0.0, cos(off_course)) / top, 0.0, 1.0)
 	else:
 		h["plan_thrust"] = clampf(closing / top, 0.0, 1.0)
+
+
+func _execute_waypoint_action(h: Dictionary, action: String) -> void:
+	var ships: Array = []
+	var forms: Dictionary = g.formations
+	var matched_form: bool = false
+	for fid in forms.keys():
+		var form_d: Dictionary = forms[fid]
+		if form_d.get("anchor", null) == h:
+			matched_form = true
+			for s_item in (g.friendlies as Array):
+				var sd: Dictionary = s_item
+				if bool(sd.get("alive", false)) and int(sd.get("formation_id", 0)) == int(fid):
+					ships.append(sd)
+			break
+	if not matched_form and bool(h.get("alive", false)):
+		ships.append(h)
+	if ships.is_empty():
+		return
+	var names: PackedStringArray = PackedStringArray()
+	match action:
+		"broadside_coast":
+			h["coast"] = true
+			h["plan_thrust"] = 0.0
+			for sh_i in ships:
+				var sh: Dictionary = sh_i
+				sh["coast"] = true
+				sh["plan_thrust"] = 0.0
+				var tgt: Dictionary = g._target_of(sh)
+				if tgt.is_empty():
+					tgt = g._nearest_enemy(sh, true, false)
+				if not tgt.is_empty():
+					var to_e: float = (Vector2(tgt["pos"]) - Vector2(sh["pos"])).angle()
+					var cur_f: float = float(sh.get("facing", 0.0))
+					var p_opt: float = wrapf(to_e + PI * 0.5, -PI, PI)
+					var s_opt: float = wrapf(to_e - PI * 0.5, -PI, PI)
+					var best_f: float = p_opt if absf(wrapf(p_opt - cur_f, -PI, PI)) <= absf(wrapf(s_opt - cur_f, -PI, PI)) else s_opt
+					sh["plan_facing"] = best_f
+					if matched_form:
+						h["plan_facing"] = best_f
+				names.append(str(sh.get("name", "ship")))
+			g._log("[color=#80f5d8]Waypoint trigger (Broadside & Coast): %s.[/color]" % ", ".join(names))
+		"go_silent":
+			for sh_i in ships:
+				var sh: Dictionary = sh_i
+				if not SilentRunningType.is_silent(sh):
+					if SilentRunningType.go_silent(sh):
+						names.append(str(sh.get("name", "ship")))
+			if not names.is_empty():
+				g._log("[color=#b090ff]Waypoint trigger (Go Silent): %s running silent.[/color]" % ", ".join(names))
+		"roll_wedge":
+			for sh_i in ships:
+				var sh: Dictionary = sh_i
+				var tgt: Dictionary = g._target_of(sh)
+				if tgt.is_empty():
+					tgt = g._nearest_enemy(sh, true, false)
+				var side: String = "port"
+				if not tgt.is_empty():
+					var rel: float = wrapf((Vector2(tgt["pos"]) - Vector2(sh["pos"])).angle() - float(sh.get("facing", 0.0)), -PI, PI)
+					side = "starboard" if rel >= 0.0 else "port"
+				elif str(sh.get("wedge_target", "")) == "port":
+					side = "starboard"
+				g._order_wedge(sh, side)
+				names.append(str(sh.get("name", "ship")))
+			if not names.is_empty():
+				g._log("[color=#80d8ff]Waypoint trigger (Roll Wedge): %s.[/color]" % ", ".join(names))
+		"drop_cold_pods":
+			var rolled_total: int = 0
+			for sh_i in ships:
+				var sh: Dictionary = sh_i
+				if bool(sh.get("pod_layer", false)) and g.pod_ops != null and int(sh.get("pods_left", 0)) > 0:
+					var rate: int = maxi(1, int(g.pod_ops.effective_roll_rate(sh)))
+					var cnt: int = mini(rate, int(sh.get("pods_left", 0)))
+					var mtype: String = str(g._selected_missile_type())
+					var rolled: int = int(g.pod_ops.roll_pods_now(sh, {}, cnt, mtype, 0.0, 0, true))
+					if rolled > 0:
+						rolled_total += rolled
+						names.append(str(sh.get("name", "ship")))
+			if rolled_total > 0:
+				g._log("[color=#ffe070]Waypoint trigger (Drop Cold Pods): %s deployed %d cold pod%s.[/color]" % [", ".join(names), rolled_total, "" if rolled_total == 1 else "s"])
 
 
 # Your helms with a move order, as [helm, formation id or 0].

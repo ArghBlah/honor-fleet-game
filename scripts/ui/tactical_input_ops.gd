@@ -12,11 +12,88 @@ const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const GlossaryOverlayType = preload("res://scripts/ui/glossary_overlay.gd")
 const SaveBrowserOverlayType = preload("res://scripts/ui/save_browser_overlay.gd")
 const MutinyOpsType = preload("res://scripts/combat/mutiny_ops.gd")
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 
 var g: Control
 var _last_hover_redraw_ms: int = 0
+var _wp_drag: Dictionary = {}
+var _wp_menu: PopupMenu
+var _wp_menu_target: Dictionary = {}
 func _init(host: Control) -> void:
 	g = host
+
+
+func _waypoint_at(screen_pos: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d: float = 15.0
+	var mid_w: Vector2 = Vector2(g.last_mid)
+	var mid_s: Vector2 = Vector2(g.last_mid_screen)
+	var px: float = maxf(0.0001, float(g.last_px))
+	for entry_m in (g._friendly_move_orders() as Array):
+		var m_arr: Array = entry_m
+		var h: Dictionary = m_arr[0]
+		var fid: int = int(m_arr[1])
+		if h.has("dest"):
+			var d_sc: Vector2 = mid_s + (Vector2(h["dest"]) - mid_w) * px
+			var dist_d: float = d_sc.distance_to(screen_pos)
+			if dist_d < best_d:
+				best_d = dist_d
+				best = {"helm": h, "fid": fid, "wp_idx": -1}
+		var wps: Array = h.get("waypoints", [])
+		for i in range(wps.size()):
+			var wpd: Dictionary = wps[i] as Dictionary
+			var w_sc: Vector2 = mid_s + (Vector2(wpd["pos"]) - mid_w) * px
+			var dist_w: float = w_sc.distance_to(screen_pos)
+			if dist_w < best_d:
+				best_d = dist_w
+				best = {"helm": h, "fid": fid, "wp_idx": i}
+	return best
+
+
+func _open_waypoint_action_menu(hit: Dictionary, global_pos: Vector2) -> void:
+	_wp_menu_target = hit
+	if _wp_menu == null:
+		_wp_menu = PopupMenu.new()
+		_wp_menu.id_pressed.connect(_on_waypoint_menu_selected)
+		g.add_child(_wp_menu)
+	_wp_menu.clear()
+	var h: Dictionary = hit["helm"] as Dictionary
+	var wp_idx: int = int(hit.get("wp_idx", -1))
+	var cur_act: String = str(h.get("dest_action", "none")) if wp_idx < 0 else str(((h.get("waypoints", []) as Array)[wp_idx] as Dictionary).get("action", "none"))
+	var items: Array = [
+		[0, "Clear Arrival Action", "none"],
+		[1, "Broadside & Coast", "broadside_coast"],
+		[2, "Go Silent", "go_silent"],
+		[3, "Roll Wedge", "roll_wedge"],
+		[4, "Drop Cold Pods", "drop_cold_pods"],
+	]
+	for it in items:
+		var row: Array = it
+		var iid: int = int(row[0])
+		var lbl: String = str(row[1])
+		var aid: String = str(row[2])
+		_wp_menu.add_radio_check_item(lbl, iid)
+		_wp_menu.set_item_checked(_wp_menu.get_item_index(iid), cur_act == aid)
+	_wp_menu.add_separator()
+	_wp_menu.add_item("Remove Waypoint", 99)
+	_wp_menu.position = Vector2i(int(global_pos.x), int(global_pos.y))
+	_wp_menu.popup()
+
+
+func _on_waypoint_menu_selected(id: int) -> void:
+	if _wp_menu_target.is_empty():
+		return
+	var h: Dictionary = _wp_menu_target["helm"] as Dictionary
+	var wp_idx: int = int(_wp_menu_target.get("wp_idx", -1))
+	if id == 99:
+		g.formation_ops.remove_waypoint_at(h, wp_idx)
+	else:
+		var map_acts: Array = ["none", "broadside_coast", "go_silent", "roll_wedge", "drop_cold_pods"]
+		if id >= 0 and id < map_acts.size():
+			g.formation_ops.set_waypoint_action(h, wp_idx, str(map_acts[id]))
+	_wp_menu_target = {}
+	g._update_status()
+	g.queue_redraw()
 
 
 func _move_click(event: InputEventMouseButton) -> void:
@@ -67,6 +144,12 @@ func _move_click(event: InputEventMouseButton) -> void:
 		if g.tactical_map_draw_ops != null:
 			g.tactical_map_draw_ops.add_order_ripple(wp_world, "waypoint")
 	else:
+		# Build 407 (Packet 10): Plain right-click on an existing waypoint node binds an arrival trigger.
+		if not dragged:
+			var wp_hit: Dictionary = _waypoint_at(start_sc)
+			if not wp_hit.is_empty():
+				_open_waypoint_action_menu(wp_hit, event.global_position)
+				return
 		# Build 77/115: a plain right-click on your own ship opens the Ship Menu; a plain right-click on
 		# a detected (or struck/boardable) enemy ship opens the Enemy Target Command Menu (Engage, Kite, Fire, Board, Surrender)!
 		var f_under: String = _friendly_at(start_sc)
@@ -181,7 +264,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		var moved_to: Vector2 = mm.position
-		var is_interactive_drag: bool = str(g.drag_key) != "" or bool(g._both_cam_pan) or bool(g.move_pending) or bool(g.box_pending) or bool(g.fire_aiming) or bool(g.blind_aiming) or bool(g.probe_aiming) or bool(g.board_aiming) or bool(g.replay_dragging)
+		var is_interactive_drag: bool = (not _wp_drag.is_empty()) or str(g.drag_key) != "" or bool(g._both_cam_pan) or bool(g.move_pending) or bool(g.box_pending) or bool(g.fire_aiming) or bool(g.blind_aiming) or bool(g.probe_aiming) or bool(g.board_aiming) or bool(g.replay_dragging)
 		if is_interactive_drag:
 			if moved_to.distance_to(Vector2(g.map_hover)) > 2.0:
 				g.map_hover = moved_to
@@ -196,6 +279,11 @@ func _gui_input(event: InputEvent) -> void:
 			elif moved_to.distance_to(Vector2(g.map_hover)) > 2.0:
 				g.map_hover = moved_to
 				g.queue_redraw()
+		if not _wp_drag.is_empty() and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			g.formation_ops.move_waypoint_pos(_wp_drag["helm"] as Dictionary, int(_wp_drag.get("wp_idx", -1)), _screen_to_world(mm.position))
+			g.queue_redraw()
+			g.accept_event()
+			return
 		if str(g.drag_key) != "" and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			_drag_placed_ships(_screen_to_world(mm.position))
 			g.accept_event()
@@ -285,6 +373,12 @@ func _gui_input(event: InputEvent) -> void:
 		_move_click(mb)
 		g.accept_event()
 		return
+	if not mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not _wp_drag.is_empty():
+		_wp_drag = {}
+		g._update_status()
+		g.queue_redraw()
+		g.accept_event()
+		return
 	if not mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and str(g.drag_key) != "":
 		g.drag_key = ""
 		g.accept_event()
@@ -360,6 +454,11 @@ func _gui_input(event: InputEvent) -> void:
 			g.box_press_double = bool(mb.double_click)
 		return
 	if cur_state == "plan" and not bool(g._over_cmd_panel(mb.position)):
+		var wp_drag_hit: Dictionary = _waypoint_at(mb.position)
+		if not wp_drag_hit.is_empty():
+			_wp_drag = wp_drag_hit
+			g.accept_event()
+			return
 		g.box_pending = true
 		g.box_active = false
 		g.box_start = mb.position
@@ -883,8 +982,8 @@ func _input(event: InputEvent) -> void:
 				g._stop_approach("Space pressed", cur_state == "exec")
 			elif cur_state == "plan":
 				g._on_commit()
-			elif cur_state == "exec" and GameSettingsType.is_continuous_mode():
-				g._enter_continuous_plan_pause("Manual pause")
+			elif cur_state == "exec":
+				g._on_commit_or_pause()
 			elif cur_state == "pause":
 				g._on_resume()
 		g.get_viewport().set_input_as_handled()
@@ -894,6 +993,78 @@ func _input(event: InputEvent) -> void:
 			g._on_launch()
 		g.get_viewport().set_input_as_handled()
 		return
+	# Build 407 (Packet 10): 12 core remappable tactical combat hotkeys.
+	if kev.pressed and not kev.echo and not bool(g.replay_mode):
+		if GameSettingsType.hotkey_matches(kev, "broadside"):
+			if cur_state == "plan":
+				g._on_broadside()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "swap_broadside"):
+			if cur_state == "plan":
+				g._on_swap_broadside()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "wedge_port") or GameSettingsType.hotkey_matches(kev, "wedge_stbd") or GameSettingsType.hotkey_matches(kev, "wedge_level"):
+			if cur_state == "plan" or cur_state == "pause":
+				var w_side: String = "port" if GameSettingsType.hotkey_matches(kev, "wedge_port") else ("starboard" if GameSettingsType.hotkey_matches(kev, "wedge_stbd") else "")
+				for sh_w in (g._posture_ships() as Array):
+					var shd: Dictionary = sh_w as Dictionary
+					if not shd.is_empty() and bool(shd.get("alive", false)):
+						g._order_wedge(shd, w_side)
+				g._update_status()
+				g.queue_redraw()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "toggle_coast"):
+			if cur_state == "plan":
+				g._on_toggle_coast()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "toggle_silent"):
+			if cur_state == "plan":
+				g._on_silent_pressed()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "cycle_ew_mode"):
+			if cur_state == "plan" or cur_state == "pause":
+				var act_ew: Dictionary = g._active_friendly()
+				if not act_ew.is_empty() and bool(act_ew.get("alive", false)):
+					var cur_ew: String = DefenseResolverType.ew_mode(act_ew)
+					var ew_modes: Array = DefenseResolverType.EW_MODES
+					var ew_i: int = ew_modes.find(cur_ew)
+					var nxt_ew: String = str(ew_modes[(ew_i + 1) % ew_modes.size()])
+					g.sensor_contact_ops._set_ew_mode(nxt_ew)
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "pod_roll_ignite"):
+			var sel_p: Array = g._selected_friendly_keys()
+			var staged_p: Dictionary = g.pod_ops.staged_pod_summary("friendly", sel_p) if g.pod_ops != null else {}
+			var has_staged: bool = int(staged_p.get("fleet_pods", 0)) > 0
+			if (cur_state == "pause" or cur_state == "exec" or kev.shift_pressed) and has_staged:
+				g._on_ignite_pods_pressed()
+			elif cur_state == "plan":
+				var af_p: Dictionary = g._active_friendly()
+				var can_roll: bool = not af_p.is_empty() and bool(af_p.get("pod_layer", false)) and int(af_p.get("pods_left", 0)) > 0
+				if can_roll:
+					g._on_roll_pods_pressed()
+				elif has_staged:
+					g._on_ignite_pods_pressed()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "undo_waypoint"):
+			if cur_state == "plan" and g.formation_ops != null:
+				g.formation_ops._undo_last_waypoint()
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "prev_ship"):
+			g._cycle_friendly_ship(-1)
+			g.get_viewport().set_input_as_handled()
+			return
+		if GameSettingsType.hotkey_matches(kev, "next_ship"):
+			g._cycle_friendly_ship(1)
+			g.get_viewport().set_input_as_handled()
+			return
 	if kev.pressed and not kev.echo and GameSettingsType.hotkey_matches(kev, "next_incoming"):
 		g._select_next()
 		g.get_viewport().set_input_as_handled()

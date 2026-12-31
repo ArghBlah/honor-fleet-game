@@ -94,6 +94,8 @@ static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
 static var _auto_pause: Dictionary = {}
 static var _tactical_flow_mode := DEFAULT_TACTICAL_FLOW_MODE
+const DEFAULT_COMPACT_HUD := false
+static var _compact_hud := DEFAULT_COMPACT_HUD
 const DEFAULT_SHOW_ZOOM_METER := true
 const DEFAULT_MUSIC_STINGERS_ENABLED := true
 const DEFAULT_WINDOW_MODE := "windowed"
@@ -149,6 +151,7 @@ static func load_settings() -> void:
 	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	_auto_pause = DEFAULT_AUTO_PAUSE.duplicate()
 	_tactical_flow_mode = DEFAULT_TACTICAL_FLOW_MODE
+	_compact_hud = DEFAULT_COMPACT_HUD
 	_oni_dossier_banner_enabled = true
 	_ship_cad_enabled = DEFAULT_SHIP_CAD
 	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
@@ -216,6 +219,8 @@ static func load_settings() -> void:
 	_auto_pause = _sanitize_auto_pause(d.get("auto_pause", {}))
 	var raw_tfm: String = str(d.get("tactical_flow_mode", DEFAULT_TACTICAL_FLOW_MODE)).strip_edges().to_lower()
 	_tactical_flow_mode = raw_tfm if raw_tfm in VALID_TACTICAL_FLOW_MODES else DEFAULT_TACTICAL_FLOW_MODE
+	var raw_ch = d.get("compact_hud", DEFAULT_COMPACT_HUD)
+	_compact_hud = bool(raw_ch) if typeof(raw_ch) == TYPE_BOOL else DEFAULT_COMPACT_HUD
 	var raw_oni_b = d.get("oni_dossier_banner_enabled", true)
 	_oni_dossier_banner_enabled = bool(raw_oni_b) if typeof(raw_oni_b) == TYPE_BOOL else true
 	var raw_cad = d.get("ship_cad_enabled", DEFAULT_SHIP_CAD)
@@ -295,6 +300,7 @@ static func save_settings() -> bool:
 		"dispatch_filters": _dispatch_filters,
 		"auto_pause": _auto_pause,
 		"tactical_flow_mode": _tactical_flow_mode,
+		"compact_hud": _compact_hud,
 		"oni_dossier_banner_enabled": _oni_dossier_banner_enabled,
 		"ship_cad_enabled": _ship_cad_enabled,
 		"ship_render_mode": _ship_render_mode,
@@ -777,6 +783,21 @@ static func set_tactical_flow_mode(mode: String, persist: bool = true) -> String
 	if persist:
 		save_settings()
 	return _tactical_flow_mode
+
+
+static func is_compact_hud() -> bool:
+	if not _loaded:
+		load_settings()
+	return _compact_hud
+
+
+static func set_compact_hud(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_compact_hud = enabled
+	if persist:
+		save_settings()
+	return _compact_hud
 
 
 static func show_zoom_meter() -> bool:

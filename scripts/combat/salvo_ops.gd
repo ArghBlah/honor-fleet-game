@@ -806,6 +806,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		if (mag_left == 0 or float(mag_left) / float(mag_max) <= 0.15) and not bool(g.chatter_ammo_warned.get(sid_ammo, false)):
 			g.chatter_ammo_warned[sid_ammo] = true
 			g._chatter_emit("ammo_low", shooter, {"count": mag_left})
+			g._push_tactical_alert("ammo_low", "AMMO LOW: %s (%d)" % [g._shown_name(shooter), mag_left], Vector2(shooter.get("pos", Vector2.ZERO)), sid_ammo)
 			g._trigger_auto_pause("friendly_ammo_low", "ammo low: %s (%d left)" % [g._shown_name(shooter), mag_left])
 	if g._is_hostile(shooter) and g.state == "exec":
 		if g._detected(salvo):
@@ -1066,6 +1067,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 			g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.8 + float(result["hull_damage"]) * 0.018, 0.8, 1.35))
 			g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 1.0)
 		if not g._is_hostile(target) and bool(target.get("alive", false)):
+			g._push_tactical_alert("hull_hit", "HULL HIT: %s (-%d)" % [g._shown_name(target), int(result["hull_damage"])], Vector2(target.get("pos", Vector2.ZERO)), str(target.get("id", "")))
 			g._trigger_auto_pause("friendly_hull_hit", "hull breach: %s (-%d)" % [g._shown_name(target), int(result["hull_damage"])])
 	elif hits > 0 and g.tactical_audio != null and (not g._is_hostile(target) or g._detected_ship(target)):
 		g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.95)

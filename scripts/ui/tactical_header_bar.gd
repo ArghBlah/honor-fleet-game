@@ -11,6 +11,7 @@ signal cycle_view_pressed()
 signal toggle_names_pressed()
 signal toggle_arcs_pressed()
 signal toggle_clear_view_pressed()
+signal toggle_compact_hud_pressed()
 signal menu_pressed()
 
 var _sys_lbl: Label
@@ -24,6 +25,7 @@ var _center_pill: PanelContainer
 var _view_btn: Button
 var _names_btn: Button
 var _arcs_btn: Button
+var _compact_btn: Button
 var _clear_btn: Button
 var _menu_btn: Button
 var _last_snapshot: Dictionary = {}
@@ -122,6 +124,11 @@ func _build_ui() -> void:
 	_arcs_btn.pressed.connect(func() -> void: toggle_arcs_pressed.emit())
 	row.add_child(_arcs_btn)
 
+	_compact_btn = _make_toggle_btn("HUD: FULL", "Toggle Compact / Full HUD footprint (Compact shrinks panels so the battlespace fills ~80% of the screen).")
+	_compact_btn.toggle_mode = true
+	_compact_btn.pressed.connect(func() -> void: toggle_compact_hud_pressed.emit())
+	row.add_child(_compact_btn)
+
 	_clear_btn = _make_toggle_btn("[H] CLEAR", "Collapse or restore floating HUD panels for an unobstructed plot tank (hotkey H).")
 	_clear_btn.toggle_mode = true
 	_clear_btn.pressed.connect(func() -> void: toggle_clear_view_pressed.emit())
@@ -174,6 +181,7 @@ func update_state(snap: Dictionary) -> void:
 	var preset: String = str(snap.get("preset", "clean")).to_upper()
 	var names_hover: bool = bool(snap.get("names_hover_only", false))
 	var arcs_on: bool = bool(snap.get("arcs_on", false))
+	var compact_on: bool = bool(snap.get("compact_hud", GameSettingsType.is_compact_hud()))
 	var clear_on: bool = bool(snap.get("clear_on", false))
 	var date_str: String = str(snap.get("date_str", "1905 PD")).strip_edges()
 	if date_str == "":
@@ -260,6 +268,11 @@ func update_state(snap: Dictionary) -> void:
 		_arcs_btn.tooltip_text = "Toggle firing arcs & range rings overlay (or hold %s to peek)." % r_key
 		_arcs_btn.set_pressed_no_signal(arcs_on)
 		_arcs_btn.add_theme_color_override("font_color", c_sec if arcs_on else c_text)
+	if _compact_btn != null:
+		_compact_btn.text = "HUD: COMPACT" if compact_on else "HUD: FULL"
+		_compact_btn.tooltip_text = "Compact HUD active (battlespace ~80%%). Click to restore Full HUD." if compact_on else "Full HUD active. Click for Compact HUD (~80%% battlespace view)."
+		_compact_btn.set_pressed_no_signal(compact_on)
+		_compact_btn.add_theme_color_override("font_color", c_prim if compact_on else c_text)
 	if _clear_btn != null:
 		_clear_btn.text = "[%s] CLEAR" % h_key
 		_clear_btn.tooltip_text = "Collapse or restore floating HUD panels for an unobstructed plot tank (hotkey %s)." % h_key
@@ -297,7 +310,7 @@ func refresh_cic_theme() -> void:
 	var btn_hov: StyleBoxFlat = CicThemeType.make_button_style("hover")
 	var btn_prs: StyleBoxFlat = CicThemeType.make_button_style("pressed")
 	var c_text: Color = pal.get("text_main", Color(0.92, 0.96, 1.0))
-	for b in [_view_btn, _names_btn, _arcs_btn, _clear_btn, _menu_btn]:
+	for b in [_view_btn, _names_btn, _arcs_btn, _compact_btn, _clear_btn, _menu_btn]:
 		if b == null:
 			continue
 		b.add_theme_stylebox_override("normal", btn_sb)

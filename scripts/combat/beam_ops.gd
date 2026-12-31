@@ -198,6 +198,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.75 + float(result["hull_damage"]) * 0.02, 0.75, 1.3), 0.0, float(g._ship_tons(target)))
 				g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 0.85)
 			if not bool(g._is_hostile(target)):
+				g._push_tactical_alert("hull_hit", "BEAM HULL HIT: %s (-%d)" % [str(g._shown_name(target)), int(result["hull_damage"])], Vector2(target.get("pos", Vector2.ZERO)), str(target.get("id", "")))
 				g._trigger_auto_pause("friendly_hull_hit", "%s took %d beam hull damage" % [str(g._shown_name(target)), int(result["hull_damage"])])
 		elif g.tactical_audio != null:
 			g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.9)

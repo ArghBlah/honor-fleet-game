@@ -259,11 +259,13 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "406"
-const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
+const BUILD_LABEL := "407"
+const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
 	if absf(sp - roundf(sp)) > 0.01:
+		if absf(sp * 10.0 - roundf(sp * 10.0)) > 0.01:
+			return "%.2fx" % sp
 		return "%.1fx" % sp
 	return "%dx" % int(roundf(sp))
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
@@ -798,6 +800,7 @@ func _battle_snapshot() -> Dictionary:
 
 func _reset_battle_telemetry() -> void:
 	battle_telemetry = BattleAarType.reset_telemetry()
+	_clear_tactical_alerts()
 
 
 func _side_for_ship_id(sid: String) -> String:
@@ -3390,7 +3393,29 @@ func _on_commit_or_pause() -> void:
 		if state == "pause":
 			_on_resume()
 			return
+	else:
+		# Build 407 (Packet 10): Unlock Space / button inspect-pause during 10s WeGo execution.
+		if state == "exec":
+			state = "pause"
+			pause_reason = "Inspect pause"
+			if tactical_audio != null:
+				tactical_audio.play("ui_click")
+			_log("[color=#ffd657]❚❚ INSPECT PAUSE: Battle held mid-cycle. Adjust Wedge/EW/CM/Pods, click Plan Now, or press %s to resume.[/color]" % GameSettingsType.hotkey_label("commit_turn"))
+			_update_status()
+			queue_redraw()
+			return
+		if state == "pause":
+			_on_resume()
+			return
 	_on_commit()
+
+
+func _on_drop_to_planning_now() -> void:
+	if replay_mode or state != "pause":
+		return
+	var reason_txt: String = pause_reason if pause_reason != "" else "Dropped to planning"
+	_enter_continuous_plan_pause(reason_txt)
+	_log("[color=#80f5d8]Dropped to Planning Now (Cycle %d) — full fleet orders unlocked.[/color]" % turn)
 
 
 func _run_cycle_end_periodic(elapsed: float) -> void:
@@ -8579,9 +8604,9 @@ func _refresh_pod_controls() -> void:
 			var show_p: int = fleet_staged if use_all else sel_staged
 			var show_m: int = int(staged.get("fleet_missiles", 0)) if use_all else int(staged.get("missiles", 0))
 			pod_ignite_btn.text = ("Ignite All (%d / %d)" % [show_p, show_m]) if use_all else ("Ignite (%d / %d)" % [show_p, show_m])
-			pod_ignite_btn.disabled = replay_mode or (state != "plan" and state != "exec")
+			pod_ignite_btn.disabled = replay_mode or (state != "plan" and state != "exec" and state != "pause")
 			var scope_tip := "ALL %d fleet staged pods (%d missiles)" % [fleet_staged, int(staged.get("fleet_missiles", 0))] if use_all else "%d staged pods (%d missiles) from selected ship(s) — hold Shift/Cmd/Ctrl to ignite ALL %d fleet pods" % [sel_staged, int(staged.get("missiles", 0)), fleet_staged]
-			pod_ignite_btn.tooltip_text = "Ignite %s onto your current target!\nIn Plan mode: queues ignition at T+%.1f s. In Exec mode: ignites immediately!" % [scope_tip, float(time_slider.value)]
+			pod_ignite_btn.tooltip_text = "Ignite %s onto your current target!\nIn Plan mode: queues ignition at T+%.1f s. In Exec/Pause mode: ignites immediately!" % [scope_tip, float(time_slider.value)]
 
 
 func _on_roll_pods_pressed() -> void:
@@ -8705,7 +8730,7 @@ func _auto_roll_friendly_pods() -> void:
 
 
 func _on_ignite_pods_pressed() -> void:
-	if pod_ops == null or (state != "plan" and state != "exec"):
+	if pod_ops == null or (state != "plan" and state != "exec" and state != "pause"):
 		return
 	var sel_ids: Array = _selected_friendly_keys()
 	var staged: Dictionary = pod_ops.staged_pod_summary("friendly", sel_ids)
@@ -8726,7 +8751,7 @@ func _on_ignite_pods_pressed() -> void:
 	if tgt.is_empty():
 		_log("[color=orange]Cannot ignite staged pods: no living enemy target.[/color]")
 		return
-	if state == "exec":
+	if state == "exec" or state == "pause":
 		var fired_n: int = pod_ops.ignite_staged_pods_now("friendly", sel_ids, tgt, force_all)
 		if fired_n > 0:
 			_log("[color=#ffe070]COMMAND IGNITION! %d staged pod%s firing on %s![/color]" % [fired_n, "" if fired_n == 1 else "s", _shown_name(tgt)])
@@ -8920,6 +8945,8 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 
 # Build 97: resolve bridge-hit officer casualties and live command-chain succession.
 func _check_bridge_casualties(ship: Dictionary, brg_hits: int, flg_hits: int) -> void:
+	if not _is_hostile(ship) and (brg_hits + flg_hits) > 0:
+		_push_tactical_alert("bridge_hit", "BRIDGE HIT: %s" % _shown_name(ship), Vector2(ship.get("pos", Vector2.ZERO)), str(ship.get("id", "")))
 	var hits := OfficerTraitsType.roll_bridge_casualties(brg_hits, flg_hits, damage_rng)
 	if hits.is_empty():
 		return
@@ -9818,6 +9845,9 @@ var _both_cam_pan := false
 var selected_ship := ""
 var flash: Array = []           # floating damage numbers
 var resume_btn: Button
+var drop_to_plan_btn: Button
+var alert_stack_box: VBoxContainer
+var _tactical_alerts: Array = []
 var msg_btn: Button
 var copy_btn: Button
 var pause_text := ""
@@ -9863,6 +9893,8 @@ func _refresh_tactical_header() -> void:
 		return
 	var hide_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
 	tactical_header.visible = not hide_tac
+	if alert_stack_box != null:
+		alert_stack_box.visible = (not hide_tac) and (not _tactical_alerts.is_empty())
 	if hide_tac:
 		if estimate_strip != null:
 			estimate_strip.visible = false
@@ -9923,6 +9955,7 @@ func _refresh_tactical_header() -> void:
 		"preset": map_overlay.preset if map_overlay != null else "clean",
 		"names_hover_only": map_overlay != null and bool(map_overlay.names_hover_only),
 		"arcs_on": arcs_pinned or (map_overlay != null and map_overlay.layer_enabled("firing_arcs")),
+		"compact_hud": GameSettingsType.is_compact_hud(),
 		"clear_on": clear_view_active,
 		"system_title": sys_title_s,
 		"date_str": date_str_s,
@@ -9995,6 +10028,68 @@ func _toggle_clear_view() -> void:
 			clear_view_btn.text = "Clear View (H)"
 		_log("[color=#9fd8ff]HUD panels restored.[/color]")
 	_refresh_tactical_header()
+	queue_redraw()
+
+
+# Build 407 (Packet 10): Persistent Compact / Full HUD toggle (~80% battlespace view).
+func _toggle_compact_hud() -> void:
+	var next_compact: bool = not GameSettingsType.is_compact_hud()
+	GameSettingsType.set_compact_hud(next_compact, true)
+	if tactical_hud_ops != null:
+		tactical_hud_ops.apply_compact_hud()
+	_log("[color=#80f5d8]HUD layout: %s.[/color]" % ("Compact (~80% battlespace)" if next_compact else "Full CIC"))
+	_refresh_tactical_header()
+	queue_redraw()
+
+
+# Build 407 (Packet 10): Push an event to the clickable top-right Tactical Alert Jump Stack.
+func _push_tactical_alert(kind: String, title: String, world_pos: Vector2, ship_id: String = "") -> void:
+	if replay_mode:
+		return
+	if showcase_director != null and showcase_director.is_active():
+		return
+	var now_gt: float = float(game_time)
+	for existing_i in _tactical_alerts:
+		var ex: Dictionary = existing_i as Dictionary
+		if str(ex.get("kind", "")) == kind and str(ex.get("ship_id", "")) == ship_id and absf(now_gt - float(ex.get("t", -99.0))) < 2.0:
+			return
+	_tactical_alerts.push_front({
+		"kind": kind,
+		"title": title,
+		"pos": world_pos,
+		"ship_id": ship_id,
+		"t": now_gt,
+	})
+	while _tactical_alerts.size() > 5:
+		_tactical_alerts.pop_back()
+	if tactical_hud_ops != null:
+		tactical_hud_ops.refresh_alert_stack()
+
+
+func _clear_tactical_alerts() -> void:
+	_tactical_alerts.clear()
+	if tactical_hud_ops != null:
+		tactical_hud_ops.refresh_alert_stack()
+
+
+func _cycle_friendly_ship(delta: int) -> void:
+	var alive_f: Array = _living(friendlies)
+	if alive_f.is_empty():
+		return
+	var cur_idx: int = -1
+	for i in range(alive_f.size()):
+		if str((alive_f[i] as Dictionary).get("id", "")) == selected_ship:
+			cur_idx = i
+			break
+	var next_idx: int = posmod(cur_idx + delta, alive_f.size()) if cur_idx >= 0 else 0
+	var next_s: Dictionary = alive_f[next_idx] as Dictionary
+	var next_id: String = str(next_s.get("id", ""))
+	if next_id == "":
+		return
+	selected_ship = next_id
+	launch_group = [next_id]
+	_fly_camera_to(Vector2(next_s.get("pos", Vector2.ZERO)))
+	_update_status()
 	queue_redraw()
 
 

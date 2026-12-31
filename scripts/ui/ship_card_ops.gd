@@ -923,9 +923,14 @@ func _update_status() -> void:
 			g.commit_btn.tooltip_text = "Run live battle continuously across 10s cycles. Press Space or click Pause anytime to issue orders."
 			g.commit_btn.disabled = st != "plan" or rep_mode
 	else:
-		g.commit_btn.text = "Commit 10 s"
-		g.commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
-		g.commit_btn.disabled = st != "plan" or rep_mode
+		if st == "exec":
+			g.commit_btn.text = "❚❚ Inspect"
+			g.commit_btn.tooltip_text = "Pause mid-cycle to inspect battlespace or issue defensive reactions (hotkey: Space)."
+			g.commit_btn.disabled = rep_mode
+		else:
+			g.commit_btn.text = "Commit 10 s"
+			g.commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
+			g.commit_btn.disabled = st != "plan" or rep_mode
 	if g.to_contact_btn != null:
 		var app_on: bool = bool(g.approach_active)
 		g.to_contact_btn.text = "■ Stop" if app_on else "▶ To Contact"
@@ -943,6 +948,9 @@ func _update_status() -> void:
 	g.cm_btn.disabled = rep_mode
 	g.resume_btn.disabled = st != "pause" or rep_mode
 	g.resume_btn.visible = (not is_cont_mode) or (st == "pause")
+	if g.drop_to_plan_btn != null:
+		g.drop_to_plan_btn.visible = (not is_cont_mode) and (st == "pause") and (not rep_mode)
+		g.drop_to_plan_btn.disabled = rep_mode
 	g.thrust_slider.editable = (not rep_mode) and (st == "plan")
 	g.launch_spin.editable = not rep_mode
 	g.time_slider.editable = not rep_mode
@@ -1085,12 +1093,12 @@ func _update_status() -> void:
 		var ew_idx: int = DefenseResolverType.EW_MODES.find(DefenseResolverType.ew_mode(active_f))
 		if ew_idx >= 0 and g.ew_mode_option.selected != ew_idx:
 			g.ew_mode_option.select(ew_idx)
-		g.ew_mode_option.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
+		g.ew_mode_option.disabled = rep_mode or (st != "plan" and st != "pause") or not bool(active_f.get("alive", false))
 	if g.decoy_mode_option != null:
 		var dec_idx: int = DefenseResolverType.DECOY_MODES.find(DefenseResolverType.decoy_mode(active_f))
 		if dec_idx >= 0 and g.decoy_mode_option.selected != dec_idx:
 			g.decoy_mode_option.select(dec_idx)
-		g.decoy_mode_option.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
+		g.decoy_mode_option.disabled = rep_mode or (st != "plan" and st != "pause") or not bool(active_f.get("alive", false))
 	if g.formation_option != null:
 		var form: Dictionary = g._formation_of(active_f)
 		var form_index: int = 0

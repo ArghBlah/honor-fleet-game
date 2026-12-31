@@ -317,9 +317,18 @@ func _build_ui() -> void:
 		g._refresh_tactical_header()
 		g.queue_redraw()
 	)
+	g.tactical_header.toggle_compact_hud_pressed.connect(g._toggle_compact_hud)
 	g.tactical_header.toggle_clear_view_pressed.connect(g._toggle_clear_view)
 	g.tactical_header.menu_pressed.connect(func() -> void: g.strategic_bridge_ops._open_pause_menu("tactical"))
 	g.add_child(g.tactical_header)
+
+	# Build 407 (Packet 10): Clickable top-right Tactical Alert Jump Stack.
+	g.alert_stack_box = VBoxContainer.new()
+	g.alert_stack_box.name = "TacticalAlertJumpStack"
+	g.alert_stack_box.add_theme_constant_override("separation", 4)
+	g.alert_stack_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.alert_stack_box.visible = false
+	g.add_child(g.alert_stack_box)
 
 	# Build 133: Floating Top-Center Target Telemetry Pill beneath the 30px header.
 	g.estimate_strip = ReadoutStripType.new()
@@ -1156,10 +1165,20 @@ func _build_ui() -> void:
 	g.resume_btn.text = "Resume"
 	g.resume_btn.custom_minimum_size = Vector2(76.0, 34.0)
 	_style_cmd(g.resume_btn, "resume", CMD_TURN_COL)
-	g.resume_btn.tooltip_text = "Carry on with the cycle after a pause for an incoming salvo."
+	g.resume_btn.tooltip_text = "Carry on with the cycle after a pause for an incoming salvo or inspect-pause."
 	g.resume_btn.disabled = true
 	g.resume_btn.pressed.connect(g._on_resume)
 	turn_left.add_child(g.resume_btn)
+
+	# Build 407 (Packet 10): 1-click Drop to Planning Now during WeGo mid-cycle pause.
+	g.drop_to_plan_btn = Button.new()
+	g.drop_to_plan_btn.text = "Plan Now"
+	g.drop_to_plan_btn.custom_minimum_size = Vector2(88.0, 34.0)
+	_style_cmd(g.drop_to_plan_btn, "commit", Color(0.35, 0.94, 0.80))
+	g.drop_to_plan_btn.tooltip_text = "Drop to Planning Now: end this mid-cycle WeGo pause and immediately open full fleet Planning orders."
+	g.drop_to_plan_btn.visible = false
+	g.drop_to_plan_btn.pressed.connect(g._on_drop_to_planning_now)
+	turn_left.add_child(g.drop_to_plan_btn)
 
 	g.commit_btn = Button.new()
 	g.commit_btn.text = "Commit 10 s"
@@ -1176,7 +1195,7 @@ func _build_ui() -> void:
 	g.to_contact_btn.tooltip_text = "Smoothly fast-forward cycles at 8x until first enemy contact, incoming ordnance, active enemy ping, or manual Space pause."
 	g.to_contact_btn.pressed.connect(g._on_to_contact)
 	turn_left.add_child(g.to_contact_btn)
-	# Build 132/134: Instant 1-click CIC speed toggle buttons (0.5x / 1x / 2x / 4x / 8x) flanking right of TimelineStrip.
+	# Build 132/134/407: Instant 1-click CIC speed toggle buttons (0.25x / 0.5x / 1x / 2x / 4x / 8x) flanking right of TimelineStrip.
 	var speed_row := HBoxContainer.new()
 	speed_row.add_theme_constant_override("separation", 2)
 	g.speed_btns.clear()
@@ -1185,7 +1204,7 @@ func _build_ui() -> void:
 		var sb_btn := Button.new()
 		sb_btn.text = str(g.speed_label(sp))
 		sb_btn.focus_mode = Control.FOCUS_NONE
-		sb_btn.custom_minimum_size = Vector2(34.0, 28.0)
+		sb_btn.custom_minimum_size = Vector2(38.0, 28.0)
 		sb_btn.add_theme_font_size_override("font_size", 11)
 		sb_btn.tooltip_text = "Set execution speed to %s (hotkeys: [ and ])." % str(g.speed_label(sp))
 		sb_btn.pressed.connect(func() -> void:
@@ -1822,21 +1841,22 @@ func _layout_tactical_hud() -> void:
 		view = g.get_viewport_rect().size
 	if view.x <= 0.0 or view.y <= 0.0:
 		return
-	var footer_h: float = 32.0
+	var is_compact_hud: bool = GameSettingsType.is_compact_hud()
+	var footer_h: float = 26.0 if is_compact_hud else 32.0
 	var msg_w: float = 120.0
 	var copy_w: float = 104.0
 	if g.msg_btn != null:
 		var m_min: Vector2 = g.msg_btn.get_combined_minimum_size()
 		msg_w = clampf(maxf(120.0, m_min.x + 14.0), 120.0, minf(220.0, view.x * 0.25))
-		footer_h = clampf(maxf(32.0, m_min.y + 4.0), 32.0, 48.0)
+		footer_h = clampf(maxf(26.0 if is_compact_hud else 32.0, m_min.y + 2.0), 26.0, 44.0 if is_compact_hud else 48.0)
 		g.msg_btn.anchor_left = 1.0
 		g.msg_btn.anchor_right = 1.0
 		g.msg_btn.anchor_top = 1.0
 		g.msg_btn.anchor_bottom = 1.0
 		g.msg_btn.offset_right = -10.0
 		g.msg_btn.offset_left = -10.0 - msg_w
-		g.msg_btn.offset_bottom = -8.0
-		g.msg_btn.offset_top = -8.0 - footer_h
+		g.msg_btn.offset_bottom = -6.0 if is_compact_hud else -8.0
+		g.msg_btn.offset_top = (-6.0 if is_compact_hud else -8.0) - footer_h
 	if g.copy_btn != null:
 		var c_min: Vector2 = g.copy_btn.get_combined_minimum_size()
 		copy_w = clampf(maxf(104.0, c_min.x + 14.0), 104.0, minf(190.0, view.x * 0.25))
@@ -1846,8 +1866,8 @@ func _layout_tactical_hud() -> void:
 		g.copy_btn.anchor_bottom = 1.0
 		g.copy_btn.offset_right = -10.0 - msg_w - 8.0
 		g.copy_btn.offset_left = g.copy_btn.offset_right - copy_w
-		g.copy_btn.offset_bottom = -8.0
-		g.copy_btn.offset_top = -8.0 - footer_h
+		g.copy_btn.offset_bottom = -6.0 if is_compact_hud else -8.0
+		g.copy_btn.offset_top = (-6.0 if is_compact_hud else -8.0) - footer_h
 	if g.last_log_label != null:
 		var right_reserve: float = 10.0 + msg_w + (copy_w + 16.0 if (g.copy_btn != null and g.copy_btn.visible) else 12.0)
 		g.last_log_label.anchor_left = 0.0
@@ -1856,8 +1876,8 @@ func _layout_tactical_hud() -> void:
 		g.last_log_label.anchor_bottom = 1.0
 		g.last_log_label.offset_left = 10.0
 		g.last_log_label.offset_right = -right_reserve
-		g.last_log_label.offset_bottom = -8.0
-		g.last_log_label.offset_top = -8.0 - footer_h
+		g.last_log_label.offset_bottom = -6.0 if is_compact_hud else -8.0
+		g.last_log_label.offset_top = (-6.0 if is_compact_hud else -8.0) - footer_h
 	if g.log_box != null:
 		var log_w: float = minf(630.0, maxf(280.0, view.x - 20.0))
 		var log_h: float = minf(340.0, maxf(180.0, view.y - footer_h - 120.0))
@@ -1869,7 +1889,7 @@ func _layout_tactical_hud() -> void:
 		g.log_box.offset_left = -10.0 - log_w
 		g.log_box.offset_bottom = -(footer_h + 16.0)
 		g.log_box.offset_top = -(footer_h + 16.0 + log_h)
-	var cmd_bottom_pad: float = footer_h + 14.0
+	var cmd_bottom_pad: float = footer_h + (8.0 if is_compact_hud else 14.0)
 	if g.cmd_panel != null:
 		g.cmd_panel.anchor_left = 0.0
 		g.cmd_panel.anchor_right = 1.0
@@ -1878,7 +1898,7 @@ func _layout_tactical_hud() -> void:
 		g.cmd_panel.offset_left = 8.0
 		g.cmd_panel.offset_right = -8.0
 		g.cmd_panel.offset_bottom = -cmd_bottom_pad
-		g.cmd_panel.offset_top = -(cmd_bottom_pad + maxf(float(g.PANEL_H), view.y * 0.45))
+		g.cmd_panel.offset_top = -(cmd_bottom_pad + maxf(float(g.PANEL_H), view.y * (0.36 if is_compact_hud else 0.45)))
 	var cmd_h: float = float(g._cmd_panel_h())
 	if g.campaign_panel != null:
 		var camp_w: float = minf(980.0, maxf(320.0, view.x - 20.0))
@@ -1901,19 +1921,19 @@ func _layout_tactical_hud() -> void:
 		g.tactical_header.offset_top = 0.0
 		g.tactical_header.offset_bottom = 30.0
 	if g.estimate_strip != null:
-		var side_pad: float = 360.0 if view.x >= 1280.0 else 140.0
+		var side_pad: float = (420.0 if is_compact_hud else 360.0) if view.x >= 1280.0 else 140.0
 		g.estimate_strip.anchor_left = 0.0
 		g.estimate_strip.anchor_right = 1.0
 		g.estimate_strip.anchor_top = 0.0
 		g.estimate_strip.anchor_bottom = 0.0
 		g.estimate_strip.offset_left = side_pad
 		g.estimate_strip.offset_right = -side_pad
-		g.estimate_strip.offset_top = 34.0
-		g.estimate_strip.offset_bottom = 70.0
-	# Build 133: TimelineStrip is docked bottom-center inside cmd_panel.
+		g.estimate_strip.offset_top = 32.0 if is_compact_hud else 34.0
+		g.estimate_strip.offset_bottom = 60.0 if is_compact_hud else 70.0
+	# Build 133/407: TimelineStrip is docked bottom-center inside cmd_panel.
 	if g.timeline_strip != null:
-		var tl_w: float = clampf(view.x * 0.46, 400.0, 620.0)
-		g.timeline_strip.custom_minimum_size = Vector2(tl_w, 62.0)
+		var tl_w: float = clampf(view.x * (0.40 if is_compact_hud else 0.46), 340.0 if is_compact_hud else 400.0, 540.0 if is_compact_hud else 620.0)
+		g.timeline_strip.custom_minimum_size = Vector2(tl_w, 46.0 if is_compact_hud else 62.0)
 	if g.strategic_return_btn != null:
 		var s_min: Vector2 = g.strategic_return_btn.get_combined_minimum_size()
 		var btn_w: float = clampf(maxf(190.0, s_min.x + 16.0), 190.0, 310.0)
@@ -1927,9 +1947,14 @@ func _layout_tactical_hud() -> void:
 		g.strategic_return_btn.offset_top = 76.0
 		g.strategic_return_btn.offset_bottom = 76.0 + btn_h
 	var free_h: float = maxf(200.0, view.y - cmd_h - 68.0)
+	var roster_w_def: float = 204.0 if is_compact_hud else 264.0
+	var card_w_def: float = 276.0 if is_compact_hud else 344.0
 	if g.roster_frame != null:
-		g.roster_frame.max_auto_h = free_h * 0.65
-		g.roster_frame.default_pos = Vector2(30.0, 38.0)
+		g.roster_frame.default_w = roster_w_def
+		g.roster_frame.max_auto_h = free_h * (0.40 if is_compact_hud else 0.65)
+		g.roster_frame.default_pos = Vector2(24.0 if is_compact_hud else 30.0, 36.0 if is_compact_hud else 38.0)
+		if not g.roster_frame.user_sized:
+			g.roster_frame.size.x = roster_w_def
 		if g.roster_frame.position.x + g.roster_frame.size.x > view.x:
 			g.roster_frame.position.x = maxf(0.0, view.x - g.roster_frame.size.x)
 		if g.roster_frame.position.y < 34.0 or g.roster_frame.position.y > maxf(38.0, view.y - 40.0):
@@ -1937,8 +1962,12 @@ func _layout_tactical_hud() -> void:
 	if g.roster_toggle_btn != null:
 		g.roster_toggle_btn.position = Vector2(2.0, 38.0)
 	if g.card_frame != null:
-		g.card_frame.max_auto_h = free_h
-		g.card_frame.default_pos = Vector2(maxf(10.0, view.x - 354.0), 38.0)
+		g.card_frame.default_w = card_w_def
+		g.card_frame.max_auto_h = free_h * (0.72 if is_compact_hud else 1.0)
+		g.card_frame.default_pos = Vector2(maxf(10.0, view.x - card_w_def - 10.0), 36.0 if is_compact_hud else 38.0)
+		if not g.card_frame.user_sized:
+			g.card_frame.size.x = card_w_def
+			g.card_frame.position.x = maxf(10.0, view.x - card_w_def - 10.0)
 		if g.card_frame.position.x + g.card_frame.size.x > view.x:
 			g.card_frame.position.x = maxf(0.0, view.x - g.card_frame.size.x)
 		if g.card_frame.position.y < 34.0 or g.card_frame.position.y > maxf(38.0, view.y - 40.0):
@@ -1958,16 +1987,18 @@ func _layout_tactical_hud() -> void:
 		if g.options_frame.position.y + 40.0 > view.y - cmd_h:
 			g.options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(g.options_frame.size.y, 260.0) - 8.0)
 	var bottom_bar_h: float = _effective_bottom_bar_h(view, cmd_h)
-	var is_compact_comms: bool = g.comms_panel != null and bool(g.comms_panel.compact_mode)
-	var comms_w: float = clampf(view.x * 0.24, 300.0, minf(380.0, view.x - 24.0))
-	var comms_h: float = 88.0 if is_compact_comms else 256.0
+	var is_compact_comms: bool = is_compact_hud or (g.comms_panel != null and bool(g.comms_panel.compact_mode))
+	var comms_w: float = clampf(view.x * (0.19 if is_compact_hud else 0.24), 240.0 if is_compact_hud else 300.0, minf(310.0 if is_compact_hud else 380.0, view.x - 24.0))
+	var comms_h: float = (72.0 if is_compact_hud else 88.0) if is_compact_comms else 256.0
 	var comms_top_y: float = maxf(54.0, view.y - bottom_bar_h - comms_h - 10.0)
 	if g.comms_frame != null:
 		g.comms_frame.default_w = comms_w
 		g.comms_frame.default_pos = Vector2(12.0, comms_top_y)
-		g.comms_frame.max_auto_h = minf(free_h * 0.48, 280.0)
+		g.comms_frame.max_auto_h = minf(free_h * (0.34 if is_compact_hud else 0.48), 220.0 if is_compact_hud else 280.0)
 		if not g.comms_frame.locked:
-			if is_compact_comms and not g.comms_frame.minimized and g.comms_frame.size.y > 108.0:
+			if not g.comms_frame.user_sized:
+				g.comms_frame.size.x = comms_w
+			if is_compact_comms and not g.comms_frame.minimized and g.comms_frame.size.y > (92.0 if is_compact_hud else 108.0):
 				g.comms_frame.size.y = comms_h
 			if not g.comms_frame.minimized:
 				g.comms_frame.position = Vector2(12.0, maxf(54.0, view.y - bottom_bar_h - g.comms_frame.size.y - 10.0))
@@ -1978,17 +2009,18 @@ func _layout_tactical_hud() -> void:
 			if g.comms_frame.position.y + g.comms_frame.size.y > view.y - bottom_bar_h - 6.0:
 				g.comms_frame.position.y = maxf(54.0, view.y - bottom_bar_h - g.comms_frame.size.y - 8.0)
 			comms_top_y = g.comms_frame.position.y
-	# Build 324/352: Place radar neatly BESIDE Bridge Comms (redundant fleet silhouette dock removed)
+	# Build 324/352/407: Place radar neatly BESIDE Bridge Comms
 	var aux_x: float = (g.comms_frame.position.x + g.comms_frame.size.x + 10.0) if (g.comms_frame != null and g.comms_frame.visible) else 12.0
 	if g.tactical_radar != null:
-		var radar_h: float = maxf(88.0, g.tactical_radar.custom_minimum_size.y)
+		g.tactical_radar.custom_minimum_size = Vector2(96.0, 74.0) if is_compact_hud else Vector2(124.0, 96.0)
+		var radar_h: float = maxf(74.0, g.tactical_radar.custom_minimum_size.y)
 		var radar_top: float = maxf(60.0, view.y - bottom_bar_h - radar_h - 10.0)
 		g.tactical_radar.position = Vector2(aux_x, radar_top)
 	# Cap FLEET height so SCENARIO objectives card always has clean breathing room above BRIDGE COMMS
 	if g.roster_frame != null:
 		var avail_left_h: float = maxf(140.0, comms_top_y - 38.0 - 10.0)
 		var scenario_reserve: float = 176.0 if (g.scenario_rt != null and bool(g.scenario_rt.is_active())) else 0.0
-		g.roster_frame.max_auto_h = clampf(avail_left_h - scenario_reserve, 120.0, free_h * 0.56)
+		g.roster_frame.max_auto_h = clampf(avail_left_h - scenario_reserve, 110.0, free_h * (0.40 if is_compact_hud else 0.56))
 		g.roster_frame.default_pos = Vector2(24.0, 38.0)
 		if not g.roster_frame.locked and g.roster_frame.position.x < 40.0:
 			g.roster_frame.position.x = 24.0
@@ -2001,6 +2033,7 @@ func _layout_tactical_hud() -> void:
 		_position_orders_drawer(true)
 	if g.intel_briefing_panel != null and g.intel_briefing_panel.visible:
 		_position_intel_briefing()
+	_position_alert_stack()
 
 
 # ---------- Falling Frontier Right-Rail ORDERS Grid & Contextual Drawers ----------
@@ -2618,3 +2651,109 @@ func refresh_intel_briefing() -> void:
 		else:
 			lines.append("• [color=#9aa8b8]Contact %d — UNDETECTED (no active sensor track)[/color]" % idx)
 	g.intel_briefing_body.text = "\n".join(lines)
+
+
+# ---------- Build 407 (Packet 10): Compact HUD & Tactical Alert Jump Stack ----------
+
+func apply_compact_hud() -> void:
+	var compact_on: bool = GameSettingsType.is_compact_hud()
+	if g.comms_panel != null:
+		g.comms_panel.compact_mode = compact_on
+		if g.comms_panel.has_method("set_compact_mode"):
+			g.comms_panel.call("set_compact_mode", compact_on)
+	_layout_tactical_hud()
+
+
+func _position_alert_stack() -> void:
+	if g.alert_stack_box == null:
+		return
+	var view: Vector2 = g.size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = g.get_viewport_rect().size
+	if view.x <= 0.0 or view.y <= 0.0:
+		return
+	var stack_w: float = 236.0
+	var right_x: float = view.x - 10.0
+	if g.card_frame != null and bool(g.card_frame.visible) and not bool(g.card_frame.minimized):
+		if float(g.card_frame.position.x) > stack_w + 24.0:
+			right_x = float(g.card_frame.position.x) - 10.0
+	var top_y: float = 38.0
+	g.alert_stack_box.position = Vector2(maxf(12.0, right_x - stack_w), top_y)
+	g.alert_stack_box.custom_minimum_size = Vector2(stack_w, 0.0)
+
+
+func refresh_alert_stack() -> void:
+	if g.alert_stack_box == null:
+		return
+	for ch in g.alert_stack_box.get_children():
+		ch.queue_free()
+	var alerts: Array = g._tactical_alerts
+	var hide_tac: bool = (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible))
+	g.alert_stack_box.visible = (not hide_tac) and (not alerts.is_empty())
+	if not g.alert_stack_box.visible:
+		return
+	for i in range(alerts.size()):
+		var al: Dictionary = alerts[i] as Dictionary
+		var kind: String = str(al.get("kind", "info"))
+		var title: String = str(al.get("title", "ALERT"))
+		var wpos: Vector2 = Vector2(al.get("pos", Vector2.ZERO))
+		var sid: String = str(al.get("ship_id", ""))
+		var accent: Color = Color(0.35, 0.88, 0.98)
+		var icon_txt: String = "◆"
+		match kind:
+			"hull_hit":
+				accent = Color(1.0, 0.42, 0.34)
+				icon_txt = "▲"
+			"ammo_low":
+				accent = Color(1.0, 0.78, 0.28)
+				icon_txt = "!"
+			"mutiny":
+				accent = Color(1.0, 0.26, 0.38)
+				icon_txt = "☠"
+			"bridge_hit":
+				accent = Color(1.0, 0.36, 0.78)
+				icon_txt = "✦"
+			"new_contact":
+				accent = Color(0.40, 0.92, 1.0)
+				icon_txt = "◎"
+		var btn := Button.new()
+		btn.text = "%s  %s" % [icon_txt, title]
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.clip_text = true
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.custom_minimum_size = Vector2(236.0, 24.0)
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.tooltip_text = "Click to snap camera to %s (right-click or dismiss automatically as newer alerts arrive)." % title
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.07, 0.11, 0.88)
+		sb.border_color = Color(accent.r, accent.g, accent.b, 0.85)
+		sb.border_width_left = 3
+		sb.border_width_top = 1
+		sb.border_width_right = 1
+		sb.border_width_bottom = 1
+		sb.set_corner_radius_all(2)
+		sb.content_margin_left = 8.0
+		sb.content_margin_right = 6.0
+		sb.content_margin_top = 2.0
+		sb.content_margin_bottom = 2.0
+		var sb_hov := sb.duplicate() as StyleBoxFlat
+		sb_hov.bg_color = Color(0.10, 0.14, 0.20, 0.94)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb_hov)
+		btn.add_theme_stylebox_override("pressed", sb_hov)
+		btn.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+		btn.pressed.connect(func() -> void:
+			g._fly_camera_to(wpos)
+			if sid != "":
+				var sh: Dictionary = g._ship(sid)
+				if not sh.is_empty() and bool(sh.get("alive", false)) and not bool(g._is_hostile(sh)):
+					g.selected_ship = sid
+					g.launch_group = [sid]
+					g._update_status()
+			if g.tactical_audio != null:
+				g.tactical_audio.play("ui_click")
+			g.queue_redraw()
+		)
+		g.alert_stack_box.add_child(btn)
+	_position_alert_stack()
+

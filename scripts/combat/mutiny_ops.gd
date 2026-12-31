@@ -165,6 +165,7 @@ func trigger_simple_mutiny(s: Dictionary) -> void:
 	if g.tactical_audio != null:
 		g.tactical_audio.play("surrender_chime", Vector2(s["pos"]), 1.0)
 	g._log("[color=#ffeb55][b]MUTINY ABOARD %s![/b] Disaffected crew and officers have struck colors and are burning for the map edge! You have lost control of the ship.[/color]" % str(s["name"]))
+	g._push_tactical_alert("mutiny", "MUTINY: %s" % str(s["name"]), Vector2(s.get("pos", Vector2.ZERO)), str(s.get("id", "")))
 	g._trigger_auto_pause("surrender_demand", "MUTINY: %s fleeing field" % str(s["name"]))
 	g._update_status()
 	g.queue_redraw()
@@ -190,6 +191,7 @@ func trigger_bridge_fight(s: Dictionary) -> void:
 	var redir_txt: String = " Spies transmitted an IFF redirect signal diverting %d incoming enemy salvo%s!" % [redirected_n, "" if redirected_n == 1 else "s"] if redirected_n > 0 else " Spies transmitted an IFF redirect signal — enemy missiles will temporarily avoid targeting her!"
 	g._log("[color=#ff9838][b]TRAITOR TAKEOVER ATTEMPT ON %s![/b] Loyal bridge crew are resisting conspirators (%d s window).%s Send Marine BOARDING PARTIES now to retake her (she will count as struck colors).[/color]" % [
 		str(s["name"]), int(BRIDGE_FIGHT_DURATION_S), redir_txt])
+	g._push_tactical_alert("mutiny", "BRIDGE FIGHT: %s" % str(s["name"]), Vector2(s.get("pos", Vector2.ZERO)), str(s.get("id", "")))
 	g._trigger_auto_pause("surrender_demand", "BRIDGE FIGHT: %s — board to retake!" % str(s["name"]))
 	g._update_status()
 	g.queue_redraw()
@@ -298,6 +300,7 @@ func complete_traitor_defection(s: Dictionary) -> void:
 	g._log("[color=#ff4050][b]BRIDGE FALLEN — %s HAS DEFECTED![/b] Traitors have seized the bridge and are turning her weapons on our fleet! Board with Marines to retake or neutralize her![/color]" % str(s["name"]))
 	if g.enemy_fire_ops != null and g.enemy_fire_ops.has_method("_ai_plan"):
 		g.enemy_fire_ops._ai_plan(s)
+	g._push_tactical_alert("mutiny", "DEFECTOR: %s" % str(s["name"]), Vector2(s.get("pos", Vector2.ZERO)), str(s.get("id", "")))
 	g._trigger_auto_pause("surrender_demand", "DEFECTOR: %s firing on friendlies!" % str(s["name"]))
 	g.battle_end_pending = not g._any_alive(g.friendlies) or not g._any_alive(g.hostiles)
 	g._update_status()

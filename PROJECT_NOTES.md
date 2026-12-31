@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 406 (**Build 406 [Antigravity]: Hotfix — Fix `StrategicState.day_float` crash when commencing 4X battle**; `BUILD_LABEL` in `scripts/playtest.gd` reads `406`).
+- Latest build: 407 (**Build 407 [Gemini]: Packet 10 — Tactical Pause UX, waypoint actions, hotkeys & Compact HUD**; `BUILD_LABEL` in `scripts/playtest.gd` reads `407`).
+
+### Build 407 — Packet 10: Tactical Pause UX, Waypoint Actions, Hotkeys & Compact HUD (`[Gemini]`)
+- **Tactical Pause UX, Waypoint Actions, Hotkeys & Compact HUD (`playtest.gd`, `tactical_input_ops.gd`, `tactical_hud_ops.gd`, `tactical_map_draw_ops.gd`, `hotkey_config.gd`, `tactical_header_bar.gd`, `ship_card_ops.gd`, `game_settings.gd`, `formation_ops.gd`, `sensor_contact_ops.gd`, `salvo_ops.gd`, `beam_ops.gd`, `mutiny_ops.gd`):** Unlocked `10s WeGo` `Space`/button inspect-pause (`exec ↔ pause`) with immediate defensive reactions (Wedge Roll, EW Mode, CM/Decoy posture, Pod Ignite) plus 1-click **Plan Now** (`_on_drop_to_planning_now`); added draggable waypoint diamonds, right-click waypoint arrival triggers (`Broadside & Coast`, `Go Silent`, `Roll Wedge`, `Drop Cold Pods`), curved Newtonian turn-radius + braking distance + live ETA preview during right-click move drags, and paused on-map **Firing Solution Ghost** on enemy hover; added `0.25x` slow-mo to `SPEED_CHOICES`, 12 remappable combat hotkeys (`B/X/Q/E/W/C/S/J/P/Z/,/.`), clickable top-right **Tactical Alert Jump Stack** (hull hit, ammo low, mutiny, new contact, bridge hit), and persistent **Compact / Full HUD** toggle (`HUD: COMPACT` / `HUD: FULL`).
 
 ### Build 406 — Hotfix: `StrategicState.day_float` Crash When Commencing 4X Battle (`[Antigravity]`)
 - **Fixed `_derive_battle_seed()` (`scripts/playtest.gd`):** Replaced non-existent `strategic_state.day` property access with `int(floor(float(strategic_state.day_float)))` so clicking **Commence Battle** from any 4X strategic encounter launches cleanly into tactical combat.

@@ -1461,9 +1461,9 @@ func _draw_pause_framing(g_size: Vector2, map_h: float, font: Font, cur_state: S
 		var pr: String = str(g.pause_reason).strip_edges()
 		if pr == "":
 			pr = "MID-CYCLE HOLD"
-		elif pr.length() > 44:
-			pr = pr.substr(0, 43) + "…"
-		pill_txt = "❚❚ PAUSED · %s  ·  [%s] RESUME" % [pr.to_upper(), commit_key]
+		elif pr.length() > 36:
+			pr = pr.substr(0, 35) + "…"
+		pill_txt = "❚❚ PAUSED · %s · REACTIONS ON · [%s] RESUME" % [pr.to_upper(), commit_key]
 	elif is_cont:
 		var pr_c: String = str(g.pause_reason).strip_edges()
 		if pr_c != "":
@@ -2436,28 +2436,39 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 			else:
 				g.draw_dashed_line(from_sc, to_sc, Color(col, 0.6), 1.5, 8.0)
 			if leg_idx < leg_count - 1:
-				# Intermediate waypoint node diamond & label
-				var r_wp: float = 5.0
-				g.draw_polyline(PackedVector2Array([to_sc + Vector2(r_wp, 0), to_sc + Vector2(0, r_wp), to_sc + Vector2(-r_wp, 0), to_sc + Vector2(0, -r_wp), to_sc + Vector2(r_wp, 0)]), Color(col, 0.92), 1.6)
-				g.draw_string(font, to_sc + Vector2(8, -6), "WP%d" % (leg_idx + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.85))
+				# Intermediate waypoint node diamond & label (Build 407: draggable + arrival trigger badge)
+				var wp_hov: bool = to_sc.distance_to(Vector2(g.map_hover)) <= 14.0
+				var r_wp: float = 6.5 if wp_hov else 5.0
+				var wp_col: Color = Color(1.0, 0.92, 0.45, 0.98) if wp_hov else Color(col, 0.92)
+				g.draw_polyline(PackedVector2Array([to_sc + Vector2(r_wp, 0), to_sc + Vector2(0, r_wp), to_sc + Vector2(-r_wp, 0), to_sc + Vector2(0, -r_wp), to_sc + Vector2(r_wp, 0)]), wp_col, 2.0 if wp_hov else 1.6)
+				var wp_act_s: String = str(h.get("dest_action", "")) if leg_idx == 0 else str((wps[leg_idx - 1] as Dictionary).get("action", ""))
+				var wp_badge: String = str(g.formation_ops.waypoint_action_badge(wp_act_s)) if g.formation_ops != null and wp_act_s != "" else ""
+				var wp_lbl: String = "WP%d [%s]" % [leg_idx + 1, wp_badge] if wp_badge != "" else "WP%d" % (leg_idx + 1)
+				g.draw_string(font, to_sc + Vector2(8, -6), wp_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.86, 0.36, 0.94) if wp_badge != "" else Color(col, 0.85))
 		var final_dest: Vector2 = route_pts[route_pts.size() - 1]
 		var prev_to_final: Vector2 = route_pts[route_pts.size() - 2]
 		var final_to_sc: Vector2 = mid_screen + (final_dest - mid_world) * px
 		var final_has_facing: bool = bool(h.get("dest_has_facing", false))
 		var final_heading: float = float(h.get("dest_facing", 0.0))
+		var final_act_s: String = str(h.get("dest_action", ""))
 		if not wps.is_empty():
 			var last_wp: Dictionary = wps[wps.size() - 1]
 			final_has_facing = bool(last_wp.get("has_facing", false))
 			final_heading = float(last_wp.get("facing", 0.0))
+			final_act_s = str(last_wp.get("action", ""))
 		if not final_has_facing:
 			final_heading = (final_dest - prev_to_final).angle()
-		g._draw_move_marker(final_to_sc, final_heading, final_has_facing, col)
+		var final_hov: bool = final_to_sc.distance_to(Vector2(g.map_hover)) <= 14.0
+		g._draw_move_marker(final_to_sc, final_heading, final_has_facing, Color(1.0, 0.92, 0.45) if final_hov else col)
 		if fid != 0:
 			for offset_i in ((forms[fid] as Dictionary).get("offsets", []) as Array):
 				var station: Vector2 = mid_screen + (final_dest + (offset_i as Vector2).rotated(final_heading) - mid_world) * px
 				g.draw_arc(station, 5.0, 0.0, TAU, 16, Color(col, 0.55), 1.5)
+		var final_badge: String = str(g.formation_ops.waypoint_action_badge(final_act_s)) if g.formation_ops != null and final_act_s != "" else ""
 		var move_lbl: String = "MOVE %d hx (%d legs)" % [roundi(total_dist), leg_count] if leg_count > 1 else "MOVE %d hx" % roundi(total_dist)
-		g.draw_string(font, final_to_sc + Vector2(10, -8), move_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(col, 0.88))
+		if final_badge != "":
+			move_lbl += " [%s]" % final_badge
+		g.draw_string(font, final_to_sc + Vector2(10, -8), move_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.88, 0.40, 0.95) if final_badge != "" else Color(col, 0.88))
 	if m_pending:
 		var m_start: Vector2 = Vector2(g.move_start_screen)
 		var m_end: Vector2 = Vector2(g.move_end_screen)
@@ -2465,20 +2476,67 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		var dragged: bool = drag.length() >= float(g.MOVE_DRAG_MIN)
 		var shift_held: bool = Input.is_key_pressed(KEY_SHIFT)
 		var prev_col: Color = Color(0.55, 0.95, 1.0) if shift_held else Color(1.0, 1.0, 0.6)
-		if shift_held:
-			for mh_i in (g._move_helms() as Array):
-				var mh: Dictionary = mh_i
-				if mh.has("dest"):
-					var tail_w: Vector2 = g.formation_ops._helm_route_tail(mh)
-					var tail_sc: Vector2 = mid_screen + (tail_w - mid_world) * px
-					g.draw_dashed_line(tail_sc, m_start, Color(prev_col, 0.72), 1.5, 6.0)
-					break
-			g.draw_string(font, m_start + Vector2(10, -8), "WP +", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, prev_col)
+		# Build 407 (Packet 10): Curved Newtonian turn-radius + braking distance + live ETA preview.
+		var m_start_w: Vector2 = Vector2(g._screen_to_world(m_start))
+		var helms_p: Array = g._move_helms()
+		if not helms_p.is_empty():
+			var lead_h: Dictionary = helms_p[0] as Dictionary
+			var start_w: Vector2 = Vector2(lead_h.get("pos", Vector2.ZERO))
+			var start_hdg: float = float(lead_h.get("facing", 0.0))
+			if shift_held and lead_h.has("dest") and g.formation_ops != null:
+				start_w = g.formation_ops._helm_route_tail(lead_h)
+				var prev_tail: Vector2 = Vector2(lead_h.get("pos", start_w))
+				var wps_l: Array = lead_h.get("waypoints", [])
+				if wps_l.size() >= 2:
+					prev_tail = Vector2((wps_l[wps_l.size() - 2] as Dictionary)["pos"])
+				elif wps_l.size() == 1:
+					prev_tail = Vector2(lead_h["dest"])
+				if start_w.distance_to(prev_tail) > 0.1:
+					start_hdg = (start_w - prev_tail).angle()
+			var to_tgt: Vector2 = m_start_w - start_w
+			var dist_w: float = to_tgt.length()
+			if dist_w > 0.5:
+				var tgt_hdg: float = to_tgt.angle()
+				var off_ang: float = absf(wrapf(tgt_hdg - start_hdg, -PI, PI))
+				var turn_rate_rad: float = maxf(0.08, deg_to_rad(float(lead_h.get("turn_rate", 18.0))))
+				var turn_s: float = off_ang / turn_rate_rad
+				var drv_f: float = maxf(0.1, float(g._drive_factor(lead_h)))
+				var imp_f: float = maxf(0.1, float(g._remaining_impeller_fraction(lead_h)))
+				var max_spd: float = maxf(0.5, float(lead_h.get("max_speed", 6.0)) * drv_f)
+				var accel_v: float = maxf(0.08, float(lead_h.get("max_accel", 0.6)) * imp_f * drv_f)
+				var cur_spd: float = Vector2(lead_h.get("vel", Vector2.ZERO)).length()
+				var turn_lead: float = minf(dist_w * 0.42, maxf(2.5, maxf(cur_spd, max_spd * 0.35) * turn_s * 0.55))
+				var ctrl_w: Vector2 = start_w + Vector2.from_angle(start_hdg) * turn_lead
+				var curve_pts := PackedVector2Array()
+				var steps_c: int = 18
+				for ci in range(steps_c + 1):
+					var t_c: float = float(ci) / float(steps_c)
+					var inv_t: float = 1.0 - t_c
+					var pt_w: Vector2 = (inv_t * inv_t) * start_w + (2.0 * inv_t * t_c) * ctrl_w + (t_c * t_c) * m_start_w
+					curve_pts.append(mid_screen + (pt_w - mid_world) * px)
+				g.draw_polyline(curve_pts, Color(prev_col.r, prev_col.g, prev_col.b, 0.78), 1.8, true)
+				# Braking distance marker & live ETA
+				var v_peak: float = minf(max_spd, sqrt(accel_v * dist_w))
+				var d_brake: float = minf(dist_w * 0.80, (v_peak * v_peak) / (2.0 * accel_v))
+				var eta_s: float = turn_s + (2.0 * v_peak / accel_v) + maxf(0.0, dist_w - (v_peak * v_peak) / accel_v) / maxf(0.1, max_spd)
+				if dist_w > 4.0 and d_brake > 1.0:
+					var brk_t: float = clampf(1.0 - d_brake / dist_w, 0.15, 0.92)
+					var inv_b: float = 1.0 - brk_t
+					var brk_w: Vector2 = (inv_b * inv_b) * start_w + (2.0 * inv_b * brk_t) * ctrl_w + (brk_t * brk_t) * m_start_w
+					var brk_sc: Vector2 = mid_screen + (brk_w - mid_world) * px
+					var tan_w: Vector2 = (2.0 * inv_b * (ctrl_w - start_w) + 2.0 * brk_t * (m_start_w - ctrl_w)).normalized()
+					var perp_sc := Vector2(-tan_w.y, tan_w.x)
+					g.draw_line(brk_sc - perp_sc * 7.0, brk_sc + perp_sc * 7.0, Color(1.0, 0.72, 0.28, 0.92), 2.0, true)
+					g.draw_string(font, brk_sc + Vector2(8.0, 4.0), "BRK %dhx" % roundi(d_brake), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.76, 0.34, 0.92))
+				var hdg_tag: String = " · HDG %d°" % int(round(rad_to_deg(wrapf(drag.angle(), 0.0, TAU)))) if dragged else ""
+				var eta_lbl: String = ("WP + %d hx · ETA +%.0fs%s" % [roundi(dist_w), eta_s, hdg_tag]) if shift_held else ("%d hx · ETA %.0fs · BRK %dhx%s" % [roundi(dist_w), eta_s, roundi(d_brake), hdg_tag])
+				g.draw_string(font, m_start + Vector2(12, -10), eta_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, prev_col)
 		g._draw_move_marker(m_start, drag.angle(), dragged, prev_col)
 		if dragged:
 			g.draw_dashed_line(m_start, m_end, Color(prev_col, 0.65), 1.0, 5.0)
 	# Build 263: Broadside Fire-Control Readiness & ToT Penetration Callout on active tracked target.
-	if str(g.state) == "plan" and not f_aiming and not b_aiming and not bool(g.probe_aiming):
+	var cur_st_m: String = str(g.state)
+	if cur_st_m == "plan" and not f_aiming and not b_aiming and not bool(g.probe_aiming):
 		var act_f: Dictionary = g._active_friendly()
 		if not act_f.is_empty() and bool(act_f.get("alive", false)):
 			var fc_tgt: Dictionary = g._target_of(act_f)
@@ -2499,6 +2557,79 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 					var hit_txt: String = "~%d leakers" % est_h if est_h > 0 else "PD HEAVY (~0 leakers)"
 					var fc_txt: String = "FC [%s T+%.0fs] · %d/%d tubes · %d msl -> %s" % [s_tag, eta_v, b_t, tot_t, p_msl, hit_txt]
 					g.draw_string(font, tgt_sc + Vector2(14, 24), fc_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, fc_col)
+	# Build 407 (Packet 10): On-map Firing Solution Ghost when hovering a detected enemy while paused.
+	if (cur_st_m == "plan" or cur_st_m == "pause") and not m_pending and not f_aiming and not b_aiming and not bool(g.probe_aiming):
+		_draw_paused_firing_solution_ghost(mid_world, mid_screen, px, font)
+
+
+func _draw_paused_firing_solution_ghost(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var act_f: Dictionary = g._active_friendly()
+	if act_f.is_empty() or not bool(act_f.get("alive", false)):
+		return
+	var hover_pt: Vector2 = Vector2(g.map_hover)
+	if hover_pt == Vector2.ZERO:
+		return
+	var hit_rad: float = maxf(20.0, 2.4 * px)
+	var hov_e: Dictionary = {}
+	var best_d: float = hit_rad
+	for eh_i in (g.hostiles as Array):
+		var eh: Dictionary = eh_i as Dictionary
+		if not bool(eh.get("alive", false)) or not bool(g._detected_ship(eh)):
+			continue
+		var e_sc: Vector2 = mid_screen + (Vector2(eh["pos"]) - mid_world) * px
+		var d_sc: float = e_sc.distance_to(hover_pt)
+		if d_sc < best_d:
+			best_d = d_sc
+			hov_e = eh
+	if hov_e.is_empty():
+		return
+	var f_pos: Vector2 = Vector2(act_f["pos"])
+	var e_pos: Vector2 = Vector2(hov_e["pos"])
+	var f_sc: Vector2 = mid_screen + (f_pos - mid_world) * px
+	var tgt_sc: Vector2 = mid_screen + (e_pos - mid_world) * px
+	var tb: Dictionary = g._tubes_bearing(act_f, hov_e, float(act_f.get("facing", 0.0)))
+	var bear_n: int = int(tb.get("count", 0))
+	var tot_n: int = int(tb.get("total", 0))
+	var est: Dictionary = g._estimate(act_f, hov_e, maxi(1, bear_n))
+	var rng_hx: int = int(est.get("range", roundi(f_pos.distance_to(e_pos))))
+	var mql_v: int = int(est.get("mql", 0))
+	var hits_v: int = int(est.get("hits", 0))
+	var side_s: String = str(est.get("side", "sidewall")).to_upper()
+	var on_wedge: bool = bool(est.get("wedge", false))
+	var los_blk: bool = is_los_blocked(f_pos, e_pos)
+	var msl_spd: float = maxf(0.1, float(g.MISSILE_SPEED))
+	var tot_s: float = float(rng_hx) / msl_spd
+	var sync_lbl: String = "ToT" if (g.sync_mode_option != null and int(g.sync_mode_option.selected) == 1) else "SYNC"
+	# Faint firing-solution ghost sightline
+	var line_col: Color = Color(1.0, 0.45, 0.35, 0.55) if (on_wedge or los_blk or bear_n <= 0) else Color(0.42, 0.96, 0.88, 0.55)
+	g.draw_dashed_line(f_sc, tgt_sc, line_col, 1.4, 6.0)
+	g.draw_arc(tgt_sc, 18.0, 0.0, TAU, 24, Color(line_col.r, line_col.g, line_col.b, 0.65), 1.3, true)
+	# Compact Firing Solution Ghost telemetry card
+	var e_name: String = str(g._shown_name(hov_e))
+	var l0: String = "FIRING SOLUTION · %s (%d hx)" % [e_name, rng_hx]
+	var l1: String = "Tubes: %d/%d bearing · ToT %.0fs (%s)" % [bear_n, tot_n, tot_s, sync_lbl]
+	var l2: String = "⚠ WEDGE ASPECT — IMPENETRABLE" if on_wedge else ("Aspect: %s · ~%d leakers" % [side_s, hits_v])
+	var l3: String = "⚠ LOS / TERRAIN OBSTRUCTED · MQL %d" % mql_v if los_blk else ("LOS: CLEAR · MQL %d" % mql_v)
+	var lines: Array[String] = [l0, l1, l2, l3]
+	var max_w: float = 190.0
+	for ln in lines:
+		var sz: Vector2 = font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+		max_w = maxf(max_w, sz.x + 18.0)
+	var card_h: float = 64.0
+	var g_sz: Vector2 = g.size
+	var cx: float = tgt_sc.x + 22.0
+	if cx + max_w > g_sz.x - 12.0:
+		cx = maxf(12.0, tgt_sc.x - max_w - 22.0)
+	var cy: float = clampf(tgt_sc.y - card_h * 0.5, 42.0, maxf(42.0, g_sz.y - card_h - 110.0))
+	var card_r := Rect2(cx, cy, max_w, card_h)
+	g.draw_rect(card_r, Color(0.04, 0.06, 0.10, 0.90), true)
+	g.draw_rect(card_r, Color(line_col.r, line_col.g, line_col.b, 0.85), false, 1.4)
+	g.draw_string(font, Vector2(cx + 8.0, cy + 14.0), l0, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.94, 0.97, 1.0))
+	g.draw_string(font, Vector2(cx + 8.0, cy + 28.0), l1, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.72, 0.92, 1.0))
+	var c2: Color = Color(1.0, 0.44, 0.36) if on_wedge else (Color(0.46, 0.98, 0.72) if hits_v > 0 else Color(1.0, 0.82, 0.38))
+	g.draw_string(font, Vector2(cx + 8.0, cy + 42.0), l2, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, c2)
+	var c3: Color = Color(1.0, 0.74, 0.32) if los_blk else Color(0.68, 0.82, 0.92)
+	g.draw_string(font, Vector2(cx + 8.0, cy + 56.0), l3, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, c3)
 
 
 func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:

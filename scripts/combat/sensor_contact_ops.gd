@@ -72,7 +72,8 @@ func _on_silent_pressed() -> void:
 # Build 250: Active Electronic Warfare mode toggle (Passive / Active Jamming / Sensor Burn-Through).
 func _set_ew_mode(mode: String) -> void:
 	var active: Dictionary = g._active_friendly()
-	if active.is_empty() or str(g.state) != "plan" or bool(g.replay_mode) or not bool(active["alive"]):
+	var cur_st: String = str(g.state)
+	if active.is_empty() or (cur_st != "plan" and cur_st != "pause") or bool(g.replay_mode) or not bool(active["alive"]):
 		return
 	var norm: String = mode if DefenseResolverType.EW_MODE_DEFS.has(mode) else "passive"
 	if norm != "passive" and StealthType.active(active):
@@ -107,7 +108,8 @@ func _set_ew_mode(mode: String) -> void:
 
 
 func _set_decoy_mode(mode: String) -> void:
-	if g.replay_mode or g.state != "plan":
+	var cur_st: String = str(g.state)
+	if bool(g.replay_mode) or (cur_st != "plan" and cur_st != "pause"):
 		return
 	var norm: String = mode.strip_edges().to_lower()
 	if not DefenseResolverType.DECOY_MODES.has(norm):
@@ -711,6 +713,7 @@ func _update_contacts(dt: float) -> void:
 					if g.tactical_audio != null:
 						g.tactical_audio.play("contact_alert", null, 0.95)
 					g._trigger_auto_slow("new contact %s" % g._shown_name(target))
+					g._push_tactical_alert("new_contact", "NEW CONTACT: %s" % g._shown_name(target), tgt_pos, sight_id)
 					g._trigger_auto_pause("new_contact", "new contact: %s" % g._shown_name(target))
 					var spotter: Dictionary = g._nearest_living_friendly(tgt_pos)
 					if not spotter.is_empty():

@@ -244,7 +244,7 @@
 
 ---
 
-### [ ] Packet 10 — Tactical Pause UX, Waypoint Actions, Hotkeys & Compact HUD
+### [x] Done (Build 407) — Packet 10 — Tactical Pause UX, Waypoint Actions, Hotkeys & Compact HUD
 - **Target Build:** `Build 403` · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Eliminate the WeGo pause lockout, empower precise waypoint chaining and paused firing previews, expand combat hotkeys, and offer a sleeker *Homeworld*-style Compact HUD option.
 - **Exact Tasks & Files/Line Anchors:**
