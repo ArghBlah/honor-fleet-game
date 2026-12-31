@@ -546,8 +546,8 @@ func _make_ship_thumb(cid: String, tons: int, dimmed: bool = false) -> Control:
 	frame.custom_minimum_size = Vector2(76.0, 36.0)
 	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var fsb := StyleBoxFlat.new()
-	fsb.bg_color = Color(0.02, 0.04, 0.07, 0.92)
-	fsb.border_color = Color(0.24, 0.48, 0.68, 0.45 if not dimmed else 0.24)
+	fsb.bg_color = Color(0.05, 0.08, 0.13, 0.94) if dimmed else Color(0.02, 0.04, 0.07, 0.92)
+	fsb.border_color = Color(0.46, 0.44, 0.34, 0.54) if dimmed else Color(0.24, 0.48, 0.68, 0.45)
 	fsb.set_border_width_all(1)
 	fsb.set_corner_radius_all(2)
 	fsb.content_margin_left = 3.0
@@ -561,7 +561,7 @@ func _make_ship_thumb(cid: String, tons: int, dimmed: bool = false) -> Control:
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.custom_minimum_size = Vector2(70.0, 32.0)
 	if dimmed:
-		tr.modulate = Color(0.65, 0.68, 0.72, 0.62)
+		tr.modulate = Color(0.86, 0.89, 0.94, 0.86)
 	frame.add_child(tr)
 	return frame
 

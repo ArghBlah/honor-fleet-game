@@ -133,6 +133,8 @@ func draw_map() -> void:
 				g.vector_vfx.back_buffer_copy.visible = false
 			if g.vector_vfx.shockwave_canvas != null:
 				g.vector_vfx.shockwave_canvas.visible = false
+			if g.vector_vfx.vignette_canvas != null:
+				g.vector_vfx.vignette_canvas.visible = false
 			if g.vector_vfx.ship_sprite_layer != null:
 				g.vector_vfx.ship_sprite_layer.visible = false
 			if g.vector_vfx.ship_3d_layer != null:
@@ -152,13 +154,21 @@ func draw_map() -> void:
 				g.vector_vfx.back_buffer_copy.visible = false
 			if g.vector_vfx.shockwave_canvas != null:
 				g.vector_vfx.shockwave_canvas.visible = false
+			if g.vector_vfx.vignette_canvas != null:
+				g.vector_vfx.vignette_canvas.visible = false
+	var bd_spec: Dictionary = _backdrop.get_spec() if _backdrop != null else {}
 	var l_dir: Vector2 = _backdrop.get_light_dir() if _backdrop != null else Vector2(0.75, -0.55).normalized()
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null:
 		g.vector_vfx.ship_sprite_layer.visible = show_battle_layers
 		g.vector_vfx.ship_sprite_layer.begin_frame(l_dir, float(g.game_time), bool(g.vector_vfx.bloom_enabled))
 	if g.vector_vfx != null and g.vector_vfx.ship_3d_layer != null:
 		g.vector_vfx.ship_3d_layer.visible = show_battle_layers
-		g.vector_vfx.ship_3d_layer.begin_frame(g_size, l_dir, float(g.game_time))
+		var ibl_colors: Dictionary = {
+			"sun_color": bd_spec.get("sun_color", Color(1.0, 0.94, 0.84)),
+			"neb_col_a": bd_spec.get("neb_col_a", Color(0.16, 0.28, 0.42)),
+			"neb_col_b": bd_spec.get("neb_col_b", Color(0.28, 0.36, 0.48)),
+		}
+		g.vector_vfx.ship_3d_layer.begin_frame(g_size, l_dir, float(g.game_time), ibl_colors)
 	var fleet_arr: Array = g.fleet
 	var framed: Array = g._living(fleet_arr)
 	if framed.is_empty():
@@ -3091,6 +3101,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var is_q_disg: bool = QShipOpsType.is_disguised(s)
 	var fac_str: String = str(g._side_faction(is_host))
 	var use_zoom_lod: bool = TacticalLodClusterType.should_draw_individual_icon(_lod_tier)
+	var is_3d_active: bool = (g.vector_vfx != null and g.vector_vfx.is_3d_ships_active())
 	if use_zoom_lod:
 		_draw_tactical_lod_icon(s, tons, sc, use_facing, col, cad_hull_frac)
 	elif use_sprite:
@@ -3104,7 +3115,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			if not _submit_sprite_hull(s, tons, sc, use_facing, lac_spr_hl, col, fac_str, false, 0.85, cad_flash, cad_hull_frac):
 				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, lac_spr_hl, col, fac_str, false, 0.85, cad_flash, cad_hull_frac)
 		else:
-			_draw_wedge_glow(s, tons, sc, half_len)
+			if not is_3d_active:
+				_draw_wedge_glow(s, tons, sc, half_len)
 			if _submit_sprite_hull(s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac):
 				if half_len >= 16.0:
 					_draw_sprite_weapon_flashes(s, sc, use_facing, half_len, is_host, l_px)
@@ -3172,7 +3184,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		_draw_wedge_glow(s, tons, sc, half_len)
 		_draw_silhouette(tons, sc, use_facing, half_len, col)
 	var show_ship_ovl_s: bool = TacticalLodClusterType.show_ship_overlays(_zoom_meter_val)
-	if show_ship_ovl_s and not use_zoom_lod and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and half_len >= 9.0 and not is_q_disg and not bool(s.get("is_lac_squadron", false)) and not StealthType.is_dark(s):
+	if show_ship_ovl_s and not is_3d_active and not use_zoom_lod and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and half_len >= 9.0 and not is_q_disg and not bool(s.get("is_lac_squadron", false)) and not StealthType.is_dark(s):
 		var wedge_val: float = float(g._wedge_strength(s))
 		if wedge_val > 0.05:
 			var is_ot: bool = bool(s.get("overthrust", false))

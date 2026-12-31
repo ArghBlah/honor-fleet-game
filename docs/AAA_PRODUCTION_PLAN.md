@@ -140,7 +140,7 @@
 
 ## Phase 2 — Vertical Slice Polish: *"The Homeworld Leap"*
 
-### [ ] Packet 05 — 3D Ship Lighting, HDR Bloom, Space IBL, Self-Shadows & Blown-Out Shipyard Fix
+### [x] Done (Build 398) — Packet 05 — 3D Ship Lighting, HDR Bloom, Space IBL, Self-Shadows & Blown-Out Shipyard Fix
 - **Target Build:** `Build 398` · **Owner:** `[Antigravity]` · **Effort:** `M`
 - **Goal:** Eliminate flat plastic shading and the pure-white blown-out 3D shipyard (`HMSS Hephaestus`), unlock true optical HDR bloom on 3D emissives, add space-tinted metallic reflections + crisp solar self-shadows, and kill triple-stacked wedges.
 - **Exact Tasks & Files/Line Anchors:**

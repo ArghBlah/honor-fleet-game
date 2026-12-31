@@ -38,6 +38,14 @@ class ShockwaveCanvas:
 		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
 
 
+class VignetteCanvas:
+	extends Node2D
+	var vp_size := Vector2(1920.0, 1080.0)
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
+
+
 class LabelOverlayCanvas:
 	extends Node2D
 	var host_ctrl: Control = null
@@ -54,8 +62,10 @@ var ship_3d_layer: Ship3DLayerType
 var neon_canvas: NeonCanvas
 var back_buffer_copy: BackBufferCopy
 var shockwave_canvas: ShockwaveCanvas
+var vignette_canvas: VignetteCanvas
 var label_overlay_canvas: LabelOverlayCanvas
 var shockwave_mat: ShaderMaterial
+var vignette_mat: ShaderMaterial
 var breakup_vfx: ShipBreakupVfxType = ShipBreakupVfxType.new()
 var bloom_enabled := true
 var warp_grid_enabled := true
@@ -134,6 +144,8 @@ func reset() -> void:
 		back_buffer_copy.visible = false
 	if shockwave_canvas != null:
 		shockwave_canvas.visible = false
+	if vignette_canvas != null:
+		vignette_canvas.visible = false
 	if label_overlay_canvas != null:
 		label_overlay_canvas.queue_redraw()
 
@@ -151,6 +163,7 @@ func shutdown() -> void:
 	if label_overlay_canvas != null and is_instance_valid(label_overlay_canvas):
 		label_overlay_canvas.host_ctrl = null
 	shockwave_mat = null
+	vignette_mat = null
 	g = null
 
 
@@ -166,20 +179,27 @@ func setup_gpu_bloom() -> void:
 		world_env = WorldEnvironment.new()
 		var env := Environment.new()
 		env.background_mode = Environment.BG_CANVAS
+		# Build 398 (Packet 05): Unified main-viewport ACES tonemap, 5-mip optical HDR bloom & subtle filmic grade
+		env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		env.tonemap_exposure = 1.08
+		env.tonemap_white = 4.5
 		env.glow_enabled = bloom_enabled
 		env.glow_normalized = true
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-		# Build 235: Calibrated for Forward+ Metal linear HDR2D (crisp neon halos without blowing out CIC UI text).
-		env.glow_hdr_threshold = 1.15
+		env.glow_hdr_threshold = 1.12
 		env.glow_hdr_scale = 1.5
-		env.glow_intensity = 0.52
-		env.glow_strength = 0.78
-		env.glow_bloom = 0.08
-		# Build 105: 2 glow mip levels instead of 4 cuts GPU bloom downsample/blur cost nearly in half.
-		env.set_glow_level(0, 0.55)
-		env.set_glow_level(1, 0.85)
-		env.set_glow_level(2, 0.0)
-		env.set_glow_level(3, 0.0)
+		env.glow_intensity = 0.48
+		env.glow_strength = 0.80
+		env.glow_bloom = 0.06
+		env.set_glow_level(0, 0.25)
+		env.set_glow_level(1, 0.55)
+		env.set_glow_level(2, 0.80)
+		env.set_glow_level(3, 0.45)
+		env.set_glow_level(4, 0.20)
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.02
+		env.adjustment_contrast = 1.06
+		env.adjustment_saturation = 1.08
 		world_env.environment = env
 		g.add_child(world_env)
 	if ship_sprite_layer == null:
@@ -211,13 +231,34 @@ func setup_gpu_bloom() -> void:
 		shockwave_canvas.material = shockwave_mat
 		shockwave_canvas.visible = false
 		g.add_child(shockwave_canvas)
+	if vignette_canvas == null:
+		vignette_canvas = VignetteCanvas.new()
+		vignette_canvas.name = "TacticalVignetteOverlay"
+		var vsh := Shader.new()
+		vsh.code = """
+shader_type canvas_item;
+render_mode unshaded, blend_mix;
+
+void fragment() {
+	vec2 uv = UV * 2.0 - vec2(1.0);
+	uv.x *= 1.15;
+	float d = length(uv);
+	float vig = smoothstep(0.68, 1.48, d);
+	COLOR = vec4(0.012, 0.022, 0.042, vig * 0.26);
+}
+"""
+		vignette_mat = ShaderMaterial.new()
+		vignette_mat.shader = vsh
+		vignette_canvas.material = vignette_mat
+		vignette_canvas.visible = false
+		g.add_child(vignette_canvas)
 	if label_overlay_canvas == null:
 		label_overlay_canvas = LabelOverlayCanvas.new()
 		label_overlay_canvas.name = "TacticalLabelOverlay"
 		label_overlay_canvas.host_ctrl = g
 		g.add_child(label_overlay_canvas)
 	# Deterministic z-order strictly behind all HUD Controls (all z_index = 0):
-	# 0: ship_sprite_layer | 1: ship_3d_layer | 2: titanic_vfx_layer | 3: neon_canvas | 4: BackBufferCopy | 5: ShockwaveOverlay | 6: LabelOverlayCanvas
+	# 0: ship_sprite_layer | 1: ship_3d_layer | 2: titanic_vfx_layer | 3: neon_canvas | 4: BackBufferCopy | 5: ShockwaveOverlay | 6: VignetteOverlay | 7: LabelOverlayCanvas
 	g.move_child(ship_sprite_layer, 0)
 	g.move_child(ship_3d_layer, 1)
 	var next_idx: int = 2
@@ -227,7 +268,8 @@ func setup_gpu_bloom() -> void:
 	g.move_child(neon_canvas, next_idx)
 	g.move_child(back_buffer_copy, next_idx + 1)
 	g.move_child(shockwave_canvas, next_idx + 2)
-	g.move_child(label_overlay_canvas, next_idx + 3)
+	g.move_child(vignette_canvas, next_idx + 3)
+	g.move_child(label_overlay_canvas, next_idx + 4)
 
 
 func set_bloom_enabled(on: bool) -> void:
@@ -236,6 +278,8 @@ func set_bloom_enabled(on: bool) -> void:
 		var vp: Viewport = g.get_viewport()
 		if vp != null:
 			vp.use_hdr_2d = on
+	if ship_3d_layer != null:
+		ship_3d_layer.set_hdr_passthrough(on)
 	if world_env != null and world_env.environment != null:
 		world_env.environment.glow_enabled = on
 	if neon_canvas != null:
@@ -262,6 +306,11 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 		neon_canvas.visible = show_battle_vfx
 		if neon_canvas.visible:
 			neon_canvas.queue_redraw()
+	if vignette_canvas != null:
+		vignette_canvas.visible = show_battle_vfx
+		if vignette_canvas.visible:
+			vignette_canvas.vp_size = g.size
+			vignette_canvas.queue_redraw()
 	if label_overlay_canvas != null:
 		label_overlay_canvas.visible = show_battle_vfx
 		if label_overlay_canvas.visible:

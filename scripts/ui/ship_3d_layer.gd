@@ -18,6 +18,9 @@ var _world_env: WorldEnvironment = null
 var _key_light: DirectionalLight3D = null
 var _fill_light: DirectionalLight3D = null
 var _rim_light: DirectionalLight3D = null
+var _sky: Sky = null
+var _sky_mat: ProceduralSkyMaterial = null
+var _last_sky_sig: String = ""
 var _ships_root: Node3D = null
 
 var _proto_cache: Dictionary = {}         # model_path -> Node3D prototype (unparented)
@@ -75,6 +78,9 @@ func _release_cached_resources() -> void:
 	_wreck_clip_shader = null
 	_wedge_quad = null
 	_plume_quad = null
+	_sky = null
+	_sky_mat = null
+	_last_sky_sig = ""
 
 
 func _setup_viewport() -> void:
@@ -86,7 +92,7 @@ func _setup_viewport() -> void:
 	_sub_vp.own_world_3d = true
 	_sub_vp.msaa_3d = _msaa_enum_for_samples(GameSettingsType.msaa_3d())
 	_sub_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	_sub_vp.use_hdr_2d = false
+	_sub_vp.use_hdr_2d = true
 	_sub_vp.handle_input_locally = false
 	_sub_vp.gui_disable_input = true
 	_sub_vp.size = Vector2i(1280, 720)
@@ -97,11 +103,24 @@ func _setup_viewport() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.background_color = Color(0.0, 0.0, 0.0, 0.0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.40, 0.53, 0.68, 1.0)
-	env.ambient_light_energy = 0.52
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.14
+	# Procedural Space IBL so metallic armor & titanium catch live nebula/starlight reflections
+	_sky_mat = ProceduralSkyMaterial.new()
+	_sky_mat.sky_top_color = Color(0.06, 0.11, 0.20)
+	_sky_mat.sky_horizon_color = Color(0.18, 0.28, 0.42)
+	_sky_mat.ground_bottom_color = Color(0.02, 0.03, 0.055)
+	_sky_mat.ground_horizon_color = Color(0.07, 0.11, 0.18)
+	_sky_mat.sun_angle_max = 18.0
+	_sky_mat.sun_curve = 0.25
+	_sky = Sky.new()
+	_sky.sky_material = _sky_mat
+	env.sky = _sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 1.0
+	env.ambient_light_energy = 0.36
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	# Keep internal SubViewport linear so emissives > 1.12 survive into the main HDR bloom pass
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = 1.0
 	_world_env.environment = env
 	_sub_vp.add_child(_world_env)
 
@@ -116,28 +135,34 @@ func _setup_viewport() -> void:
 	_camera.current = true
 	_sub_vp.add_child(_camera)
 
-	# 3-point naval starlight rig: warm key synced to backdrop + cool space fill + crisp bevel rim
+	# Rebalanced 3-point shadowed starlight rig: raking key + cool space fill + grazing rim
 	_key_light = DirectionalLight3D.new()
 	_key_light.name = "KeyStarLight"
 	_key_light.light_color = Color(1.0, 0.97, 0.91)
-	_key_light.light_energy = 2.75
-	_key_light.shadow_enabled = false
+	_key_light.light_energy = 1.48
+	_key_light.shadow_enabled = true
+	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_key_light.directional_shadow_max_distance = 900.0
+	_key_light.shadow_bias = 0.04
+	_key_light.shadow_normal_bias = 1.2
+	_key_light.shadow_blur = 0.6
+	_key_light.shadow_opacity = 0.78
 	_sub_vp.add_child(_key_light)
 
 	_fill_light = DirectionalLight3D.new()
 	_fill_light.name = "SpaceFillLight"
-	_fill_light.light_color = Color(0.54, 0.75, 0.98)
-	_fill_light.light_energy = 0.82
+	_fill_light.light_color = Color(0.42, 0.64, 0.92)
+	_fill_light.light_energy = 0.28
 	_fill_light.shadow_enabled = false
-	_fill_light.look_at_from_position(Vector3(-0.6, -0.5, 0.6), Vector3.ZERO, Vector3.UP)
+	_fill_light.look_at_from_position(Vector3(-0.7, -0.45, 0.32), Vector3.ZERO, Vector3.UP)
 	_sub_vp.add_child(_fill_light)
 
 	_rim_light = DirectionalLight3D.new()
 	_rim_light.name = "BevelRimLight"
-	_rim_light.light_color = Color(0.84, 0.94, 1.0)
-	_rim_light.light_energy = 0.85
+	_rim_light.light_color = Color(0.76, 0.90, 1.0)
+	_rim_light.light_energy = 0.42
 	_rim_light.shadow_enabled = false
-	_rim_light.look_at_from_position(Vector3(-0.25, 0.85, 0.32), Vector3.ZERO, Vector3.FORWARD)
+	_rim_light.look_at_from_position(Vector3(-0.65, 0.55, 0.16), Vector3.ZERO, Vector3.UP)
 	_sub_vp.add_child(_rim_light)
 
 	_ships_root = Node3D.new()
@@ -164,6 +189,11 @@ static func _msaa_enum_for_samples(samples: int) -> int:
 func set_msaa_level(samples: int) -> void:
 	if _sub_vp != null:
 		_sub_vp.msaa_3d = _msaa_enum_for_samples(samples)
+
+
+func set_hdr_passthrough(on: bool) -> void:
+	if _sub_vp != null:
+		_sub_vp.use_hdr_2d = on
 
 
 func _ensure_shared_vfx_resources() -> void:
@@ -291,14 +321,20 @@ uniform float shimmer_seed = 0.0;
 
 void fragment() {
 	vec2 p = UV * 2.0 - vec2(1.0);
-	float ell = length(vec2(p.x * 0.95, p.y * 1.15));
-	float mask = smoothstep(1.0, 0.25, ell);
-	// Subtle gravitational band ripple along the hull axis
-	float wave = 0.78 + 0.22 * sin(p.x * 9.5 - sim_time * 3.8 + shimmer_seed);
-	float edge_rim = smoothstep(0.35, 0.82, abs(p.y)) * 0.55 + 0.45;
-	float a = mask * wave * edge_rim * wedge_color.a;
-	ALBEDO = wedge_color.rgb * (0.95 + 0.35 * wave);
-	ALPHA = clamp(a, 0.0, 0.65);
+	float bow_taper = smoothstep(1.0, 0.25, abs(p.x));
+	float curve = mix(0.46, 0.72, bow_taper);
+	// Dual curved gravitic filaments bracketing the hull flanks
+	float fil_d = abs(abs(p.y) - curve);
+	float filament = smoothstep(0.16, 0.0, fil_d) * pow(bow_taper, 0.65);
+	float inner_core = smoothstep(0.06, 0.0, fil_d) * bow_taper;
+	// Delicate translucent gravitational distortion sheet between the filaments
+	float sheet = smoothstep(curve + 0.06, curve * 0.25, abs(p.y)) * smoothstep(1.0, 0.20, abs(p.x)) * 0.26;
+	float wave = 0.76 + 0.24 * sin(p.x * 11.0 - sim_time * 4.2 + shimmer_seed);
+	float a = clamp((filament * 0.92 + sheet) * wave * wedge_color.a, 0.0, 0.72);
+	vec3 col = wedge_color.rgb * (1.05 + 0.40 * wave);
+	col = mix(col, vec3(0.92, 0.98, 1.0) * 1.45, inner_core * 0.68);
+	ALBEDO = col;
+	ALPHA = a;
 }
 """
 	if _plume_shader == null:
@@ -450,7 +486,7 @@ void fragment() {
 """
 	if _wedge_quad == null:
 		_wedge_quad = QuadMesh.new()
-		_wedge_quad.size = Vector2(0.88, 0.24)
+		_wedge_quad.size = Vector2(0.96, 0.32)
 	if _plume_quad == null:
 		_plume_quad = QuadMesh.new()
 		_plume_quad.size = Vector2(0.36, 0.14)
@@ -500,8 +536,34 @@ func _load_prototype(model_path: String) -> Node3D:
 					proto = gen as Node3D
 				elif gen != null:
 					gen.free()
+	if proto != null and model_path.find("/stations/") >= 0:
+		_calibrate_station_materials(proto)
 	_proto_cache[model_path] = proto
 	return proto
+
+
+func _calibrate_station_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			var scount: int = mi.mesh.get_surface_count()
+			for si in range(scount):
+				var mat: Material = mi.get_active_material(si)
+				if mat is BaseMaterial3D:
+					var bm: BaseMaterial3D = mat as BaseMaterial3D
+					if not bm.emission_enabled and bm.albedo_color.get_luminance() > 0.52:
+						var dup: BaseMaterial3D = bm.duplicate() as BaseMaterial3D
+						dup.albedo_color = Color(
+							bm.albedo_color.r * 0.62,
+							bm.albedo_color.g * 0.64,
+							bm.albedo_color.b * 0.68,
+							bm.albedo_color.a
+						)
+						dup.metallic = maxf(bm.metallic, 0.45)
+						dup.roughness = maxf(bm.roughness, 0.44)
+						mi.set_surface_override_material(si, dup)
+	for ch in node.get_children():
+		_calibrate_station_materials(ch)
 
 
 func _attach_vfx_children(clone: Node3D) -> void:
@@ -726,7 +788,7 @@ func _sync_viewport_size(vp_size: Vector2) -> void:
 		_camera.position = Vector3(float(w) * 0.5, -float(h) * 0.5, 500.0)
 
 
-func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0) -> void:
+func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0, env_colors: Dictionary = {}) -> void:
 	if _sub_vp == null:
 		_setup_viewport()
 	_sync_viewport_size(vp_size)
@@ -736,10 +798,28 @@ func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0) ->
 		_used_counts[k] = 0
 	for wk in _wreck_used_counts.keys():
 		_wreck_used_counts[wk] = 0
-	# Sync directional starlight with 2D BattlespaceBackdrop (2D +Y down -> 3D -Y)
+	# Sync directional starlight & Space IBL sky colors with BattlespaceBackdrop (2D +Y down -> 3D -Y)
+	var sun_col: Color = env_colors.get("sun_color", Color(1.0, 0.96, 0.90)) as Color
+	var neb_a: Color = env_colors.get("neb_col_a", Color(0.14, 0.24, 0.38)) as Color
+	var neb_b: Color = env_colors.get("neb_col_b", Color(0.24, 0.32, 0.44)) as Color
 	var ld: Vector2 = light_dir.normalized() if light_dir.length_squared() > 0.0001 else Vector2(0.75, -0.55).normalized()
-	var key_from := Vector3(ld.x * 0.85, -ld.y * 0.85, 0.95).normalized()
+	var key_from := Vector3(ld.x * 1.15, -ld.y * 1.15, 0.56).normalized()
 	_key_light.look_at_from_position(key_from * 10.0, Vector3.ZERO, Vector3.UP)
+	_key_light.light_color = sun_col.lerp(Color(1.0, 0.98, 0.94), 0.45)
+	var fill_from := Vector3(-ld.x * 0.90, ld.y * 0.90, 0.30).normalized()
+	_fill_light.look_at_from_position(fill_from * 10.0, Vector3.ZERO, Vector3.UP)
+	_fill_light.light_color = neb_a.lightened(0.38)
+	var rim_from := Vector3(-ld.x * 0.85, ld.y * 0.85, 0.16).normalized()
+	_rim_light.look_at_from_position(rim_from * 10.0, Vector3.ZERO, Vector3.UP)
+	_rim_light.light_color = neb_b.lerp(Color(0.84, 0.94, 1.0), 0.55)
+	if _sky_mat != null:
+		var sky_sig: String = "%s|%s|%s" % [sun_col.to_html(false), neb_a.to_html(false), neb_b.to_html(false)]
+		if sky_sig != _last_sky_sig:
+			_last_sky_sig = sky_sig
+			_sky_mat.sky_top_color = neb_a.darkened(0.45)
+			_sky_mat.sky_horizon_color = neb_b.lerp(sun_col, 0.25).darkened(0.20)
+			_sky_mat.ground_bottom_color = neb_a.darkened(0.78)
+			_sky_mat.ground_horizon_color = neb_b.darkened(0.55)
 
 
 func add_ship(
