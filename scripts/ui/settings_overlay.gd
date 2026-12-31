@@ -24,6 +24,7 @@ signal radio_subtitles_changed(enabled: bool)
 signal hotkeys_changed()
 signal auto_pause_changed()
 signal tactical_flow_changed(new_mode: String)
+signal video_settings_changed()
 signal export_debug_replay_requested()
 signal closed()
 
@@ -40,13 +41,29 @@ var _capturing_action := ""
 var _counted_capturing := false
 
 var _tab_display_btn: Button
+var _tab_video_btn: Button
 var _tab_audio_btn: Button
 var _tab_autopause_btn: Button
 var _tab_hotkeys_btn: Button
 var _display_page: VBoxContainer
+var _video_page: VBoxContainer
 var _audio_page: VBoxContainer
 var _autopause_page: VBoxContainer
 var _hotkeys_page: VBoxContainer
+var _video_hdr_lbl: Label
+var _cam_hdr_lbl: Label
+var _window_mode_btns: Dictionary = {}
+var _vsync_check: CheckBox
+var _max_fps_btns: Dictionary = {}
+var _msaa_btns: Dictionary = {}
+var _edge_scroll_check: CheckBox
+var _invert_wheel_check: CheckBox
+var _pan_speed_slider: HSlider
+var _pan_speed_lbl: Label
+var _zoom_speed_slider: HSlider
+var _zoom_speed_lbl: Label
+var _screen_shake_check: CheckBox
+var _reduce_flashes_check: CheckBox
 var _ap_hdr_lbl: Label
 var _ap_checks: Dictionary = {}
 var _flow_mode_btns: Dictionary = {}
@@ -219,6 +236,14 @@ func _build_ui() -> void:
 	_tab_display_btn.focus_mode = Control.FOCUS_NONE
 	_tab_display_btn.pressed.connect(func() -> void: set_active_tab("display"))
 	tab_row.add_child(_tab_display_btn)
+
+	_tab_video_btn = Button.new()
+	_tab_video_btn.text = "Video & Camera"
+	_tab_video_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_video_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	_tab_video_btn.focus_mode = Control.FOCUS_NONE
+	_tab_video_btn.pressed.connect(func() -> void: set_active_tab("video"))
+	tab_row.add_child(_tab_video_btn)
 
 	_tab_audio_btn = Button.new()
 	_tab_audio_btn.text = "Audio & Music"
@@ -473,6 +498,220 @@ func _build_ui() -> void:
 		)
 		cb_row.add_child(cbbtn)
 		colorblind_btns[cbid] = cbbtn
+
+	# --- Page 1B: Video & Camera (Packet 02 / Build 395) ---
+	_video_page = VBoxContainer.new()
+	_video_page.add_theme_constant_override("separation", 10)
+	_video_page.visible = false
+	vb.add_child(_video_page)
+
+	_video_hdr_lbl = Label.new()
+	_video_hdr_lbl.text = "VIDEO & PERFORMANCE"
+	_video_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_video_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_video_hdr_lbl)
+	_video_page.add_child(_video_hdr_lbl)
+
+	var wm_row := HBoxContainer.new()
+	wm_row.add_theme_constant_override("separation", 6)
+	_video_page.add_child(wm_row)
+	var wm_lbl := Label.new()
+	wm_lbl.text = "Window Mode:"
+	wm_lbl.custom_minimum_size = Vector2(148.0, 0.0)
+	wm_row.add_child(wm_lbl)
+	for wm_spec in [
+		{"id": "windowed", "label": "Windowed"},
+		{"id": "borderless", "label": "Borderless Fullscreen"},
+		{"id": "fullscreen", "label": "Fullscreen"},
+	]:
+		var wmd: Dictionary = wm_spec
+		var wmid: String = str(wmd["id"])
+		var wbtn := Button.new()
+		wbtn.text = str(wmd["label"])
+		wbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wbtn.pressed.connect(func() -> void:
+			if updating_ui:
+				return
+			GameSettingsType.set_window_mode(wmid, true)
+			video_settings_changed.emit()
+			refresh()
+		)
+		wm_row.add_child(wbtn)
+		_window_mode_btns[wmid] = wbtn
+
+	var vs_row := HBoxContainer.new()
+	vs_row.add_theme_constant_override("separation", 10)
+	_video_page.add_child(vs_row)
+	_vsync_check = CheckBox.new()
+	_vsync_check.text = "Vertical Sync (VSync)"
+	_vsync_check.custom_minimum_size = Vector2(210.0, 0.0)
+	_vsync_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_vsync_enabled(pressed, true)
+		video_settings_changed.emit()
+		refresh()
+	)
+	vs_row.add_child(_vsync_check)
+	var fps_lbl := Label.new()
+	fps_lbl.text = "Max FPS:"
+	vs_row.add_child(fps_lbl)
+	for fps_spec in [
+		{"id": 0, "label": "Unlimited"},
+		{"id": 30, "label": "30"},
+		{"id": 60, "label": "60"},
+		{"id": 120, "label": "120"},
+	]:
+		var fd: Dictionary = fps_spec
+		var fval: int = int(fd["id"])
+		var fbtn := Button.new()
+		fbtn.text = str(fd["label"])
+		fbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fbtn.pressed.connect(func() -> void:
+			if updating_ui:
+				return
+			GameSettingsType.set_max_fps(fval, true)
+			video_settings_changed.emit()
+			refresh()
+		)
+		vs_row.add_child(fbtn)
+		_max_fps_btns[fval] = fbtn
+
+	var msaa_row := HBoxContainer.new()
+	msaa_row.add_theme_constant_override("separation", 6)
+	_video_page.add_child(msaa_row)
+	var msaa_lbl := Label.new()
+	msaa_lbl.text = "3D Ship MSAA:"
+	msaa_lbl.custom_minimum_size = Vector2(148.0, 0.0)
+	msaa_row.add_child(msaa_lbl)
+	for ms_spec in [
+		{"id": 0, "label": "Off (Fastest)"},
+		{"id": 2, "label": "2× Balanced"},
+		{"id": 4, "label": "4× Sharp (Default)"},
+	]:
+		var msd: Dictionary = ms_spec
+		var mval: int = int(msd["id"])
+		var mbtn := Button.new()
+		mbtn.text = str(msd["label"])
+		mbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mbtn.pressed.connect(func() -> void:
+			if updating_ui:
+				return
+			GameSettingsType.set_msaa_3d(mval, true)
+			video_settings_changed.emit()
+			refresh()
+		)
+		msaa_row.add_child(mbtn)
+		_msaa_btns[mval] = mbtn
+
+	_video_page.add_child(HSeparator.new())
+
+	_cam_hdr_lbl = Label.new()
+	_cam_hdr_lbl.text = "CAMERA & ACCESSIBILITY COMFORT"
+	_cam_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_cam_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_cam_hdr_lbl)
+	_video_page.add_child(_cam_hdr_lbl)
+
+	var cam_chk_row := HBoxContainer.new()
+	cam_chk_row.add_theme_constant_override("separation", 18)
+	_video_page.add_child(cam_chk_row)
+	_edge_scroll_check = CheckBox.new()
+	_edge_scroll_check.text = "Edge Scrolling (pan near viewport borders)"
+	_edge_scroll_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_edge_scroll_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_edge_scroll_enabled(pressed, true)
+		refresh()
+	)
+	cam_chk_row.add_child(_edge_scroll_check)
+	_invert_wheel_check = CheckBox.new()
+	_invert_wheel_check.text = "Invert Zoom Wheel Direction"
+	_invert_wheel_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_invert_wheel_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_invert_zoom_wheel(pressed, true)
+		refresh()
+	)
+	cam_chk_row.add_child(_invert_wheel_check)
+
+	var pan_row := HBoxContainer.new()
+	pan_row.add_theme_constant_override("separation", 10)
+	_video_page.add_child(pan_row)
+	var pan_lbl := Label.new()
+	pan_lbl.text = "Camera Pan Speed:"
+	pan_lbl.custom_minimum_size = Vector2(158.0, 0.0)
+	pan_row.add_child(pan_lbl)
+	_pan_speed_slider = HSlider.new()
+	_pan_speed_slider.min_value = 50.0
+	_pan_speed_slider.max_value = 200.0
+	_pan_speed_slider.step = 10.0
+	_pan_speed_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pan_speed_slider.value_changed.connect(func(v: float) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_camera_pan_speed(v / 100.0, true)
+		if _pan_speed_lbl != null:
+			_pan_speed_lbl.text = "%d%%" % roundi(v)
+	)
+	pan_row.add_child(_pan_speed_slider)
+	_pan_speed_lbl = Label.new()
+	_pan_speed_lbl.custom_minimum_size = Vector2(54.0, 0.0)
+	_pan_speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	CicThemeType.apply_bold(_pan_speed_lbl)
+	pan_row.add_child(_pan_speed_lbl)
+
+	var zoom_row := HBoxContainer.new()
+	zoom_row.add_theme_constant_override("separation", 10)
+	_video_page.add_child(zoom_row)
+	var zoom_lbl := Label.new()
+	zoom_lbl.text = "Camera Zoom Speed:"
+	zoom_lbl.custom_minimum_size = Vector2(158.0, 0.0)
+	zoom_row.add_child(zoom_lbl)
+	_zoom_speed_slider = HSlider.new()
+	_zoom_speed_slider.min_value = 50.0
+	_zoom_speed_slider.max_value = 200.0
+	_zoom_speed_slider.step = 10.0
+	_zoom_speed_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_zoom_speed_slider.value_changed.connect(func(v: float) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_camera_zoom_speed(v / 100.0, true)
+		if _zoom_speed_lbl != null:
+			_zoom_speed_lbl.text = "%d%%" % roundi(v)
+	)
+	zoom_row.add_child(_zoom_speed_slider)
+	_zoom_speed_lbl = Label.new()
+	_zoom_speed_lbl.custom_minimum_size = Vector2(54.0, 0.0)
+	_zoom_speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	CicThemeType.apply_bold(_zoom_speed_lbl)
+	zoom_row.add_child(_zoom_speed_lbl)
+
+	var comf_row := HBoxContainer.new()
+	comf_row.add_theme_constant_override("separation", 18)
+	_video_page.add_child(comf_row)
+	_screen_shake_check = CheckBox.new()
+	_screen_shake_check.text = "Camera Screen Shake"
+	_screen_shake_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_screen_shake_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_screen_shake_enabled(pressed, true)
+		refresh()
+	)
+	comf_row.add_child(_screen_shake_check)
+	_reduce_flashes_check = CheckBox.new()
+	_reduce_flashes_check.text = "Reduce Bright Flashes & Strobes"
+	_reduce_flashes_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_reduce_flashes_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_reduce_flashes(pressed, true)
+		refresh()
+	)
+	comf_row.add_child(_reduce_flashes_check)
 
 	# --- Page 2: Audio & Music Manager (Build 337) ---
 	_audio_page = VBoxContainer.new()
@@ -1008,8 +1247,19 @@ func _build_ui() -> void:
 		GameSettingsType.reset_hotkeys(false)
 		GameSettingsType.reset_auto_pause(false)
 		GameSettingsType.set_show_zoom_meter(GameSettingsType.DEFAULT_SHOW_ZOOM_METER, false)
+		GameSettingsType.set_window_mode(GameSettingsType.DEFAULT_WINDOW_MODE, false)
+		GameSettingsType.set_vsync_enabled(GameSettingsType.DEFAULT_VSYNC_ENABLED, false)
+		GameSettingsType.set_max_fps(GameSettingsType.DEFAULT_MAX_FPS, false)
+		GameSettingsType.set_msaa_3d(GameSettingsType.DEFAULT_MSAA_3D, false)
+		GameSettingsType.set_edge_scroll_enabled(GameSettingsType.DEFAULT_EDGE_SCROLL_ENABLED, false)
+		GameSettingsType.set_camera_pan_speed(GameSettingsType.DEFAULT_CAMERA_PAN_SPEED, false)
+		GameSettingsType.set_camera_zoom_speed(GameSettingsType.DEFAULT_CAMERA_ZOOM_SPEED, false)
+		GameSettingsType.set_invert_zoom_wheel(GameSettingsType.DEFAULT_INVERT_ZOOM_WHEEL, false)
+		GameSettingsType.set_screen_shake_enabled(GameSettingsType.DEFAULT_SCREEN_SHAKE_ENABLED, false)
+		GameSettingsType.set_reduce_flashes(GameSettingsType.DEFAULT_REDUCE_FLASHES, false)
 		var def_tfm: String = GameSettingsType.set_tactical_flow_mode(GameSettingsType.DEFAULT_TACTICAL_FLOW_MODE, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
+		video_settings_changed.emit()
 		audio_volumes_changed.emit()
 		radio_subtitles_changed.emit(def_subs)
 		ship_cad_changed.emit(def_cad)
@@ -1300,12 +1550,14 @@ func _process(delta: float) -> void:
 
 func set_active_tab(tab_id: String) -> void:
 	_set_capturing_action("")
-	if tab_id == "hotkeys" or tab_id == "audio" or tab_id == "autopause":
+	if tab_id == "hotkeys" or tab_id == "audio" or tab_id == "autopause" or tab_id == "video":
 		_active_tab = tab_id
 	else:
 		_active_tab = "display"
 	if _display_page != null:
 		_display_page.visible = _active_tab == "display"
+	if _video_page != null:
+		_video_page.visible = _active_tab == "video"
 	if _audio_page != null:
 		_audio_page.visible = _active_tab == "audio"
 	if _autopause_page != null:
@@ -1410,6 +1662,14 @@ func refresh_cic_theme() -> void:
 		var d_act := _active_tab == "display"
 		_tab_display_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", d_act))
 		_tab_display_btn.add_theme_color_override("font_color", prim if d_act else txt_main)
+	if _tab_video_btn != null:
+		var v_act: bool = (_active_tab == "video")
+		_tab_video_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", v_act))
+		_tab_video_btn.add_theme_color_override("font_color", prim if v_act else txt_main)
+	if _video_hdr_lbl != null:
+		_video_hdr_lbl.add_theme_color_override("font_color", prim)
+	if _cam_hdr_lbl != null:
+		_cam_hdr_lbl.add_theme_color_override("font_color", prim)
 	if _tab_audio_btn != null:
 		var a_act := _active_tab == "audio"
 		_tab_audio_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", a_act))
@@ -1515,10 +1775,12 @@ func open_modal(initial_tab: String = "") -> void:
 	if _export_replay_status_lbl != null:
 		_export_replay_status_lbl.visible = false
 		_export_replay_status_lbl.text = ""
-	if initial_tab == "hotkeys" or initial_tab == "audio" or initial_tab == "autopause" or initial_tab == "display":
+	if initial_tab == "hotkeys" or initial_tab == "audio" or initial_tab == "autopause" or initial_tab == "display" or initial_tab == "video":
 		_active_tab = initial_tab
 	if _display_page != null:
 		_display_page.visible = _active_tab == "display"
+	if _video_page != null:
+		_video_page.visible = _active_tab == "video"
 	if _audio_page != null:
 		_audio_page.visible = _active_tab == "audio"
 	if _autopause_page != null:
@@ -1591,6 +1853,36 @@ func refresh() -> void:
 		music_stingers_check.set_pressed_no_signal(GameSettingsType.music_stingers_enabled())
 	if zoom_meter_check != null:
 		zoom_meter_check.set_pressed_no_signal(GameSettingsType.show_zoom_meter())
+	var cur_wm: String = GameSettingsType.window_mode()
+	for wmid in _window_mode_btns.keys():
+		var wb: Button = _window_mode_btns[wmid]
+		wb.modulate = CicThemeType.token("good") if str(wmid) == cur_wm else Color(0.84, 0.88, 0.92)
+	if _vsync_check != null:
+		_vsync_check.set_pressed_no_signal(GameSettingsType.vsync_enabled())
+	var cur_fps: int = GameSettingsType.max_fps()
+	for fval in _max_fps_btns.keys():
+		var fb: Button = _max_fps_btns[fval]
+		fb.modulate = CicThemeType.token("good") if int(fval) == cur_fps else Color(0.84, 0.88, 0.92)
+	var cur_msaa: int = GameSettingsType.msaa_3d()
+	for mval in _msaa_btns.keys():
+		var msb: Button = _msaa_btns[mval]
+		msb.modulate = CicThemeType.token("good") if int(mval) == cur_msaa else Color(0.84, 0.88, 0.92)
+	if _edge_scroll_check != null:
+		_edge_scroll_check.set_pressed_no_signal(GameSettingsType.edge_scroll_enabled())
+	if _invert_wheel_check != null:
+		_invert_wheel_check.set_pressed_no_signal(GameSettingsType.invert_zoom_wheel())
+	if _pan_speed_slider != null and _pan_speed_lbl != null:
+		var pan_pct: int = roundi(GameSettingsType.camera_pan_speed() * 100.0)
+		_pan_speed_slider.value = float(pan_pct)
+		_pan_speed_lbl.text = "%d%%" % pan_pct
+	if _zoom_speed_slider != null and _zoom_speed_lbl != null:
+		var z_pct: int = roundi(GameSettingsType.camera_zoom_speed() * 100.0)
+		_zoom_speed_slider.value = float(z_pct)
+		_zoom_speed_lbl.text = "%d%%" % z_pct
+	if _screen_shake_check != null:
+		_screen_shake_check.set_pressed_no_signal(GameSettingsType.screen_shake_enabled())
+	if _reduce_flashes_check != null:
+		_reduce_flashes_check.set_pressed_no_signal(GameSettingsType.reduce_flashes())
 	var cur_sm: String = GameSettingsType.ship_render_mode()
 	for smid in ship_mode_btns.keys():
 		var sb: Button = ship_mode_btns[smid]

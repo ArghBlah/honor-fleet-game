@@ -4145,8 +4145,20 @@ func _process(delta: float) -> void:
 				pan.y -= 1.0
 			if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
 				pan.y += 1.0
+			if GameSettingsType.edge_scroll_enabled() and not _is_modal_blocking():
+				var mp: Vector2 = get_local_mouse_position()
+				if mp.x >= 0.0 and mp.y >= 0.0 and mp.x <= size.x and mp.y <= size.y:
+					const EDGE_PX: float = 14.0
+					if mp.x <= EDGE_PX:
+						pan.x -= 1.0
+					elif mp.x >= size.x - EDGE_PX:
+						pan.x += 1.0
+					if mp.y <= EDGE_PX:
+						pan.y -= 1.0
+					elif mp.y >= size.y - EDGE_PX:
+						pan.y += 1.0
 		var dt_pan: float = minf(delta, 0.1)
-		var max_spd_w: float = 380.0 / maxf(0.35, map_zoom)
+		var max_spd_w: float = (380.0 * GameSettingsType.camera_pan_speed()) / maxf(0.35, map_zoom)
 		if pan != Vector2.ZERO:
 			_zoom_anchor_active = false
 			_cam_pan_lerping = false
@@ -4380,21 +4392,21 @@ func _gui_input(event: InputEvent) -> void:
 		queue_redraw()
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
-		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+		if (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN) and mb.pressed:
+			var z_in: bool = (mb.button_index == MOUSE_BUTTON_WHEEL_UP)
+			if GameSettingsType.invert_zoom_wheel():
+				z_in = not z_in
+			var z_spd: float = GameSettingsType.camera_zoom_speed()
+			var z_step: float = pow(1.0 + 0.13 * z_spd, maxf(0.25, mb.factor))
 			_zoom_anchor_screen = mb.position
 			_zoom_anchor_world = _screen_to_world(mb.position)
 			_zoom_anchor_active = true
-			var z_step := pow(1.13, maxf(0.25, mb.factor))
-			target_map_zoom = clampf(target_map_zoom * z_step, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
-			queue_redraw()
-		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			_zoom_in_star_notches = 0
-			_auto_enter_sys_id = ""
-			_zoom_anchor_screen = mb.position
-			_zoom_anchor_world = _screen_to_world(mb.position)
-			_zoom_anchor_active = true
-			var z_step_d := pow(1.13, maxf(0.25, mb.factor))
-			target_map_zoom = clampf(target_map_zoom / z_step_d, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
+			if z_in:
+				target_map_zoom = clampf(target_map_zoom * z_step, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
+			else:
+				_zoom_in_star_notches = 0
+				_auto_enter_sys_id = ""
+				target_map_zoom = clampf(target_map_zoom / z_step, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
 			queue_redraw()
 		elif mb.pressed and ((mb.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (mb.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
 			_both_cam_pan = true

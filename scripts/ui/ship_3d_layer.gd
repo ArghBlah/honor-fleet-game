@@ -6,6 +6,8 @@
 class_name Ship3DLayer
 extends Node2D
 
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
 const MAX_POOL_PER_MODEL := 128
 const MAX_WRECK_POOL_PER_MODEL := 48
 
@@ -75,7 +77,7 @@ func _setup_viewport() -> void:
 	_sub_vp.name = "Ship3DSubViewport"
 	_sub_vp.transparent_bg = true
 	_sub_vp.own_world_3d = true
-	_sub_vp.msaa_3d = Viewport.MSAA_4X
+	_sub_vp.msaa_3d = _msaa_enum_for_samples(GameSettingsType.msaa_3d())
 	_sub_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	_sub_vp.use_hdr_2d = false
 	_sub_vp.handle_input_locally = false
@@ -142,6 +144,19 @@ func _setup_viewport() -> void:
 	_display_sprite.texture = _sub_vp.get_texture()
 	_display_sprite.visible = false
 	add_child(_display_sprite)
+
+
+static func _msaa_enum_for_samples(samples: int) -> int:
+	if samples <= 0:
+		return Viewport.MSAA_DISABLED
+	if samples <= 2:
+		return Viewport.MSAA_2X
+	return Viewport.MSAA_4X
+
+
+func set_msaa_level(samples: int) -> void:
+	if _sub_vp != null:
+		_sub_vp.msaa_3d = _msaa_enum_for_samples(samples)
 
 
 func _ensure_shared_vfx_resources() -> void:
@@ -841,7 +856,8 @@ func _apply_tactical_vfx(root: Node3D, hull_frac: float, hit_flash: float, vfx: 
 			dmat.shader = _damage_shader
 			root.set_meta("vfx_dmg_mat", dmat)
 		dmat.set_shader_parameter("hull_frac", clampf(hull_frac, 0.0, 1.0))
-		dmat.set_shader_parameter("hit_flash", clampf(hit_flash, 0.0, 1.0))
+		var eff_hf: float = minf(hit_flash, 0.25) if GameSettingsType.reduce_flashes() else hit_flash
+		dmat.set_shader_parameter("hit_flash", clampf(eff_hf, 0.0, 1.0))
 		dmat.set_shader_parameter("stealth_dim", stealth_dim)
 		dmat.set_shader_parameter("sim_time", _sim_time)
 		dmat.set_shader_parameter("dmg_seed", dmg_seed)

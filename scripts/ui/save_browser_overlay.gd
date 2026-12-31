@@ -17,6 +17,8 @@ static var _open_count := 0
 
 var _counted_open := false
 var _can_save := false
+var _confirm_delete_slot: String = ""
+var _confirm_overwrite_slot: String = ""
 var _dim: ColorRect
 var _card: Control
 var _title_lbl: Label
@@ -130,7 +132,9 @@ func refresh_slots() -> void:
 		var sid: String = str(sd.get("id", ""))
 		var kind: String = str(sd.get("kind", "manual"))
 		var exists: bool = bool(sd.get("exists", false))
+		var is_corrupt: bool = bool(sd.get("corrupt", false))
 		var writable: bool = bool(sd.get("writable", false))
+		var slot_lbl_s: String = str(sd.get("label", sid))
 
 		var accent_c: Color = prim if kind == "manual" else (good_c if kind == "quick" else (sec if kind == "checkpoint" else Color(0.68, 0.78, 0.94)))
 		var box := PanelContainer.new()
@@ -175,7 +179,7 @@ func refresh_slots() -> void:
 		sum_lbl.text = str(sd.get("summary", ""))
 		sum_lbl.clip_text = true
 		sum_lbl.add_theme_font_size_override("font_size", 11)
-		sum_lbl.add_theme_color_override("font_color", txt_muted)
+		sum_lbl.add_theme_color_override("font_color", alert_c if is_corrupt else txt_muted)
 		CicThemeType.apply_mono(sum_lbl, false)
 		ivb.add_child(sum_lbl)
 
@@ -185,13 +189,24 @@ func refresh_slots() -> void:
 
 		if writable:
 			var save_b := Button.new()
-			save_b.text = "Overwrite" if exists else "Save Here"
+			var ow_arm: bool = (exists and _confirm_overwrite_slot == sid)
+			save_b.text = "Confirm Overwrite?" if ow_arm else ("Overwrite" if exists else "Save Here")
 			save_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			save_b.disabled = not _can_save
 			save_b.focus_mode = Control.FOCUS_NONE
-			save_b.add_theme_color_override("font_color", good_c)
+			save_b.add_theme_color_override("font_color", sec if ow_arm else good_c)
 			var cap_s: String = sid
+			var cap_ex: bool = exists
+			var cap_lbl_s: String = slot_lbl_s
 			save_b.pressed.connect(func() -> void:
+				if cap_ex and _confirm_overwrite_slot != cap_s:
+					_confirm_overwrite_slot = cap_s
+					_confirm_delete_slot = ""
+					set_status("Click 'Confirm Overwrite?' again to replace %s." % cap_lbl_s, sec)
+					refresh_slots()
+					return
+				_confirm_overwrite_slot = ""
+				_confirm_delete_slot = ""
 				save_slot_requested.emit(cap_s)
 				refresh_slots()
 			)
@@ -200,24 +215,36 @@ func refresh_slots() -> void:
 		var load_b := Button.new()
 		load_b.text = "Load"
 		load_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		load_b.disabled = not exists
+		load_b.disabled = (not exists) or is_corrupt
 		load_b.focus_mode = Control.FOCUS_NONE
 		load_b.add_theme_color_override("font_color", prim)
 		var cap_l: String = sid
 		load_b.pressed.connect(func() -> void:
+			_confirm_overwrite_slot = ""
+			_confirm_delete_slot = ""
 			load_slot_requested.emit(cap_l)
 		)
 		btn_r.add_child(load_b)
 
 		if exists:
 			var del_b := Button.new()
-			del_b.text = "Delete"
+			var del_arm: bool = (_confirm_delete_slot == sid)
+			del_b.text = "Confirm Delete?" if del_arm else "Delete"
 			del_b.focus_mode = Control.FOCUS_NONE
 			del_b.add_theme_color_override("font_color", alert_c)
 			var cap_d: String = sid
+			var cap_lbl_d: String = slot_lbl_s
 			del_b.pressed.connect(func() -> void:
+				if _confirm_delete_slot != cap_d:
+					_confirm_delete_slot = cap_d
+					_confirm_overwrite_slot = ""
+					set_status("Click 'Confirm Delete?' again to permanently erase %s." % cap_lbl_d, alert_c)
+					refresh_slots()
+					return
+				_confirm_delete_slot = ""
+				_confirm_overwrite_slot = ""
 				if StrategicStateType.delete_slot(cap_d):
-					set_status("Deleted %s." % str(sd.get("label", cap_d)), sec)
+					set_status("Deleted %s." % cap_lbl_d, sec)
 					refresh_slots()
 			)
 			btn_r.add_child(del_b)
@@ -235,6 +262,8 @@ func refresh_cic_theme() -> void:
 
 func open_modal(can_save: bool = false) -> void:
 	_can_save = can_save
+	_confirm_delete_slot = ""
+	_confirm_overwrite_slot = ""
 	if not _counted_open:
 		_open_count += 1
 		_counted_open = true

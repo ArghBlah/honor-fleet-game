@@ -564,6 +564,8 @@ func add_camera_trauma(amount: float, world_pos: Vector2 = Vector2.INF, min_offs
 func get_camera_shake_offset() -> Vector2:
 	if breakup_vfx == null:
 		return Vector2.ZERO
+	if not GameSettingsType.screen_shake_enabled():
+		return Vector2.ZERO
 	if g != null and str(g.state) != "exec":
 		return Vector2.ZERO
 	return breakup_vfx.get_shake_offset(visual_time)
@@ -1101,7 +1103,7 @@ func sync_gpu_vfx(titanic_layer: Node, mid_world: Vector2, mid_screen: Vector2, 
 			continue
 		var grow_w: float = 1.0 - pow(1.0 - t_w, 2.3)
 		var r_uv: float = (float(sw["max_radius"]) * px * grow_w) / vp_sz.y
-		var str_w: float = float(sw["strength"]) * pow(1.0 - t_w, 1.25)
+		var str_w: float = float(sw["strength"]) * pow(1.0 - t_w, 1.25) * (0.45 if GameSettingsType.reduce_flashes() else 1.0)
 		var wc: Color = sw["col"] as Color
 		var thick_uv: float = maxf(0.014, r_uv * float(sw.get("thickness_frac", 0.22)))
 		arr_waves.append(Vector4(sc_w.x / vp_sz.x, sc_w.y / vp_sz.y, r_uv, str_w))
@@ -1159,6 +1161,8 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	var px := cam_px
 	var view := Rect2(Vector2.ZERO, Vector2(g.size.x, cam_map_h)).grow(140.0)
 	var hdr_boost := 1.55 if bloom_enabled else 1.0
+	if GameSettingsType.reduce_flashes():
+		hdr_boost = minf(hdr_boost, 1.05)
 
 	# A. Additive HDR Beams & Muzzle Flares (batched into 2 draw_multiline_colors calls)
 	var beam_halo_pts := PackedVector2Array()

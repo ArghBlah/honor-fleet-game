@@ -7,6 +7,7 @@ extends Control
 const ShipMeterType = preload("res://scripts/ui/meter.gd")
 const TubeGridType = preload("res://scripts/ui/tube_grid.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 const ShipArtLibraryType = preload("res://scripts/ui/ship_art_library.gd")
 const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
@@ -55,6 +56,10 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	clip_contents = true
 	custom_minimum_size = Vector2(340.0, 420.0)
+
+
+func _scaled_fs(base_sz: int) -> int:
+	return clampi(roundi(float(base_sz) * clampf(GameSettingsType.text_scale(), 0.90, 1.25)), 9, 24)
 
 
 func refresh_cic_theme() -> void:
@@ -322,12 +327,12 @@ func _draw() -> void:
 	draw_rect(Rect2(0.0, 0.0, size.x, 52.0), Color(side_color.r * 0.26, side_color.g * 0.26, side_color.b * 0.26, 0.42))
 	draw_line(Vector2(0.0, 52.0), Vector2(size.x, 52.0), Color(side_color.r, side_color.g, side_color.b, 0.48), 1.0)
 	draw_rect(Rect2(0.0, 0.0, 4.0, size.y), side_color)
-	draw_string(bold_f, Vector2(14.0, 24.0), str(data.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, HEADER_SIZE, c_title)
+	draw_string(bold_f, Vector2(14.0, 24.0), str(data.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, _scaled_fs(HEADER_SIZE), c_title)
 	_condition(bold_f, str(data.get("condition", "OPERATIONAL")), side_color, c_warn, c_good, c_hostile)
-	draw_string(font, Vector2(14.0, 42.0), str(data.get("navy_type", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, SMALL_SIZE, c_label)
+	draw_string(font, Vector2(14.0, 42.0), str(data.get("navy_type", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, _scaled_fs(SMALL_SIZE), c_label)
 	var groups_text: String = str(data.get("groups", ""))
 	if groups_text != "":
-		_right(bold_f, size.x - 12.0, 42.0, "GROUP " + groups_text, 130.0, SMALL_SIZE, c_friendly)
+		_right(bold_f, size.x - 12.0, 42.0, "GROUP " + groups_text, 130.0, _scaled_fs(SMALL_SIZE), c_friendly)
 
 	var base_chips: Array = data.get("chips", [])
 	var draw_chips: Array = []
@@ -429,7 +434,7 @@ func _draw() -> void:
 			_lamp(font, Vector2(16.0, lamp_y), "ECM", bool(data.get("ecm_ready", true)), float(data.get("ecm_remaining", 0.0)), c_friendly, c_warn, c_title)
 			_lamp(font, Vector2(170.0, lamp_y), "CM LAUNCHERS", float(data.get("cm_remaining", 0.0)) <= 0.0, float(data.get("cm_remaining", 0.0)), c_friendly, c_warn, c_title)
 		else:
-			draw_string(font, Vector2(16.0, lamp_y), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, c_dim)
+			draw_string(font, Vector2(16.0, lamp_y), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE), c_dim)
 		if not binfo.is_empty():
 			_boarding(font, binfo, lamp_y + 12.0, c_edge, c_label, c_title, c_good, c_hostile)
 	elif active_tab == "weapons":
@@ -451,10 +456,10 @@ func _draw() -> void:
 			var tubes_text: String = "class: %d tubes" % int(data.get("class_tubes", 0)) if intel == "class" else "unknown"
 			var pd_text: String = "class: %d stations" % int(data.get("class_pd", 0)) if intel == "class" else "unknown"
 			_section(font, launch_div, launch_div + 16.0, "LAUNCHERS", tubes_text, c_edge, c_label, c_title)
-			draw_string(font, Vector2(14.0, launch_div + 42.0), "Readiness unknown until identified", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, c_dim)
+			draw_string(font, Vector2(14.0, launch_div + 42.0), "Readiness unknown until identified", HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(CHIP_SIZE), c_dim)
 			_section(font, pd_div, pd_div + 16.0, "POINT DEFENSE", pd_text, c_edge, c_label, c_title)
 			draw_line(Vector2(12.0, w_lamp_div), Vector2(size.x - 12.0, w_lamp_div), c_edge, 1.0)
-			draw_string(font, Vector2(16.0, w_lamp_y), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, c_dim)
+			draw_string(font, Vector2(16.0, w_lamp_y), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE), c_dim)
 	else:
 		var crew_dict: Dictionary = data.get("crew", {})
 		_crew(font, crew_dict, CONTENT_Y, c_edge, c_label, c_title, c_dim, c_friendly, c_warn, c_hostile)
@@ -728,10 +733,10 @@ func _condition(font: Font, condition: String, side_color: Color, c_warn: Color,
 		color = c_good if cap_by == "friendly" else c_hostile
 	elif condition in ["DESTROYED", "EXPLODED"]:
 		color = c_hostile
-	var width := font.get_string_size(condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE).x
+	var width := font.get_string_size(condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE)).x
 	var x := size.x - 12.0 - width
 	draw_circle(Vector2(x - 9.0, 20.0), 4.0, color)
-	draw_string(font, Vector2(x, 24.0), condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, color)
+	draw_string(font, Vector2(x, 24.0), condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE), color)
 
 
 # A wrapping row of rounded chips. Each chip: {"text", "kind", optional "tooltip"}.
@@ -741,7 +746,7 @@ func _chips(font: Font, chips: Array, origin: Vector2, max_width: float) -> void
 	for chip in chips:
 		var text := str(chip.get("text", ""))
 		var color: Color = CHIP_COLORS.get(str(chip.get("kind", "info")), CicThemeType.token("accent_primary"))
-		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE).x + 12.0
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(CHIP_SIZE)).x + 12.0
 		if x + w > origin.x + max_width and x > origin.x:
 			x = origin.x
 			y += CHIP_H + 3.0
@@ -750,7 +755,7 @@ func _chips(font: Font, chips: Array, origin: Vector2, max_width: float) -> void
 		var rect := Rect2(x, y, w, CHIP_H)
 		draw_rect(rect, Color(color.r, color.g, color.b, 0.16))
 		draw_rect(rect, Color(color.r, color.g, color.b, 0.7), false, 1.0)
-		draw_string(font, Vector2(x + 6.0, y + 13.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, color)
+		draw_string(font, Vector2(x + 6.0, y + 13.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(CHIP_SIZE), color)
 		var tip := str(chip.get("tooltip", ""))
 		if tip == "":
 			tip = "%s — active ship status indicator." % text
@@ -763,20 +768,20 @@ func _chips(font: Font, chips: Array, origin: Vector2, max_width: float) -> void
 func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Color, c_title: Color, c_dim: Color, c_friendly: Color, c_warn: Color, c_hostile: Color) -> void:
 	var c_elite := Color(1.0, 0.84, 0.35)
 	draw_line(Vector2(12.0, top), Vector2(size.x - 12.0, top), c_edge, 1.0)
-	draw_string(font, Vector2(12.0, top + 18.0), "CREW", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, c_label)
+	draw_string(font, Vector2(12.0, top + 18.0), "CREW", HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE), c_label)
 	if crew.is_empty() or not bool(crew.get("known", true)):
 		var co_unknown: Dictionary = crew.get("co", {})
 		if not co_unknown.is_empty() and bool(co_unknown.get("known", false)):
-			_right(font, size.x - 12.0, top + 18.0, "CO known · stations unknown", 210.0, CHIP_SIZE, c_elite)
+			_right(font, size.x - 12.0, top + 18.0, "CO known · stations unknown", 210.0, _scaled_fs(CHIP_SIZE), c_elite)
 			var u_x := 108.0 if (adm_portrait != null and adm_portrait.visible) else (64.0 if (co_portrait != null and co_portrait.visible) else 14.0)
 			var co_u_line := "CO: %s" % str(co_unknown.get("label", ""))
-			draw_string(font, Vector2(u_x, top + 40.0), co_u_line, HORIZONTAL_ALIGNMENT_LEFT, size.x - u_x - 12.0, CHIP_SIZE, c_elite)
-			draw_string(font, Vector2(u_x, top + 56.0), str(co_unknown.get("personality", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - u_x - 12.0, CHIP_SIZE, c_label)
+			draw_string(font, Vector2(u_x, top + 40.0), co_u_line, HORIZONTAL_ALIGNMENT_LEFT, size.x - u_x - 12.0, _scaled_fs(CHIP_SIZE), c_elite)
+			draw_string(font, Vector2(u_x, top + 56.0), str(co_unknown.get("personality", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - u_x - 12.0, _scaled_fs(CHIP_SIZE), c_label)
 			var co_u_tip := str(co_unknown.get("tooltip", ""))
 			if co_u_tip != "":
 				_tooltips.append({"rect": Rect2(u_x, top + 24.0, size.x - u_x - 12.0, 38.0), "text": co_u_tip})
 		else:
-			_right(font, size.x - 12.0, top + 18.0, "unknown", 160.0, SMALL_SIZE, c_dim)
+			_right(font, size.x - 12.0, top + 18.0, "unknown", 160.0, _scaled_fs(SMALL_SIZE), c_dim)
 		return
 	# Alert and stamina.
 	var stamina := clampf(float(crew.get("stamina", 100.0)), 0.0, 100.0)
@@ -788,7 +793,7 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 	var alert_text := "%s  %d%%" % [str(crew.get("alert", "")), roundi(stamina)]
 	if bool(crew.get("worn", false)):
 		alert_text += "  WORN OUT"
-	_right(font, size.x - 12.0, top + 18.0, alert_text, 200.0, SMALL_SIZE, bar_color)
+	_right(font, size.x - 12.0, top + 18.0, alert_text, 200.0, _scaled_fs(SMALL_SIZE), bar_color)
 	var bar := Rect2(60.0, top + 10.0, 90.0, 7.0)
 	draw_rect(bar, BAR_TRACK)
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * stamina / 100.0, bar.size.y)), bar_color)
@@ -806,7 +811,7 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 		var co_text := "%s%s" % [prefix, str(co.get("label", ""))] if has_port else "%sCO: %s · %s" % [prefix, str(co.get("label", "")), str(co.get("personality", ""))]
 		if co_cas != "":
 			co_text += " (%s)" % co_cas.to_upper()
-		draw_string(font, Vector2(text_x, co_y), co_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - text_x - 12.0, CHIP_SIZE, co_col)
+		draw_string(font, Vector2(text_x, co_y), co_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - text_x - 12.0, _scaled_fs(CHIP_SIZE), co_col)
 		if has_port:
 			draw_string(font, Vector2(text_x, co_y + 15.0), "%s · hover portrait for dossier" % str(co.get("personality", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - text_x - 12.0, 10, c_label)
 			var adm_d: Dictionary = co.get("admiral", {}) if typeof(co.get("admiral", {})) == TYPE_DICTIONARY else {}
@@ -838,8 +843,8 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 			draw_circle(Vector2(pip.end.x + 2.0, pip.position.y + 1.0), 3.0, c_hostile)
 		var mark := str({"POOR": "-", "VETERAN": "+", "ELITE": "++"}.get(grade, ""))
 		var role_text := str(officer.get("role", "")) + mark
-		var tw := font.get_string_size(role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE).x
-		draw_string(font, Vector2(centre - tw / 2.0, pip_top + 23.0), role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, c_hostile if cas != "" else color)
+		var tw := font.get_string_size(role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(CHIP_SIZE)).x
+		draw_string(font, Vector2(centre - tw / 2.0, pip_top + 23.0), role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(CHIP_SIZE), c_hostile if cas != "" else color)
 		var otip := str(officer.get("tooltip", ""))
 		if otip != "":
 			_tooltips.append({"rect": Rect2(pip_x, pip_top - 4.0, pip_step, 34.0), "text": otip})
@@ -854,7 +859,7 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 		trait_chips.append({"text": tag_prefix + str(t.get("name", "")), "kind": chip_kind, "tooltip": str(t.get("tooltip", ""))})
 	var traits_y := pip_top + 36.0
 	if trait_chips.is_empty():
-		draw_string(font, Vector2(14.0, traits_y + 14.0), "no crew or hull traits yet  (hover stations for details)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, c_dim)
+		draw_string(font, Vector2(14.0, traits_y + 14.0), "no crew or hull traits yet  (hover stations for details)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(CHIP_SIZE), c_dim)
 	else:
 		_chips(font, trait_chips, Vector2(14.0, traits_y), size.x - 26.0)
 
@@ -866,8 +871,8 @@ func _right(font: Font, right_edge: float, y: float, text: String, width: float,
 
 func _section(font: Font, divider_y: float, title_y: float, title: String, detail: String, c_edge: Color, c_label: Color, c_title: Color) -> void:
 	draw_line(Vector2(12.0, divider_y), Vector2(size.x - 12.0, divider_y), c_edge, 1.0)
-	draw_string(font, Vector2(12.0, title_y), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, c_label)
-	_right(font, size.x - 12.0, title_y, detail, 160.0, SMALL_SIZE, c_title)
+	draw_string(font, Vector2(12.0, title_y), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE), c_label)
+	_right(font, size.x - 12.0, title_y, detail, 160.0, _scaled_fs(SMALL_SIZE), c_title)
 
 
 func _draw_pod_bar(font: Font, intel: String, top: float, c_friendly: Color, c_warn: Color, c_hostile: Color, c_dim: Color) -> void:
@@ -891,7 +896,7 @@ func _draw_pod_bar(font: Font, intel: String, top: float, c_friendly: Color, c_w
 		text_str = "PODS: class %d  (roll %d/cyc · 10 msl/pod)" % [pmax, rmax]
 	else:
 		text_str = "PODS: unknown"
-	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, SMALL_SIZE, bar_col if intel == "full" else c_dim)
+	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, _scaled_fs(SMALL_SIZE), bar_col if intel == "full" else c_dim)
 	var tip: String = "Missile Pods: %d / %d remaining (%d missiles total at 10 msl/pod).\nDeploy rate: %d / %d pods per cycle (%d msl/cyc)%s." % [
 		pleft, pmax, pleft * 10, rrate, rmax, rrate * 10, (" (%d pod bay%s damaged)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
 	]
@@ -920,7 +925,7 @@ func _draw_lac_bar(font: Font, intel: String, top: float, c_good: Color, c_warn:
 		text_str = "LAC BAYS: class %d sqns  (launch %d/cyc)" % [bmax, lmax]
 	else:
 		text_str = "LAC BAYS: unknown"
-	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, SMALL_SIZE, bar_col if intel == "full" else c_dim)
+	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, _scaled_fs(SMALL_SIZE), bar_col if intel == "full" else c_dim)
 	var tip: String = "CLAC Hangar Bays: %d / %d squadrons embarked, %d deployed in space.\nLaunch/Recovery Rate: %d / %d sqns/cycle%s.\nRecover friendly LAC squadrons within 6 hx to rearm ordnance." % [
 		bemb, bmax, bdep, lrate, lmax, (" (%d bay hit%s)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
 	]
@@ -931,7 +936,7 @@ func _lamp(font: Font, pos: Vector2, label: String, is_ready: bool, remaining: f
 	var color := c_friendly if is_ready else c_warn
 	draw_circle(pos + Vector2(4.0, -4.0), 4.0, color)
 	var text := "%s  ready" % label if is_ready else "%s  %.1f s" % [label, remaining]
-	draw_string(font, pos + Vector2(13.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, 150.0, SMALL_SIZE, c_title)
+	draw_string(font, pos + Vector2(13.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, 150.0, _scaled_fs(SMALL_SIZE), c_title)
 	var lamp_tip: String
 	if label == "ECM":
 		lamp_tip = "ECM Jamming Suite: %s\nProvides active electronic countermeasures against incoming missile seekers." % ("Ready to engage" if is_ready else "Cycling — %.1f s remaining" % remaining)
@@ -944,7 +949,7 @@ func _lamp(font: Font, pos: Vector2, label: String, is_ready: bool, remaining: f
 # bridge status, bonus, next round timer), inbound craft, or prize crew vs holdouts on captured ships.
 func _boarding(font: Font, binfo: Dictionary, top: float, c_edge: Color, c_label: Color, c_title: Color, c_good: Color, c_hostile: Color) -> void:
 	draw_line(Vector2(12.0, top), Vector2(size.x - 12.0, top), c_edge, 1.0)
-	draw_string(font, Vector2(12.0, top + 18.0), "BOARDING", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, c_label)
+	draw_string(font, Vector2(12.0, top + 18.0), "BOARDING", HORIZONTAL_ALIGNMENT_LEFT, -1.0, _scaled_fs(SMALL_SIZE), c_label)
 	var mode := str(binfo.get("mode", ""))
 	var bside := str(binfo.get("side", "friendly"))
 	var bar_col := c_good if bside == "friendly" else c_hostile
@@ -952,7 +957,7 @@ func _boarding(font: Font, binfo: Dictionary, top: float, c_edge: Color, c_label
 		var pct := clampf(float(binfo.get("control", 0.0)), 0.0, 100.0)
 		var who := "YOUR MARINES" if bside == "friendly" else "ENEMY BOARDERS"
 		var bridge_tag := "  BRIDGE" if pct >= 50.0 else ""
-		_right(font, size.x - 12.0, top + 18.0, "%s  %d%%%s" % [who, roundi(pct), bridge_tag], 220.0, SMALL_SIZE, bar_col)
+		_right(font, size.x - 12.0, top + 18.0, "%s  %d%%%s" % [who, roundi(pct), bridge_tag], 220.0, _scaled_fs(SMALL_SIZE), bar_col)
 		var track := Rect2(14.0, top + 27.0, size.x - 28.0, 9.0)
 		draw_rect(track, BAR_TRACK)
 		draw_rect(Rect2(track.position, Vector2(track.size.x * pct / 100.0, track.size.y)), bar_col)
@@ -962,7 +967,7 @@ func _boarding(font: Font, binfo: Dictionary, top: float, c_edge: Color, c_label
 		var inbound_n := int(binfo.get("inbound_craft", 0))
 		var inbound_txt := "   (+%d craft en route)" % inbound_n if inbound_n > 0 else ""
 		var counts_txt := "Marines: %d   Defenders: ~%d%s" % [int(binfo.get("marines", 0)), int(binfo.get("defenders", 0)), inbound_txt]
-		draw_string(font, Vector2(14.0, top + 52.0), counts_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, SMALL_SIZE, c_title)
+		draw_string(font, Vector2(14.0, top + 52.0), counts_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, _scaled_fs(SMALL_SIZE), c_title)
 		var bonus_txt := str(binfo.get("bonus", ""))
 		var next_s := int(ceil(maxf(0.0, float(binfo.get("next_s", 0.0)))))
 		var sub_parts := PackedStringArray()
@@ -971,25 +976,25 @@ func _boarding(font: Font, binfo: Dictionary, top: float, c_edge: Color, c_label
 		sub_parts.append("Next round in %ds" % next_s)
 		if pct >= 50.0:
 			sub_parts.append("Bridge held")
-		draw_string(font, Vector2(14.0, top + 72.0), "   ·   ".join(sub_parts), HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, c_label)
+		draw_string(font, Vector2(14.0, top + 72.0), "   ·   ".join(sub_parts), HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, _scaled_fs(CHIP_SIZE), c_label)
 	elif mode == "captured":
 		var cap_by := str(binfo.get("captured_by", "friendly"))
 		var cap_col := c_good if cap_by == "friendly" else c_hostile
-		_right(font, size.x - 12.0, top + 18.0, "YOUR PRIZE" if cap_by == "friendly" else "ENEMY PRIZE", 200.0, SMALL_SIZE, cap_col)
+		_right(font, size.x - 12.0, top + 18.0, "YOUR PRIZE" if cap_by == "friendly" else "ENEMY PRIZE", 200.0, _scaled_fs(SMALL_SIZE), cap_col)
 		var track := Rect2(14.0, top + 27.0, size.x - 28.0, 9.0)
 		draw_rect(track, cap_col)
 		var holdouts := int(binfo.get("holdouts", 0))
 		var hold_txt := "Holdouts: ~%d" % holdouts if holdouts > 0 else "No holdouts"
 		var counts_txt := "Prize crew: %d Marines   %s" % [int(binfo.get("prize_crew", 0)), hold_txt]
-		draw_string(font, Vector2(14.0, top + 52.0), counts_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, SMALL_SIZE, c_title)
+		draw_string(font, Vector2(14.0, top + 52.0), counts_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, _scaled_fs(SMALL_SIZE), c_title)
 		var watch_s := int(ceil(maxf(0.0, float(binfo.get("holdout_left", 0.0)))))
 		var sub_txt := "Holdout watch: %ds remaining" % watch_s if (watch_s > 0 and holdouts > 0) else "Ship secured"
-		draw_string(font, Vector2(14.0, top + 72.0), sub_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, c_label)
+		draw_string(font, Vector2(14.0, top + 72.0), sub_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, _scaled_fs(CHIP_SIZE), c_label)
 	elif mode == "inbound":
 		var inbound_n := int(binfo.get("inbound_craft", 0))
 		var inbound_m := int(binfo.get("inbound_marines", 0))
 		var eta_s := int(ceil(maxf(0.0, float(binfo.get("inbound_eta", 0.0)))))
 		var who_in := "FRIENDLY CRAFT" if bside == "friendly" else "ENEMY CRAFT"
-		_right(font, size.x - 12.0, top + 18.0, "%s  %d EN ROUTE" % [who_in, inbound_n], 220.0, SMALL_SIZE, bar_col)
-		draw_string(font, Vector2(14.0, top + 46.0), "%d boarding craft (%d Marines) approaching" % [inbound_n, inbound_m], HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, SMALL_SIZE, c_title)
-		draw_string(font, Vector2(14.0, top + 66.0), "Closest craft arrives in ~%ds" % eta_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, c_label)
+		_right(font, size.x - 12.0, top + 18.0, "%s  %d EN ROUTE" % [who_in, inbound_n], 220.0, _scaled_fs(SMALL_SIZE), bar_col)
+		draw_string(font, Vector2(14.0, top + 46.0), "%d boarding craft (%d Marines) approaching" % [inbound_n, inbound_m], HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, _scaled_fs(SMALL_SIZE), c_title)
+		draw_string(font, Vector2(14.0, top + 66.0), "Closest craft arrives in ~%ds" % eta_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, _scaled_fs(CHIP_SIZE), c_label)

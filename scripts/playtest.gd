@@ -253,7 +253,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "394"
+const BUILD_LABEL := "395"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -931,6 +931,7 @@ func _ready() -> void:
 	campaign.load_from_disk()
 	# Build 302: load persisted settings and initialize strategic_state before _new_game() / map_overlay sync.
 	GameSettingsType.load_settings()
+	GameSettingsType.apply_video_settings()
 	if map_overlay != null:
 		map_overlay.set_preset(GameSettingsType.map_preset())
 	strategic_state = StrategicStateType.new()
@@ -1036,6 +1037,12 @@ func _ready() -> void:
 	)
 	settings_ui.auto_pause_changed.connect(_sync_auto_pause_from_settings)
 	settings_ui.tactical_flow_changed.connect(_on_tactical_flow_changed)
+	settings_ui.video_settings_changed.connect(func() -> void:
+		GameSettingsType.apply_video_settings()
+		if vector_vfx != null and vector_vfx.ship_3d_layer != null:
+			vector_vfx.ship_3d_layer.set_msaa_level(GameSettingsType.msaa_3d())
+		queue_redraw()
+	)
 	settings_ui.export_debug_replay_requested.connect(_on_export_debug_replay_requested)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
@@ -4687,9 +4694,21 @@ func _process(delta: float) -> void:
 			pan.y -= 1.0
 		if GameSettingsType.hotkey_held("cam_down"):
 			pan.y += 1.0
+		if GameSettingsType.edge_scroll_enabled() and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open() and not GlossaryOverlayType.is_open() and not SaveBrowserOverlayType.is_open():
+			var mp_e: Vector2 = get_local_mouse_position()
+			if mp_e.x >= 0.0 and mp_e.y >= 0.0 and mp_e.x <= size.x and mp_e.y <= size.y:
+				const EDGE_PX: float = 14.0
+				if mp_e.x <= EDGE_PX:
+					pan.x -= 1.0
+				elif mp_e.x >= size.x - EDGE_PX:
+					pan.x += 1.0
+				if mp_e.y <= EDGE_PX:
+					pan.y -= 1.0
+				elif mp_e.y >= size.y - EDGE_PX:
+					pan.y += 1.0
 	if pan != Vector2.ZERO and last_px > 0.0:
 		cam_follow = false
-		cam_pos += pan.normalized() * (PAN_PX_PER_S / last_px) * delta
+		cam_pos += pan.normalized() * ((PAN_PX_PER_S * GameSettingsType.camera_pan_speed()) / last_px) * delta
 		_refresh_tactical_radar()
 		queue_redraw()
 	_flush_log()
@@ -9117,7 +9136,8 @@ func _add_shimmer(target: Dictionary, side: String, hits: int) -> void:
 	if target.is_empty():
 		return
 	if hits > 0:
-		target["cad_hit_until_ms"] = Time.get_ticks_msec() + 360
+		var flash_ms: int = 140 if GameSettingsType.reduce_flashes() else 360
+		target["cad_hit_until_ms"] = Time.get_ticks_msec() + flash_ms
 	if hits <= 0 or not (side in ["port", "starboard", "wedge"]):
 		return
 	# Keep the list short in big fights: one shimmer per ship and side, refreshed by new hits.

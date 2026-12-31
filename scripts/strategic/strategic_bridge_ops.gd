@@ -50,10 +50,19 @@ func _on_menu_continue_strategic_campaign() -> void:
 	g._music_recent_4x_defeat_sec = 0.0
 	g._music_recent_4x_defeat = false
 	if not g.strategic_state.load_from_disk():
-		g.strategic_state.new_campaign("manticore")
+		var err_s: String = str(g.strategic_state.last_load_error)
+		if err_s == "":
+			err_s = "Save file missing or corrupted"
+		if g.save_browser_ui != null:
+			g.save_browser_ui.open_modal(false)
+			g.move_child(g.save_browser_ui, g.get_child_count() - 1)
+			g.save_browser_ui.set_status("Could not load primary save (%s). Choose an autosave or manual slot below, or start a New Campaign." % err_s, Color(1.0, 0.48, 0.44))
+		return
 	g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)
 	g.strategic_ui.visible = true
+	if bool(g.strategic_state.last_load_used_backup):
+		g.strategic_ui._show_toast("Primary save was damaged — recovered campaign from backup (.bak).")
 	g.move_child(g.strategic_ui, g.get_child_count() - 1)
 
 
@@ -186,7 +195,7 @@ func _on_save_browser_load_slot(slot_id: String) -> void:
 	g.strategic_ui.bind_state(g.strategic_state)
 	g.strategic_ui.visible = true
 	g.strategic_ui.sim_paused = true
-	g.strategic_ui._show_toast("Loaded campaign from %s (%s)." % [slot_id.to_upper(), g.strategic_state.date_string()])
+	g.strategic_ui._show_toast("Primary save was damaged — recovered %s from backup (.bak)." % slot_id.to_upper() if bool(g.strategic_state.last_load_used_backup) else "Loaded campaign from %s (%s)." % [slot_id.to_upper(), g.strategic_state.date_string()])
 	g.move_child(g.strategic_ui, g.get_child_count() - 1)
 
 

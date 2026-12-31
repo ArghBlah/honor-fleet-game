@@ -229,7 +229,11 @@ func _gui_input(event: InputEvent) -> void:
 			fo.release_focus()
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		if mb.pressed:
-			var factor: float = 1.15 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
+			var z_in: bool = (mb.button_index == MOUSE_BUTTON_WHEEL_UP)
+			if GameSettingsType.invert_zoom_wheel():
+				z_in = not z_in
+			var step_z: float = 1.0 + 0.15 * GameSettingsType.camera_zoom_speed()
+			var factor: float = step_z if z_in else 1.0 / step_z
 			g._zoom_at(mb.position, factor)
 			g.accept_event()
 		return

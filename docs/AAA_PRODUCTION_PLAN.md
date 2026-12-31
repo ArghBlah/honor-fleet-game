@@ -77,7 +77,7 @@
 
 ---
 
-### [ ] Packet 02 — PC Settings Completeness, Save Safety & Custom Control Scaling
+### [x] Done (Build 395) — Packet 02 — PC Settings Completeness, Save Safety & Custom Control Scaling
 - **Target Build:** `Build 395` · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Ship standard PC video/camera/accessibility settings, eliminate silent save-loss traps, and make custom `_draw()` tactical HUD controls respect `GameSettings.text_scale()`.
 - **Exact Tasks & Files/Line Anchors:**

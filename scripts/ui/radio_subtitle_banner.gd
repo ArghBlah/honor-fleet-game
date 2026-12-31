@@ -106,6 +106,16 @@ func refresh_cic_theme() -> void:
 		_tag_lbl.add_theme_color_override("font_color", sev_c)
 	if _text_lbl != null:
 		_text_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+	call_deferred("_sync_panel_height")
+
+
+func _sync_panel_height() -> void:
+	if _panel == null:
+		return
+	var min_h: float = _panel.get_combined_minimum_size().y
+	var h: float = clampf(maxf(54.0, min_h + 4.0), 54.0, 136.0)
+	_panel.offset_top = -(BOTTOM_CLEARANCE_PX + h)
+	_panel.offset_bottom = -BOTTOM_CLEARANCE_PX
 
 
 func push_entry(entry: Dictionary) -> void:
@@ -137,6 +147,7 @@ func push_entry(entry: Dictionary) -> void:
 	_active = true
 	visible = true
 	modulate = Color(1.0, 1.0, 1.0, 0.0)
+	GameSettingsType.apply_scale_to_tree(self)
 	refresh_cic_theme()
 
 

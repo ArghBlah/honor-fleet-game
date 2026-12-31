@@ -3413,7 +3413,7 @@ func to_dict() -> Dictionary:
 				cnv[vk] = {"x": vv.x, "y": vv.y}
 		cnv_out[cid] = cnv
 	return {
-		"version": 7,
+		"version": SAVE_FORMAT_VERSION,
 		"galaxy_seed": galaxy_seed,
 		"galaxy_mode": galaxy_mode,
 		"galaxy_target_systems": galaxy_target_systems,
@@ -3477,10 +3477,22 @@ func to_dict() -> Dictionary:
 	}
 
 
+const SAVE_FORMAT_VERSION := 7
+
+var last_load_error: String = ""
+var last_load_used_backup: bool = false
+
+
 func from_dict(d: Dictionary) -> bool:
 	if d.is_empty() or not d.has("systems") or not d.has("fleets"):
+		last_load_error = "Save data is missing required campaign sections."
 		return false
 	if typeof(d["systems"]) != TYPE_DICTIONARY or typeof(d["fleets"]) != TYPE_DICTIONARY:
+		last_load_error = "Save data format is invalid."
+		return false
+	var ver: int = int(d.get("version", 0))
+	if ver > SAVE_FORMAT_VERSION:
+		last_load_error = "Incompatible newer save format v%d (max supported: v%d)." % [ver, SAVE_FORMAT_VERSION]
 		return false
 	galaxy_seed = maxi(1, int(d.get("galaxy_seed", 1905)))
 	galaxy_mode = "random" if str(d.get("galaxy_mode", "canonical")) == "random" else "canonical"
@@ -3871,12 +3883,20 @@ func _load_json_dict(path: String) -> Variant:
 
 
 func _load_from_path(path: String) -> bool:
+	last_load_error = ""
+	last_load_used_backup = false
 	var parsed: Variant = _load_json_dict(path)
-	if parsed == null:
-		parsed = _load_json_dict(path + ".bak")
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return false
-	return from_dict(parsed as Dictionary)
+	if parsed != null and from_dict(parsed as Dictionary):
+		return true
+	var primary_err: String = last_load_error
+	last_load_error = ""
+	var bak_parsed: Variant = _load_json_dict(path + ".bak")
+	if bak_parsed != null and from_dict(bak_parsed as Dictionary):
+		last_load_used_backup = true
+		return true
+	if last_load_error == "":
+		last_load_error = primary_err if primary_err != "" else "Save file is missing or corrupted."
+	return false
 
 
 func save_to_disk() -> bool:
@@ -3959,6 +3979,7 @@ static func _inspect_save_file(slot_id: String, label: String, kind: String, wri
 		"kind": kind,
 		"writable": writable,
 		"exists": exists,
+		"corrupt": false,
 		"date_str": "Empty Slot",
 		"faction": "",
 		"summary": "No campaign recorded in this slot.",
@@ -3972,11 +3993,24 @@ static func _inspect_save_file(slot_id: String, label: String, kind: String, wri
 		info["timestamp"] = "%04d-%02d-%02d %02d:%02d" % [int(dt.get("year", 0)), int(dt.get("month", 0)), int(dt.get("day", 0)), int(dt.get("hour", 0)), int(dt.get("minute", 0))]
 	var f := FileAccess.open(p, FileAccess.READ)
 	if f == null:
+		info["corrupt"] = true
+		info["summary"] = "Cannot open save file"
 		return info
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	f.close()
 	if typeof(parsed) != TYPE_DICTIONARY:
+		info["corrupt"] = true
 		info["summary"] = "Corrupted save file"
+		return info
+	var pd_chk: Dictionary = parsed as Dictionary
+	if not pd_chk.has("systems") or not pd_chk.has("fleets") or typeof(pd_chk["systems"]) != TYPE_DICTIONARY or typeof(pd_chk["fleets"]) != TYPE_DICTIONARY:
+		info["corrupt"] = true
+		info["summary"] = "Corrupted save structure"
+		return info
+	var s_ver: int = int(pd_chk.get("version", 0))
+	if s_ver > SAVE_FORMAT_VERSION:
+		info["corrupt"] = true
+		info["summary"] = "Incompatible newer save v%d (max v%d)" % [s_ver, SAVE_FORMAT_VERSION]
 		return info
 	var d: Dictionary = parsed as Dictionary
 	var df: float = float(d.get("day_float", 0.0))

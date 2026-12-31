@@ -5,6 +5,7 @@ class_name ReadoutStrip
 extends Control
 
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 const LABEL_SIZE := 10
 const VALUE_SIZE := 14
@@ -45,13 +46,18 @@ func _draw() -> void:
 
 	var lbl_font: Font = CicThemeType.bold_font()
 	var val_font: Font = CicThemeType.mono_bold_font()
+	var lbl_sz: int = clampi(GameSettingsType.scaled_px(LABEL_SIZE), 9, 15)
+	var val_sz: int = clampi(GameSettingsType.scaled_px(VALUE_SIZE), 11, 21)
+	var need_h: float = maxf(36.0, float(lbl_sz + val_sz) + 14.0)
+	if absf(custom_minimum_size.y - need_h) > 0.5:
+		custom_minimum_size.y = need_h
 	var widths: Array[float] = []
 	var total_w: float = 0.0
 	for tile in tiles:
 		var label: String = str(tile.get("label", ""))
 		var value: String = str(tile.get("value", ""))
-		var label_w: float = lbl_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
-		var value_w: float = val_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, VALUE_SIZE).x
+		var label_w: float = lbl_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_sz).x
+		var value_w: float = val_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, val_sz).x
 		var w: float = maxf(label_w, value_w) + PAD * 2.0
 		widths.append(w)
 		total_w += w
@@ -80,6 +86,6 @@ func _draw() -> void:
 		draw_line(Vector2(x, 0.0), Vector2(x, k), tick_col, 1.5)
 		draw_line(Vector2(x + w, size.y), Vector2(x + w - k, size.y), tick_col, 1.5)
 		draw_line(Vector2(x + w, size.y), Vector2(x + w, size.y - k), tick_col, 1.5)
-		draw_string(lbl_font, Vector2(x + PAD, 12.0), label, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, LABEL_SIZE, c_label)
-		draw_string(val_font, Vector2(x + PAD, size.y - 7.0), value, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, VALUE_SIZE, value_color)
+		draw_string(lbl_font, Vector2(x + PAD, float(lbl_sz) + 2.0), label, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, lbl_sz, c_label)
+		draw_string(val_font, Vector2(x + PAD, size.y - 7.0), value, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, val_sz, value_color)
 		x += w + GAP

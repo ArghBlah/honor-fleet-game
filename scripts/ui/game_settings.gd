@@ -96,12 +96,35 @@ static var _auto_pause: Dictionary = {}
 static var _tactical_flow_mode := DEFAULT_TACTICAL_FLOW_MODE
 const DEFAULT_SHOW_ZOOM_METER := true
 const DEFAULT_MUSIC_STINGERS_ENABLED := true
+const DEFAULT_WINDOW_MODE := "windowed"
+const VALID_WINDOW_MODES := ["windowed", "borderless", "fullscreen"]
+const DEFAULT_VSYNC_ENABLED := true
+const DEFAULT_MAX_FPS := 0
+const VALID_MAX_FPS := [0, 30, 60, 120]
+const DEFAULT_MSAA_3D := 4
+const VALID_MSAA_3D := [0, 2, 4]
+const DEFAULT_EDGE_SCROLL_ENABLED := false
+const DEFAULT_CAMERA_PAN_SPEED := 1.0
+const DEFAULT_CAMERA_ZOOM_SPEED := 1.0
+const DEFAULT_INVERT_ZOOM_WHEEL := false
+const DEFAULT_SCREEN_SHAKE_ENABLED := true
+const DEFAULT_REDUCE_FLASHES := false
 static var _oni_dossier_banner_enabled := true
 static var _ship_cad_enabled := DEFAULT_SHIP_CAD
 static var _ship_render_mode := DEFAULT_SHIP_RENDER_MODE
 static var _backdrop_intensity := DEFAULT_BACKDROP_INTENSITY
 static var _show_zoom_meter := DEFAULT_SHOW_ZOOM_METER
 static var _music_stingers_enabled := DEFAULT_MUSIC_STINGERS_ENABLED
+static var _window_mode := DEFAULT_WINDOW_MODE
+static var _vsync_enabled := DEFAULT_VSYNC_ENABLED
+static var _max_fps := DEFAULT_MAX_FPS
+static var _msaa_3d := DEFAULT_MSAA_3D
+static var _edge_scroll_enabled := DEFAULT_EDGE_SCROLL_ENABLED
+static var _camera_pan_speed := DEFAULT_CAMERA_PAN_SPEED
+static var _camera_zoom_speed := DEFAULT_CAMERA_ZOOM_SPEED
+static var _invert_zoom_wheel := DEFAULT_INVERT_ZOOM_WHEEL
+static var _screen_shake_enabled := DEFAULT_SCREEN_SHAKE_ENABLED
+static var _reduce_flashes := DEFAULT_REDUCE_FLASHES
 
 
 static func load_settings() -> void:
@@ -132,6 +155,16 @@ static func load_settings() -> void:
 	_backdrop_intensity = DEFAULT_BACKDROP_INTENSITY
 	_show_zoom_meter = DEFAULT_SHOW_ZOOM_METER
 	_music_stingers_enabled = DEFAULT_MUSIC_STINGERS_ENABLED
+	_window_mode = DEFAULT_WINDOW_MODE
+	_vsync_enabled = DEFAULT_VSYNC_ENABLED
+	_max_fps = DEFAULT_MAX_FPS
+	_msaa_3d = DEFAULT_MSAA_3D
+	_edge_scroll_enabled = DEFAULT_EDGE_SCROLL_ENABLED
+	_camera_pan_speed = DEFAULT_CAMERA_PAN_SPEED
+	_camera_zoom_speed = DEFAULT_CAMERA_ZOOM_SPEED
+	_invert_zoom_wheel = DEFAULT_INVERT_ZOOM_WHEEL
+	_screen_shake_enabled = DEFAULT_SCREEN_SHAKE_ENABLED
+	_reduce_flashes = DEFAULT_REDUCE_FLASHES
 	CicThemeType.set_active_palette(_ui_palette)
 	CicThemeType.set_colorblind_mode(_colorblind_mode)
 	if not FileAccess.file_exists(SETTINGS_PATH):
@@ -198,6 +231,26 @@ static func load_settings() -> void:
 	_show_zoom_meter = bool(raw_zm) if typeof(raw_zm) == TYPE_BOOL else DEFAULT_SHOW_ZOOM_METER
 	var raw_ms = d.get("music_stingers_enabled", DEFAULT_MUSIC_STINGERS_ENABLED)
 	_music_stingers_enabled = bool(raw_ms) if typeof(raw_ms) == TYPE_BOOL else DEFAULT_MUSIC_STINGERS_ENABLED
+	var raw_wm: String = str(d.get("window_mode", DEFAULT_WINDOW_MODE)).strip_edges().to_lower()
+	_window_mode = raw_wm if raw_wm in VALID_WINDOW_MODES else DEFAULT_WINDOW_MODE
+	var raw_vs = d.get("vsync_enabled", DEFAULT_VSYNC_ENABLED)
+	_vsync_enabled = bool(raw_vs) if typeof(raw_vs) == TYPE_BOOL else DEFAULT_VSYNC_ENABLED
+	var raw_fps: int = int(d.get("max_fps", DEFAULT_MAX_FPS))
+	_max_fps = raw_fps if raw_fps in VALID_MAX_FPS else DEFAULT_MAX_FPS
+	var raw_msaa: int = int(d.get("msaa_3d", DEFAULT_MSAA_3D))
+	_msaa_3d = raw_msaa if raw_msaa in VALID_MSAA_3D else DEFAULT_MSAA_3D
+	var raw_es = d.get("edge_scroll_enabled", DEFAULT_EDGE_SCROLL_ENABLED)
+	_edge_scroll_enabled = bool(raw_es) if typeof(raw_es) == TYPE_BOOL else DEFAULT_EDGE_SCROLL_ENABLED
+	var raw_pan: float = float(d.get("camera_pan_speed", DEFAULT_CAMERA_PAN_SPEED))
+	_camera_pan_speed = clampf(raw_pan, 0.5, 2.0) if is_finite(raw_pan) else DEFAULT_CAMERA_PAN_SPEED
+	var raw_zs: float = float(d.get("camera_zoom_speed", DEFAULT_CAMERA_ZOOM_SPEED))
+	_camera_zoom_speed = clampf(raw_zs, 0.5, 2.0) if is_finite(raw_zs) else DEFAULT_CAMERA_ZOOM_SPEED
+	var raw_iz = d.get("invert_zoom_wheel", DEFAULT_INVERT_ZOOM_WHEEL)
+	_invert_zoom_wheel = bool(raw_iz) if typeof(raw_iz) == TYPE_BOOL else DEFAULT_INVERT_ZOOM_WHEEL
+	var raw_ss = d.get("screen_shake_enabled", DEFAULT_SCREEN_SHAKE_ENABLED)
+	_screen_shake_enabled = bool(raw_ss) if typeof(raw_ss) == TYPE_BOOL else DEFAULT_SCREEN_SHAKE_ENABLED
+	var raw_rf = d.get("reduce_flashes", DEFAULT_REDUCE_FLASHES)
+	_reduce_flashes = bool(raw_rf) if typeof(raw_rf) == TYPE_BOOL else DEFAULT_REDUCE_FLASHES
 	# One-time migration to v13 Frontier CIC Slate palette & starkly lit top-down ship sprites
 	if saved_ver < 13:
 		_ui_palette = DEFAULT_UI_PALETTE
@@ -248,6 +301,16 @@ static func save_settings() -> bool:
 		"backdrop_intensity": _backdrop_intensity,
 		"show_zoom_meter": _show_zoom_meter,
 		"music_stingers_enabled": _music_stingers_enabled,
+		"window_mode": _window_mode,
+		"vsync_enabled": _vsync_enabled,
+		"max_fps": _max_fps,
+		"msaa_3d": _msaa_3d,
+		"edge_scroll_enabled": _edge_scroll_enabled,
+		"camera_pan_speed": _camera_pan_speed,
+		"camera_zoom_speed": _camera_zoom_speed,
+		"invert_zoom_wheel": _invert_zoom_wheel,
+		"screen_shake_enabled": _screen_shake_enabled,
+		"reduce_flashes": _reduce_flashes,
 	}))
 	f.close()
 	return true
@@ -744,6 +807,175 @@ static func set_music_stingers_enabled(enabled: bool, persist: bool = true) -> b
 	if persist:
 		save_settings()
 	return _music_stingers_enabled
+
+
+static func window_mode() -> String:
+	if not _loaded:
+		load_settings()
+	return _window_mode
+
+
+static func set_window_mode(mode: String, persist: bool = true) -> String:
+	if not _loaded:
+		load_settings()
+	var clean_m: String = mode.strip_edges().to_lower()
+	_window_mode = clean_m if clean_m in VALID_WINDOW_MODES else DEFAULT_WINDOW_MODE
+	if persist:
+		save_settings()
+	return _window_mode
+
+
+static func vsync_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _vsync_enabled
+
+
+static func set_vsync_enabled(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_vsync_enabled = enabled
+	if persist:
+		save_settings()
+	return _vsync_enabled
+
+
+static func max_fps() -> int:
+	if not _loaded:
+		load_settings()
+	return _max_fps
+
+
+static func set_max_fps(fps: int, persist: bool = true) -> int:
+	if not _loaded:
+		load_settings()
+	_max_fps = fps if fps in VALID_MAX_FPS else DEFAULT_MAX_FPS
+	if persist:
+		save_settings()
+	return _max_fps
+
+
+static func msaa_3d() -> int:
+	if not _loaded:
+		load_settings()
+	return _msaa_3d
+
+
+static func set_msaa_3d(samples: int, persist: bool = true) -> int:
+	if not _loaded:
+		load_settings()
+	_msaa_3d = samples if samples in VALID_MSAA_3D else DEFAULT_MSAA_3D
+	if persist:
+		save_settings()
+	return _msaa_3d
+
+
+static func edge_scroll_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _edge_scroll_enabled
+
+
+static func set_edge_scroll_enabled(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_edge_scroll_enabled = enabled
+	if persist:
+		save_settings()
+	return _edge_scroll_enabled
+
+
+static func camera_pan_speed() -> float:
+	if not _loaded:
+		load_settings()
+	return _camera_pan_speed
+
+
+static func set_camera_pan_speed(val: float, persist: bool = true) -> float:
+	if not _loaded:
+		load_settings()
+	_camera_pan_speed = clampf(val if is_finite(val) else DEFAULT_CAMERA_PAN_SPEED, 0.5, 2.0)
+	if persist:
+		save_settings()
+	return _camera_pan_speed
+
+
+static func camera_zoom_speed() -> float:
+	if not _loaded:
+		load_settings()
+	return _camera_zoom_speed
+
+
+static func set_camera_zoom_speed(val: float, persist: bool = true) -> float:
+	if not _loaded:
+		load_settings()
+	_camera_zoom_speed = clampf(val if is_finite(val) else DEFAULT_CAMERA_ZOOM_SPEED, 0.5, 2.0)
+	if persist:
+		save_settings()
+	return _camera_zoom_speed
+
+
+static func invert_zoom_wheel() -> bool:
+	if not _loaded:
+		load_settings()
+	return _invert_zoom_wheel
+
+
+static func set_invert_zoom_wheel(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_invert_zoom_wheel = enabled
+	if persist:
+		save_settings()
+	return _invert_zoom_wheel
+
+
+static func screen_shake_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _screen_shake_enabled
+
+
+static func set_screen_shake_enabled(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_screen_shake_enabled = enabled
+	if persist:
+		save_settings()
+	return _screen_shake_enabled
+
+
+static func reduce_flashes() -> bool:
+	if not _loaded:
+		load_settings()
+	return _reduce_flashes
+
+
+static func set_reduce_flashes(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_reduce_flashes = enabled
+	if persist:
+		save_settings()
+	return _reduce_flashes
+
+
+static func apply_video_settings() -> void:
+	if not _loaded:
+		load_settings()
+	Engine.max_fps = _max_fps
+	if DisplayServer.get_name() == "headless":
+		return
+	var target_vsync: int = DisplayServer.VSYNC_ENABLED if _vsync_enabled else DisplayServer.VSYNC_DISABLED
+	if DisplayServer.window_get_vsync_mode() != target_vsync:
+		DisplayServer.window_set_vsync_mode(target_vsync)
+	var target_wm: int = DisplayServer.WINDOW_MODE_WINDOWED
+	if _window_mode == "fullscreen":
+		target_wm = DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	elif _window_mode == "borderless":
+		target_wm = DisplayServer.WINDOW_MODE_FULLSCREEN
+	if DisplayServer.window_get_mode() != target_wm:
+		DisplayServer.window_set_mode(target_wm)
 
 
 static func radio_subtitles_enabled() -> bool:

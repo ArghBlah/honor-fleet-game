@@ -8,6 +8,7 @@ class_name TimelineStrip
 extends Control
 
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal scrubbed(time: float)
 
@@ -88,6 +89,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(c_bg.r, c_bg.g, c_bg.b, 0.94))
 
 	var third := cycle_seconds / 3.0
+	var sfs: int = clampi(GameSettingsType.scaled_px(SMALL_FONT), 9, 13)
 	for i in range(3):
 		var x0 := time_to_x(third * float(i), cycle_seconds, w)
 		var x1 := time_to_x(third * float(i + 1), cycle_seconds, w)
@@ -95,7 +97,7 @@ func _draw() -> void:
 		draw_rect(Rect2(x0, 0.0, x1 - x0, track_y), tint)
 		if i > 0:
 			draw_line(Vector2(x0, 2.0), Vector2(x0, track_y), Color(c_edge.r, c_edge.g, c_edge.b, 0.35), 1.0)
-		draw_string(font, Vector2(x0 + 6.0, 12.0), BAND_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, x1 - x0 - 8.0, SMALL_FONT, c_label)
+		draw_string(font, Vector2(x0 + 6.0, float(sfs) + 2.0), BAND_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, x1 - x0 - 8.0, sfs, c_label)
 
 	draw_rect(Rect2(Vector2.ZERO, size), c_edge, false, 1.0)
 	# Milspec corner ticks
@@ -109,12 +111,13 @@ func _draw() -> void:
 	draw_line(Vector2(w, h), Vector2(w - k, h), c_accent, 1.5)
 	draw_line(Vector2(w, h), Vector2(w, h - k), c_accent, 1.5)
 
+	var fs: int = clampi(GameSettingsType.scaled_px(FONT_SIZE), 9, 15)
 	draw_line(Vector2(0.0, track_y), Vector2(w, track_y), c_edge, 1.0)
 	for tick in [0.0, 5.0, 10.0]:
 		var tx := time_to_x(float(tick), cycle_seconds, w)
 		draw_line(Vector2(tx, track_y), Vector2(tx, track_y + 4.0), c_accent, 1.0)
 		var label_x := clampf(tx, 12.0, w - 12.0)
-		draw_string(font, Vector2(label_x - 12.0, h - 2.0), "%ds" % int(tick), HORIZONTAL_ALIGNMENT_CENTER, 24.0, FONT_SIZE, c_label)
+		draw_string(font, Vector2(label_x - 12.0, h - 2.0), "%ds" % int(tick), HORIZONTAL_ALIGNMENT_CENTER, 24.0, fs, c_label)
 
 	# Dimmed orders first, so the selected ship's markers sit on top.
 	var ordered: Array = markers.duplicate()
@@ -126,7 +129,7 @@ func _draw() -> void:
 	for m in ordered:
 		var mx := time_to_x(float(m["t"]), cycle_seconds, w)
 		var text := str(m.get("label", ""))
-		var text_w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_FONT).x
+		var text_w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sfs).x
 		var row := -1
 		for r in range(MAX_ROWS):
 			if float(row_end[r]) < mx - 7.0:
@@ -146,14 +149,14 @@ func _draw() -> void:
 			var m: Dictionary = p["m"]
 			if bool(m.get("mine", true)) != pass_mine:
 				continue
-			_draw_marker(font, m, float(p["x"]), float(p["y"]), bool(p["label"]), str(p["text"]), pal)
+			_draw_marker(font, m, float(p["x"]), float(p["y"]), bool(p["label"]), str(p["text"]), pal, sfs)
 
 	var px := time_to_x(playhead, cycle_seconds, w)
 	draw_line(Vector2(px, 0.0), Vector2(px, track_y), c_main, 2.0)
 	draw_circle(Vector2(px, track_y), 4.0, c_accent)
 
 
-func _draw_marker(font: Font, m: Dictionary, mx: float, my: float, show_label: bool, text: String, pal: Dictionary) -> void:
+func _draw_marker(font: Font, m: Dictionary, mx: float, my: float, show_label: bool, text: String, pal: Dictionary, sfs: int = SMALL_FONT) -> void:
 	var kind := str(m.get("kind", ""))
 	var color := _kind_color(kind, pal)
 	var alpha := 1.0 if bool(m.get("mine", true)) else DIM_ALPHA
@@ -171,4 +174,4 @@ func _draw_marker(font: Font, m: Dictionary, mx: float, my: float, show_label: b
 		ship_color.a = alpha
 		draw_line(Vector2(mx - r, my + r + 2.0), Vector2(mx + r, my + r + 2.0), ship_color, 2.0)
 	if show_label and text != "":
-		draw_string(font, Vector2(mx + 8.0, my + 4.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_FONT, color)
+		draw_string(font, Vector2(mx + 8.0, my + 4.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sfs, color)
