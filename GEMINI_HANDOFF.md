@@ -14,35 +14,89 @@
 | `GEMINI_HANDOFF.md` *(this file)* | **Evergreen architecture map + copy-paste boilerplate prompts** |
 | `PROJECT_NOTES.md` | **Append-only build history** (Builds 181+; top 50 lines only!) |
 | `docs/MASTER_ROADMAP.md` | **High-level future milestones & completed eras** |
+| `docs/AAA_PRODUCTION_PLAN.md` | **Master 20-packet AAA production blueprint (`Build 394` → `Build 413`) with Antigravity/Gemini tags & prompt cookbook** |
 | `docs/HONORVERSE_LORE_BIBLE.md` | Canonical ship/uniform/character lore reference |
 | `docs/archive/` | Completed design plans & Builds 1–180 archive (**do not treat as unfinished work**) |
 | `tools/check_build.py` | Automated build-number sync, LF/tabs hygiene, clean staging & Godot `--check-only` gatekeeper |
 
 ---
 
-## 2. Copy-Paste Boilerplate Prompts
+## 2. Antigravity ↔ Gemini Relay Workflow & Copy-Paste Prompts
+
+**How the Baton Works:**
+- **`docs/AAA_PRODUCTION_PLAN.md`** holds all **20 atomic work packets** (`Build 394` → `Build 413`), tagged **`[Antigravity]`** (8 packets: multi-file engine refactors, Forward+ 3D/shaders/Blender, determinism, live Metal visual QA) or **`[Gemini]`** (12 packets: gameplay, UI/UX, 4X, narrative, audio/music).
+- **`STATUS.md`** holds the **single live scoreboard** (`Live Build #` + **one** baton pointer in `## In-Progress Handoff`).
+- **Golden Rule:** Never switch tools on an uncommitted dirty tree. Before switching (or when Antigravity tokens run low), run **Prompt B** so the repo is cleanly checkpointed and pushed via `git push ssh-origin main`.
 
 ### A. Session Opener *(Paste before every request in a new Gemini or Antigravity chat — or save as a Gemini Gem!)*
 ```text
 PROJECT WORKFLOW RULES — READ BEFORE DOING ANYTHING:
-1. Context First: Read `AGENTS.md` and `STATUS.md` before proposing or changing code. Do NOT read all of `PROJECT_NOTES.md` (only top 50 lines if needed) and do NOT treat files in `docs/archive/` as unfinished work.
+1. Context First: Read `AGENTS.md` and `STATUS.md` before proposing or changing code. If executing the AAA plan, also read ONLY the single active packet in `docs/AAA_PRODUCTION_PLAN.md`. Do NOT read all of `PROJECT_NOTES.md` (only top 50 lines if needed) and do NOT treat files in `docs/archive/` as unfinished work.
 2. Verify Against Reality: Before claiming any feature is missing or built, check the actual source files on disk (trust code + `STATUS.md` over older docs).
 3. One Clean Scope: Work strictly on the task(s) I name below. If I mention a "note for future," log it under `## Playtest Inbox` in `STATUS.md` so it is never lost.
 4. No Silent Drift (Mandatory Build Closeout): A build is NOT done until you have completed ALL of the following:
+   - Check off `[x] Done (Build N)` on the packet header in `docs/AAA_PRODUCTION_PLAN.md` (if executing a packet).
    - Bump `BUILD_LABEL` in `scripts/playtest.gd`.
-   - Update `STATUS.md`: update Live Build #, mark finished tasks `[x]` (or remove resolved Playtest Inbox items), update `Last 5 Builds`, and note any unfinished follow-up under `## In-Progress Handoff`.
-   - Prepend a 1-bullet summary to `PROJECT_NOTES.md` (and update `docs/MASTER_ROADMAP.md` ONLY if a major milestone finished).
+   - Update `STATUS.md`: update Live Build #, mark finished tasks `[x]` (or remove resolved Playtest Inbox items), update `Last 5 Builds`, and advance `## In-Progress Handoff` to the next packet.
+   - Prepend a 1-bullet summary to `PROJECT_NOTES.md` (and update `docs/MASTER_ROADMAP.md` ONLY if a whole Phase finished).
    - Run `python3 tools/check_build.py` (LF/tabs, doc build-number sync, Godot `--check-only`, clean git staging) and fix any failures.
    - Commit ONLY intended files (never `.godot/`, `*.import`, `*.uid`, `*.translation`, `.DS_Store`, `data/rmn/daedalus_pilot.json`, `docs/Honor_Harrington_ePub/`) and push via `git push ssh-origin main`.
-5. Plain-English Closeout Receipt: End with (a) what changed, (b) confirmation of `check_build.py` + commit hash, and (c) a short "What to Check in Godot" list (reminding me visual/runtime behavior is verified in Godot).
+5. Plain-English Closeout Receipt: End with (a) what changed, (b) confirmation of `check_build.py` + commit hash, and (c) a short "What to Check in Godot" list (reminding me visual/runtime behavior is verified in Godot, and covering both `10s WeGo` and `Continuous Pause-and-Order` if tactical combat or pause UX was touched).
 
 MY REQUEST FOR THIS SESSION:
 [Write your task here]
 ```
 
-### B. Token-Saver / Emergency Handoff Closer *(Paste when a chat gets long or tokens run low)*
+### B. Token-Saver / Emergency Handoff Closer *(Run BEFORE switching away from Antigravity or Gemini)*
 ```text
-PAUSE & HANDOFF: Do not start new work. Update the `## In-Progress Handoff` section at the top of `STATUS.md` with: (1) exact current build & commit, (2) what is half-done or verified, (3) exact next step + files to touch, and (4) any open bugs/decisions. Commit `STATUS.md` if changed, then stop so I can continue cleanly in a fresh chat.
+PAUSE & HANDOFF: Do not start new work or new edits. Record a clean relay checkpoint:
+1. Check `git status` and ensure no half-broken files are left behind (either finish the tiny in-flight edit cleanly or note exactly what is uncommitted).
+2. Update `## In-Progress Handoff` at the top of `STATUS.md` with:
+   - Exact current Live Build # & latest pushed commit hash
+   - Active Packet ID from `docs/AAA_PRODUCTION_PLAN.md` (e.g., Packet 01 / Build 394)
+   - Sub-tasks already DONE vs. sub-tasks REMAINING (exact checklist numbers & file names)
+   - Any live bugs, verification results, or Godot visual findings to carry forward
+   - Exact next step + files to touch for the next agent
+3. If you only edited docs (`STATUS.md` / `docs/AAA_PRODUCTION_PLAN.md`), run `python3 tools/check_build.py --skip-godot` and commit/push `STATUS.md` (and `docs/AAA_PRODUCTION_PLAN.md` if updated). Then stop and print a 5-line plain-English handover summary so I can open a fresh Gemini/Antigravity chat cleanly.
+```
+
+### C. Hand Over Next Packet to Gemini *(Save Antigravity tokens — run any `[Gemini]` packet or resume a partial packet)*
+```text
+GEMINI RELAY HANDOVER — EXECUTE ONE PACKET CLEANLY:
+1. Read `AGENTS.md`, `STATUS.md` (`## In-Progress Handoff`), and ONLY the active packet in `docs/AAA_PRODUCTION_PLAN.md` (plus its referenced Appendix recipes if needed). Do NOT read all of `PROJECT_NOTES.md`.
+2. Verify current git HEAD matches `STATUS.md` and read the exact local `.gd`/`.gdshader` files named in the packet before editing (never edit from memory or web-copy code that strips tabs).
+3. Strictly follow `AGENTS.md`: Godot 4.8 strict typing (no unsafe `:=`), tabs only, Unix LF, no shadowing built-ins, no new headless test scripts, no new top-level Bureaus, no new non-battle `ScrollContainer`s, single-owner care on `scripts/playtest.gd` and `scripts/strategic/strategic_state.gd`.
+4. Implement **strictly** Packet [XX] (`Build [NNN]`) — or strictly the remaining sub-tasks listed in `STATUS.md` → `## In-Progress Handoff` if resuming a paused Antigravity packet. Do not jump ahead into later packets.
+5. Mandatory closeout:
+   - Mark `[x] Done (Build N)` in `docs/AAA_PRODUCTION_PLAN.md`.
+   - Bump `BUILD_LABEL` in `scripts/playtest.gd`.
+   - Update `STATUS.md` (Live Build #, Last 5 Builds, and point `Exact Next Step` to the next packet).
+   - Prepend 1 bullet + update `Latest build:` in `PROJECT_NOTES.md`.
+   - Run `python3 tools/check_build.py` (fix every error).
+   - Commit strictly intended files (`Build <N> [Gemini]: ...`) and push via `git push ssh-origin main`.
+6. Finish with a plain-English receipt: what changed, `check_build.py` result + commit hash, and a short **"What to Check in Godot"** list (including both `10s WeGo` and `Continuous Pause-and-Order` if battle/pause UX changed).
+```
+
+### D. Gemini Asset / Audio / Voice Generation Session *(Keeps art, shaders, TTS & music 100% consistent)*
+```text
+GEMINI ASSET / AUDIO GENERATION SESSION:
+1. Read `AGENTS.md`, `STATUS.md`, and the **Appendix — Locked AI Asset, Shader, 3D & Audio Prompt Cookbook** inside `docs/AAA_PRODUCTION_PLAN.md`.
+2. Follow the exact locked pipeline for this packet ([Packet 07 / 18 / 19]):
+   - 2D Sprites/Ordnance: append Recipe A (`#FF00FF` magenta chroma-key, zero shadow/glow/haze) and run `tools/process_ship_sprite.py`. (Asteroids/moons should be Blender transparent renders, never black-background image-gen.)
+   - Event/Hero/Ship Art: attach `assets/intro/<faction>.webp` as reference and prepend Recipe B (Faction Visual Bible livery & Honorverse hammerhead-spindle anatomy).
+   - Shaders: follow Recipe C (`sim_time` never `TIME`, HDR2D luminance discipline `0.08–0.38` backdrops / `>1.2` emissives).
+   - Neural VHF Radio Voices: follow Recipe E (Gemini TTS + faction/stress direction → `process_radio_dsp()` → `res://audio/voices/chatter/<event_id>/<personality>/01..02.ogg`).
+   - Adaptive Music Stems: follow Recipe F (`tools/prepare_music.py`, `-16.0 LUFS / -1.5 dBTP`, gapless Vorbis `.ogg` for Godot 4.8 `AudioStreamSynchronized`).
+3. List every generated file path, its resolution/sample rate, and any visual/audio quirks for Antigravity to verify live in Godot. Do NOT commit forbidden cache/import/uid files.
+```
+
+### E. Hand Back to Antigravity *(Audit Gemini's builds, run live Metal screenshots & take next `[Antigravity]` packet)*
+```text
+ANTIGRAVITY RETURN & SWEEP HANDOVER:
+1. Read `AGENTS.md`, `STATUS.md`, and recent commits via `git log -n 10 --oneline` to see every `[Gemini]` build completed since the last Antigravity session.
+2. Read the current active `[Antigravity]` packet in `docs/AAA_PRODUCTION_PLAN.md` (and any carry-forward notes in `STATUS.md` → `## In-Progress Handoff`).
+3. Quick reconciliation audit on Gemini's recent builds: verify build-number sync, strict typing/LF/tabs via `python3 tools/check_build.py`, check for any regressions on `playtest.gd` or `strategic_state.gd`, and capture fresh live Metal screenshots via `/Applications/Godot.app/Contents/MacOS/Godot --path /Users/eriksr/Documents/GitHub/honor-fleet-game --windowed --resolution 1920x1080 --script res://tools/ui_audit.gd -- --res 1920x1080` (inspecting PNGs directly for visual issues, overlaps, bloom, and exit RID leaks).
+4. Fix any small visual/regression defects spotted, then execute Packet [XX] (`Build [NNN]`) cleanly with before/after live Metal screenshots, `check_build.py`, doc updates, commit (`Build <N> [Antigravity]: ...`), and `git push ssh-origin main`.
 ```
 
 ---
