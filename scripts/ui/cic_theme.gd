@@ -420,6 +420,14 @@ static var _mono_font: Font = null
 static var _mono_bold_font: Font = null
 
 
+static func clear_static_caches() -> void:
+	_bold_font = null
+	_regular_font = null
+	_mono_font = null
+	_mono_bold_font = null
+	_cb_palette_cache.clear()
+
+
 static func _load_bundled_font(res_path: String) -> Font:
 	if ResourceLoader.exists(res_path):
 		var loaded: Variant = load(res_path)

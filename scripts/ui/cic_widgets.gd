@@ -316,6 +316,10 @@ static func make_card_style(border: Color, glow_alpha: float = 0.0, left_accent_
 static var _radial_glow_cache: Dictionary = {}
 
 
+static func clear_static_caches() -> void:
+	_radial_glow_cache.clear()
+
+
 static func make_radial_glow_texture(inner_col: Color, mid_col: Color, outer_col: Color = Color(0.0, 0.0, 0.0, 0.0), tex_size: int = 128) -> GradientTexture2D:
 	var key := "%s|%s|%s|%d" % [inner_col.to_html(true), mid_col.to_html(true), outer_col.to_html(true), tex_size]
 	if _radial_glow_cache.has(key):

@@ -935,3 +935,19 @@ func stop_all() -> void:
 	_deck_a_gain = 0.0
 	_deck_b_gain = 0.0
 	playback_state_changed.emit(false)
+
+
+func shutdown() -> void:
+	stop_all()
+	if _deck_a != null and is_instance_valid(_deck_a):
+		_deck_a.stream = null
+	if _deck_b != null and is_instance_valid(_deck_b):
+		_deck_b.stream = null
+	if _stinger_player != null and is_instance_valid(_stinger_player):
+		_stinger_player.stop()
+		_stinger_player.stream = null
+	_stream_cache.clear()
+	_stream_lru.clear()
+	if _stingers != null:
+		_stingers.clear_cache()
+	g = null

@@ -1387,8 +1387,6 @@ func _build_ui() -> void:
 	g.throttle_label = Label.new()
 	thrust_grp.add_child(g.throttle_label)
 	row3.add_child(thrust_grp)
-	var tl := Label.new()
-	tl.text = "Time in turn:"
 
 	g.time_slider = HSlider.new()
 	g.time_slider.min_value = 0.0
@@ -2531,8 +2529,8 @@ func refresh_intel_briefing() -> void:
 	lines.append("[b][color=#7ce8ff]BATTLESPACE & ENVIRONMENT[/color][/b]")
 	lines.append("• [b]Engagement:[/b] %s (%s)" % [battle_title, sys_name])
 	var occ_count: int = 0
-	if g.tactical_map_draw_ops != null and g.tactical_map_draw_ops._terrain_ops != null:
-		occ_count = g.tactical_map_draw_ops._terrain_ops.get_occluders().size()
+	if g.terrain_ops != null:
+		occ_count = g.terrain_ops.get_occluders().size()
 	lines.append("• [b]Tactical Terrain:[/b] %d sensor-occluding bodies (asteroids / station / planetary limb)" % occ_count)
 	var ibi: Dictionary = g.initial_bearing_intel if g.initial_bearing_intel is Dictionary else {}
 	if not ibi.is_empty():

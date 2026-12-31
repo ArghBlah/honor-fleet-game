@@ -1586,3 +1586,27 @@ static func _load_wav_direct(res_path: String) -> AudioStreamWAV:
 	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
 	wav.data = bytes.slice(data_offset, data_offset + data_size)
 	return wav
+
+
+func shutdown() -> void:
+	for p_v in players:
+		if p_v is AudioStreamPlayer and is_instance_valid(p_v):
+			var p: AudioStreamPlayer = p_v as AudioStreamPlayer
+			p.stop()
+			p.stream = null
+	for sp_v in spatial_players:
+		if sp_v is AudioStreamPlayer2D and is_instance_valid(sp_v):
+			var sp: AudioStreamPlayer2D = sp_v as AudioStreamPlayer2D
+			sp.stop()
+			sp.stream = null
+	if ambient_player != null and is_instance_valid(ambient_player):
+		ambient_player.stop()
+		ambient_player.stream = null
+	if chatter_bg_player != null and is_instance_valid(chatter_bg_player):
+		chatter_bg_player.stop()
+		chatter_bg_player.stream = null
+	streams.clear()
+	variant_streams.clear()
+	_chatter_clips.clear()
+	_ambient_stream = null
+	g = null

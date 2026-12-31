@@ -10,6 +10,10 @@ const EXTENSIONS := [".webp", ".png"]
 static var _tex_cache: Dictionary = {}
 
 
+static func clear_cache() -> void:
+	_tex_cache.clear()
+
+
 static func load_sprite(kind: String) -> Texture2D:
 	var rel_id: String = ""
 	match kind:

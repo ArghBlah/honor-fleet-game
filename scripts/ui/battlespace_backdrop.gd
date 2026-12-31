@@ -77,6 +77,13 @@ func get_context_key() -> String:
 	return _context_key
 
 
+func resolve_context_info(g: Control) -> Dictionary:
+	return {
+		"key": _compute_context_key(g),
+		"spec": _classify_context(g),
+	}
+
+
 func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, _px: float) -> void:
 	if g_size.x <= 1.0 or map_h <= 1.0:
 		return

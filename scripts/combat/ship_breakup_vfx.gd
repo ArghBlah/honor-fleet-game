@@ -28,14 +28,39 @@ var shake_trauma: float = 0.0
 var shake_max_px: float = 14.0
 
 
+var _pause_decay_active: bool = false
+var _pause_decay_rate: float = 0.0
+
+
 func add_trauma(amount: float) -> void:
 	if amount <= 0.0:
 		return
+	_pause_decay_active = false
 	shake_trauma = minf(1.0, shake_trauma + amount)
 
 
+func set_seed(seed_val: int) -> void:
+	_det_rng.seed = absi(seed_val) if seed_val != 0 else 19050383
+
+
+func step_pause_shake_decay(real_dt: float) -> bool:
+	if shake_trauma <= 0.001:
+		shake_trauma = 0.0
+		_pause_decay_active = false
+		return false
+	if not _pause_decay_active:
+		_pause_decay_active = true
+		_pause_decay_rate = maxf(shake_trauma / 0.15, 0.01)
+	shake_trauma = maxf(0.0, shake_trauma - _pause_decay_rate * real_dt)
+	if shake_trauma <= 0.001:
+		shake_trauma = 0.0
+		_pause_decay_active = false
+		return false
+	return true
+
+
 func _init() -> void:
-	_det_rng.randomize()
+	_det_rng.seed = 19050383
 
 
 func reset() -> void:
@@ -48,6 +73,8 @@ func reset() -> void:
 	_smoke_cursor = 0
 	_fireball_cursor = 0
 	shake_trauma = 0.0
+	_pause_decay_active = false
+	_pause_decay_rate = 0.0
 
 
 # ---------- Pure UV-Mapped Sprite Slicing ----------
@@ -472,11 +499,14 @@ func add_smoke_puff(
 # ---------- Real-Time Step & Trauma Decay ----------
 
 func step(delta: float, sim_dt: float) -> bool:
+	if delta <= 0.0 and sim_dt <= 0.0:
+		return false
 	var any_active: bool = false
 	pending_audio_events.clear()
 
 	# Decay camera micro-shake trauma smoothly (pauses cleanly when sim_dt == 0)
 	if sim_dt > 0.0 and shake_trauma > 0.001:
+		_pause_decay_active = false
 		shake_trauma = maxf(0.0, shake_trauma - sim_dt * 1.45)
 		any_active = true
 

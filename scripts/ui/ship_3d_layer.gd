@@ -21,6 +21,7 @@ var _rim_light: DirectionalLight3D = null
 var _ships_root: Node3D = null
 
 var _proto_cache: Dictionary = {}         # model_path -> Node3D prototype (unparented)
+var _pending_threaded_loads: Dictionary = {}  # model_path -> true (drain on exit to avoid leaks)
 var _pools: Dictionary = {}               # model_path -> Array[Node3D]
 var _used_counts: Dictionary = {}         # model_path -> int active this frame
 var _wreck_pools: Dictionary = {}         # model_path -> Array[Node3D] (Build 383: sliced 3D hull chunks)
@@ -53,6 +54,12 @@ func _exit_tree() -> void:
 
 
 func _release_cached_resources() -> void:
+	for mp_raw in _pending_threaded_loads.keys():
+		var mp: String = str(mp_raw)
+		var st: int = ResourceLoader.load_threaded_get_status(mp)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+			ResourceLoader.load_threaded_get(mp)
+	_pending_threaded_loads.clear()
 	for k in _proto_cache.keys():
 		var p: Variant = _proto_cache[k]
 		if p is Node and is_instance_valid(p) and (p as Node).get_parent() == null:
@@ -452,10 +459,12 @@ void fragment() {
 func prewarm_models(model_paths: Array) -> void:
 	for p_raw in model_paths:
 		var mp: String = str(p_raw)
-		if mp == "" or _proto_cache.has(mp):
+		if mp == "" or _proto_cache.has(mp) or _pending_threaded_loads.has(mp):
 			continue
 		if ResourceLoader.exists(mp):
-			ResourceLoader.load_threaded_request(mp)
+			var err: int = ResourceLoader.load_threaded_request(mp)
+			if err == OK:
+				_pending_threaded_loads[mp] = true
 
 
 func _load_prototype(model_path: String) -> Node3D:
@@ -465,10 +474,12 @@ func _load_prototype(model_path: String) -> Node3D:
 	# 1. Fast path: Godot-imported PackedScene (prefer pre-warmed threaded load if ready)
 	if ResourceLoader.exists(model_path):
 		var res: Resource = null
-		var tstatus: int = ResourceLoader.load_threaded_get_status(model_path)
-		if tstatus == ResourceLoader.THREAD_LOAD_LOADED:
-			res = ResourceLoader.load_threaded_get(model_path)
-		else:
+		if _pending_threaded_loads.has(model_path):
+			var tstatus: int = ResourceLoader.load_threaded_get_status(model_path)
+			if tstatus == ResourceLoader.THREAD_LOAD_LOADED or tstatus == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				res = ResourceLoader.load_threaded_get(model_path)
+			_pending_threaded_loads.erase(model_path)
+		if res == null:
 			res = ResourceLoader.load(model_path)
 		if res is PackedScene:
 			var inst: Node = (res as PackedScene).instantiate()
@@ -944,6 +955,35 @@ func clear_all() -> void:
 		_display_sprite.visible = false
 	if _sub_vp != null:
 		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+func trim_unused_pools(warm_floor: int = 4) -> void:
+	clear_all()
+	var floor_n: int = maxi(0, warm_floor)
+	for k in _pools.keys():
+		var pool: Array = _pools[k] as Array
+		while pool.size() > floor_n:
+			var n: Variant = pool.pop_back()
+			if n is Node and is_instance_valid(n):
+				var nd: Node = n as Node
+				if nd.get_parent() != null:
+					nd.get_parent().remove_child(nd)
+				nd.free()
+		_used_counts[k] = 0
+	if floor_n == 0:
+		_pools.clear()
+		_used_counts.clear()
+	for wk in _wreck_pools.keys():
+		var wpool: Array = _wreck_pools[wk] as Array
+		while not wpool.is_empty():
+			var wn: Variant = wpool.pop_back()
+			if wn is Node and is_instance_valid(wn):
+				var wnd: Node = wn as Node
+				if wnd.get_parent() != null:
+					wnd.get_parent().remove_child(wnd)
+				wnd.free()
+	_wreck_pools.clear()
+	_wreck_used_counts.clear()
 
 
 func get_viewport_texture() -> ViewportTexture:

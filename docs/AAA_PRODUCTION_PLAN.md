@@ -98,7 +98,7 @@
 
 ---
 
-### [ ] Packet 03 — Fixed-Timestep Determinism, VFX Time-Scale Sync, Renderer-Decoupled LOS & Exit Leak Cleanup
+### [x] Done (Build 396) — Packet 03 — Fixed-Timestep Determinism, VFX Time-Scale Sync, Renderer-Decoupled LOS & Exit Leak Cleanup
 - **Target Build:** `Build 396` · **Owner:** `[Antigravity]` · **Effort:** `M`
 - **Goal:** Make tactical combat deterministic across refresh rates, freeze/scale all VFX accurately under pause and `0.5x–8x`, decouple simulation LOS from `_draw()`, trim 3D pools between battles, and eliminate live exit RID leaks.
 - **Exact Tasks & Files/Line Anchors:**

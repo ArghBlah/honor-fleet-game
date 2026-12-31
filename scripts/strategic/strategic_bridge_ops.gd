@@ -29,6 +29,8 @@ func _open_main_menu() -> void:
 	if g.strategic_ui != null:
 		g.strategic_ui.sim_paused = true
 		g.strategic_ui.visible = false
+	if g.vector_vfx != null:
+		g.vector_vfx.trim_battle_pools(4)
 	if g.main_menu_ui != null:
 		g.main_menu_ui.refresh_continue_state()
 		g.main_menu_ui.visible = true
@@ -116,6 +118,8 @@ func _on_pause_menu_load() -> void:
 	if g.strategic_return_btn != null:
 		g.strategic_return_btn.visible = false
 	g.active_strategic_encounter.clear()
+	if g.vector_vfx != null:
+		g.vector_vfx.trim_battle_pools(4)
 	if g.main_menu_ui != null:
 		g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)
@@ -141,6 +145,8 @@ func _on_pause_menu_load_prebattle() -> void:
 	if g.strategic_return_btn != null:
 		g.strategic_return_btn.visible = false
 	g.active_strategic_encounter.clear()
+	if g.vector_vfx != null:
+		g.vector_vfx.trim_battle_pools(4)
 	if g.main_menu_ui != null:
 		g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)
@@ -203,6 +209,8 @@ func _on_pause_menu_quick_skirmish() -> void:
 	if g.strategic_ui != null:
 		g.strategic_ui.sim_paused = true
 		g.strategic_ui.visible = false
+	if g.vector_vfx != null:
+		g.vector_vfx.trim_battle_pools(4)
 	if g.main_menu_ui != null:
 		g.main_menu_ui.visible = false
 	if g.strategic_result_panel != null:
@@ -555,6 +563,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			fmd["vel"] = Vector2(fmd.get("vel", Vector2.ZERO)) * 0.55
 		g._log("[color=#ffaa55]HYPER-DROP EXIT:[/color] Astrogation scatter & wedge spin-up active on Turn 1.")
 	g.BattleStateType.rebuild_spatial_grids(g)
+	g.BattleStateType.init_terrain_for_battle(g)
 	g._update_contacts(0.01)
 	g._init_initial_bearing_intel(dir_plan, enc)
 	# Build 253: Apply ONI Pre-Battle Intel & Covert Ops Modifiers to SITS battle start.
@@ -1242,6 +1251,8 @@ func _finish_strategic_battle() -> void:
 		"aar_summary": BattleAarType.build_chronicle_payload(g, won),
 	})
 	g.active_strategic_encounter.clear()
+	if g.vector_vfx != null:
+		g.vector_vfx.trim_battle_pools(4)
 	if g.strategic_result_panel != null:
 		g.strategic_result_panel.visible = false
 	if g.strategic_return_btn != null:

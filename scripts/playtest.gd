@@ -119,6 +119,9 @@ const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")   #
 const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const SensorContactOpsType = preload("res://scripts/combat/sensor_contact_ops.gd")   # Build 190
 const TacticalMapDrawOpsType = preload("res://scripts/ui/tactical_map_draw_ops.gd")   # Build 190
+const TacticalTerrainOpsType = preload("res://scripts/ui/tactical_terrain_ops.gd")
+const ShipArtLibraryType = preload("res://scripts/ui/ship_art_library.gd")
+const OrdnanceSpriteLibraryType = preload("res://scripts/ui/ordnance_sprite_library.gd")
 const ReplayOpsType = preload("res://scripts/replay/replay_ops.gd")   # Build 197
 const TacticalInputOpsType = preload("res://scripts/ui/tactical_input_ops.gd")   # Build 197
 const SalvoOpsType = preload("res://scripts/combat/salvo_ops.gd")   # Build 198
@@ -159,6 +162,7 @@ var pod_ops: PodOpsType
 var lac_ops: LacOpsType
 var sensor_contact_ops: SensorContactOpsType
 var tactical_map_draw_ops: TacticalMapDrawOpsType
+var terrain_ops: TacticalTerrainOpsType = null
 var replay_ops: ReplayOpsType
 var tactical_input_ops: TacticalInputOpsType
 var salvo_ops: SalvoOpsType
@@ -209,7 +213,7 @@ const ACTIVE_CSV := "res://data/rules/active_defense_table.csv"
 
 const PANEL_H := 330.0
 const CYCLE_SECONDS := 10.0      # game seconds per planning cycle
-const SIM_STEP := 0.05           # physics step in game seconds
+const SIM_STEP := 0.025          # fixed physics step in game seconds (40 Hz; exact 400 steps/cycle)
 const TIME_SCALE := 1.0          # game seconds per real second (tune this)
 const WHEEL_R := 70.0            # heading wheel radius in pixels
 const HEADING_COUNT := 12        # 30 degree steps on the wheel
@@ -253,7 +257,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "395"
+const BUILD_LABEL := "396"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -400,6 +404,8 @@ var state := "plan"              # "plan", "exec", "pause", or "over"
 var pause_reason: String = ""
 var cycle_t := 0.0
 var game_time := 0.0
+var _sim_accum := 0.0
+var battle_seed := 0
 var ai_cooldown := 0.0
 var banner := ""
 var _plain_regex: RegEx = null
@@ -911,13 +917,13 @@ func _ready() -> void:
 	pod_ops = PodOpsType.new(self)
 	lac_ops = LacOpsType.new(self)
 	sensor_contact_ops = SensorContactOpsType.new(self)
+	terrain_ops = TacticalTerrainOpsType.new()
 	tactical_map_draw_ops = TacticalMapDrawOpsType.new(self)
 	replay_ops = ReplayOpsType.new(self)
 	tactical_input_ops = TacticalInputOpsType.new(self)
 	salvo_ops = SalvoOpsType.new(self)
 	formation_ops = FormationOpsType.new(self)
-	damage_rng.randomize()
-	randomize()
+	seed_battle_rng(19050001)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	ecm_rows = _load_ecm()
 	active_rows = _load_active()
@@ -1130,7 +1136,37 @@ func _make_background() -> void:
 		nebulae.append({"x": rng.randf(), "y": rng.randf(), "r": rng.randf_range(0.18, 0.4), "c": tints[i % tints.size()]})
 
 
-func _new_game() -> void:
+func seed_battle_rng(seed_val: int) -> void:
+	var s: int = absi(seed_val)
+	if s == 0:
+		s = 19050001
+	battle_seed = s
+	damage_rng.seed = s
+	if vector_vfx != null:
+		vector_vfx.set_battle_seed(s)
+
+
+func _derive_battle_seed(explicit_seed: int = 0) -> int:
+	if explicit_seed != 0:
+		return absi(explicit_seed)
+	if not active_strategic_encounter.is_empty():
+		var st_day: int = int(strategic_state.day) if strategic_state != null else 0
+		var st_rng_state: int = int(strategic_state.rng.state) if (strategic_state != null and strategic_state.rng != null) else 0
+		var key: String = "%s|%s|%s|%d|%d" % [
+			str(active_strategic_encounter.get("system_id", "")),
+			str(active_strategic_encounter.get("player_fleet_id", "")),
+			str(active_strategic_encounter.get("hostile_fleet_id", "")),
+			st_day,
+			st_rng_state,
+		]
+		return absi(key.hash())
+	if not selected_scenario.is_empty():
+		var sc_key: String = "sc|%s|%d" % [str(selected_scenario.get("id", "")), int(Time.get_unix_time_from_system())]
+		return absi(sc_key.hash())
+	return absi(int(Time.get_ticks_usec()) ^ int(Time.get_unix_time_from_system()))
+
+
+func _new_game(explicit_seed: int = 0) -> void:
 	pause_reason = ""
 	_continuous_periodic_accum = 0.0
 	if showcase_director != null:
@@ -1138,6 +1174,7 @@ func _new_game() -> void:
 		if showcase_overlay != null:
 			showcase_overlay.sync(showcase_director.status(), sim_speed)
 	BattleStateType.reset_host(self)
+	seed_battle_rng(_derive_battle_seed(explicit_seed))
 	if log_box != null:
 		log_box.clear()
 	start_range = float(deploy.get("range", DEFAULT_START_RANGE))
@@ -1158,7 +1195,7 @@ func _new_game() -> void:
 		_roll_grades(s, grade_pre)
 		s["alert"] = "high"
 		# HOUSE: an enemy that starts out of sensor range may not know you are coming.
-		if _is_hostile(s) and start_range > PASSIVE_SHIP_RANGE and randi_range(1, 100) <= AI_START_EASE_CHANCE:
+		if _is_hostile(s) and start_range > PASSIVE_SHIP_RANGE and damage_rng.randi_range(1, 100) <= AI_START_EASE_CHANCE:
 			s["alert"] = "ease"
 		s["stamina"] = 100.0
 		s["ping_queued"] = false
@@ -1246,6 +1283,7 @@ func _new_game() -> void:
 	# Enemy grades stay hidden until the battle ends.
 	_log("Enemy: %d ship%s. Crew quality unknown." % [hostiles.size(), "" if hostiles.size() == 1 else "s"])
 	BattleStateType.rebuild_spatial_grids(self)
+	BattleStateType.init_terrain_for_battle(self)
 	_update_contacts(0.01)
 	_init_initial_bearing_intel()
 	_update_status()
@@ -3381,6 +3419,7 @@ func _enter_continuous_plan_pause(reason: String = "Manual pause") -> void:
 	if battle_end_pending:
 		_end_game()
 		return
+	_sim_accum = 0.0
 	state = "plan"
 	pause_reason = reason
 	turn += 1
@@ -4065,8 +4104,8 @@ func _refresh_tactical_radar() -> void:
 		max_r = maxf(max_r, (hp - center_w).length() * 1.15)
 		h_pts.append({"pos": hp})
 	var t_pts: Array = []
-	if tactical_map_draw_ops != null and tactical_map_draw_ops._terrain_ops != null:
-		var hazards: Array = tactical_map_draw_ops._terrain_ops.get_occluders() if tactical_map_draw_ops._terrain_ops.has_method("get_occluders") else []
+	if terrain_ops != null:
+		var hazards: Array = terrain_ops.get_occluders()
 		for hz in hazards:
 			if hz is Dictionary:
 				t_pts.append({"pos": Vector2((hz as Dictionary).get("pos", Vector2.ZERO)), "radius": float((hz as Dictionary).get("radius", 6.0))})
@@ -4539,6 +4578,26 @@ func _step_timed_effects(arr: Array, dt: float, max_age: float = -1.0) -> bool:
 func _exit_tree() -> void:
 	if tactical_map_draw_ops != null:
 		tactical_map_draw_ops.shutdown()
+	if vector_vfx != null:
+		vector_vfx.shutdown()
+	if music_manager != null:
+		music_manager.shutdown()
+	if tactical_audio != null:
+		tactical_audio.shutdown()
+	nebula_texture = null
+	star_tex_far = null
+	star_tex_near = null
+	CicThemeType.clear_static_caches()
+	StrategicIconsType.clear_cache()
+	var cic_widgets_script: Script = load("res://scripts/ui/cic_widgets.gd") as Script
+	if cic_widgets_script != null:
+		cic_widgets_script.call("clear_static_caches")
+	PortraitLibraryType.clear_cache()
+	ShipArtLibraryType.clear_cache()
+	ShipSpriteLibraryType.clear_cache()
+	TacticalTerrainOpsType.clear_cache()
+	OrdnanceSpriteLibraryType.clear_cache()
+	ShipCadRendererType.clear_cache()
 
 
 func _prewarm_fleet_3d_models(ships: Array) -> void:
@@ -4668,8 +4727,6 @@ func _process(delta: float) -> void:
 		need_fx_redraw = true
 	if need_fx_redraw:
 		queue_redraw()
-	if vector_vfx != null:
-		vector_vfx.step(delta, state == "exec")
 	# Build 325 (Pass C): Critically damped smooth tactical wheel zoom easing
 	if _zoom_target > 0.0 and absf(_zoom_target - zoom) > 0.001:
 		var old_z_e: float = zoom
@@ -4713,28 +4770,34 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	_flush_log()
 	if replay_mode:
+		if vector_vfx != null:
+			vector_vfx.step(delta, 0.0, false)
 		if replay_playing:
 			_set_replay_time(replay_time + delta * replay_speed)
 			queue_redraw()
 		return
 	if state != "exec":
+		if vector_vfx != null:
+			vector_vfx.step(delta, 0.0, false)
 		return
-	var exec_dt := minf(delta, 0.1) * TIME_SCALE * sim_speed
-	var remaining := exec_dt
-	var frame_sim_start := Time.get_ticks_usec()
-	var steps_run := 0
-	while remaining > 0.0 and state == "exec":
+	var exec_dt: float = minf(delta, 0.1) * TIME_SCALE * sim_speed
+	_sim_accum = minf(_sim_accum + exec_dt, SIM_STEP * 32.0)
+	var frame_sim_start: int = Time.get_ticks_usec()
+	var steps_run: int = 0
+	const MAX_STEPS_PER_FRAME: int = 24
+	while _sim_accum >= SIM_STEP and state == "exec" and steps_run < MAX_STEPS_PER_FRAME:
 		if steps_run > 0 and Time.get_ticks_usec() - frame_sim_start >= FRAME_SIM_BUDGET_US:
 			break
-		var dt := minf(SIM_STEP, remaining)
-		var step_start := Time.get_ticks_usec()
-		_step(dt)
+		var step_start: int = Time.get_ticks_usec()
+		_step(SIM_STEP)
 		perf_sim_ms = lerpf(perf_sim_ms, float(Time.get_ticks_usec() - step_start) / 1000.0, 0.1)
-		remaining -= dt
+		_sim_accum -= SIM_STEP
 		steps_run += 1
-	var actual_exec_dt: float = maxf(0.0, exec_dt - remaining)
+	var actual_exec_dt: float = float(steps_run) * SIM_STEP
+	var vfx_dt: float = actual_exec_dt / maxf(0.001, TIME_SCALE)
+	if vector_vfx != null:
+		vector_vfx.step(delta, vfx_dt, state == "exec")
 	if actual_exec_dt > 0.0:
-		var vfx_dt: float = actual_exec_dt / maxf(0.001, TIME_SCALE)
 		_step_timed_effects(flash, actual_exec_dt, 2.5)
 		_step_timed_effects(ew_burst_effects, vfx_dt)
 		_step_timed_effects(shimmer_effects, vfx_dt)
@@ -4917,7 +4980,7 @@ func _assign_captains() -> void:
 		var record: Dictionary = campaign.ship(wardroom_campaign_ops._campaign_key(s))
 		var cap: Dictionary = record.get("captain", {})
 		if cap.is_empty():
-			cap = {"name": CampaignStateType.random_name(f_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
+			cap = {"name": CampaignStateType.random_name(f_fac), "personality": OfficerPersonalityType.pick(damage_rng.randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
 			record["captain"] = cap
 			captains_dirty = true
 			_log("%s: %s %s takes command (%s)." % [s["name"], _captain_rank(s, friendlies), cap["name"], OfficerPersonalityType.display_name(str(cap["personality"]))])
@@ -4928,10 +4991,10 @@ func _assign_captains() -> void:
 	var enemy_flag := _side_decider(hostiles)
 	var enemy_flag_id := str(enemy_flag.get("id", ""))
 	for s in hostiles:
-		var cap_h: Dictionary = {"name": CampaignStateType.random_name(h_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": false, "casualty": ""}
+		var cap_h: Dictionary = {"name": CampaignStateType.random_name(h_fac), "personality": OfficerPersonalityType.pick(damage_rng.randi_range(1, OfficerPersonalityType.total_weight())), "known": false, "casualty": ""}
 		# Build 97 enemy parity: 35% chance the enemy flagship is led by a named rare commander.
-		if str(s["id"]) == enemy_flag_id and randi_range(1, 100) <= 35:
-			var pick_cid: String = str(OfficerTraitsType.RARE_ORDER[randi_range(0, OfficerTraitsType.RARE_ORDER.size() - 1)])
+		if str(s["id"]) == enemy_flag_id and damage_rng.randi_range(1, 100) <= 35:
+			var pick_cid: String = str(OfficerTraitsType.RARE_ORDER[damage_rng.randi_range(0, OfficerTraitsType.RARE_ORDER.size() - 1)])
 			var rchar: Dictionary = OfficerTraitsType.character_info(pick_cid)
 			cap_h["name"] = str(rchar["name"])
 			cap_h["personality"] = str(rchar["personality"])
@@ -5534,7 +5597,7 @@ func _step_probe_killers(dt: float) -> void:
 			continue
 		pr["killer_out"] = false
 		var mine := str(pr["side"]) == "friendly"
-		if randi_range(1, 100) <= PROBE_KILL_CHANCE:
+		if damage_rng.randi_range(1, 100) <= PROBE_KILL_CHANCE:
 			destroyed.append(str(pr["id"]))
 			flash.append({"pos": Vector2(pr["pos"]), "text": "probe destroyed", "age": 0.0})
 			if mine:
@@ -5963,7 +6026,7 @@ func _step(dt: float) -> void:
 			stand_down_resolve_until = -1.0
 			_end_game()
 		return
-	if cycle_t >= CYCLE_SECONDS:
+	if cycle_t >= CYCLE_SECONDS - 0.0001:
 		cycle_t = CYCLE_SECONDS
 		_run_queue()
 		for s in hostiles:
@@ -6136,7 +6199,7 @@ func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
 	var bridge := _bridge_state(s)
 	if bool(bridge["impaired"]) and not bool(bridge["gone"]):
 		chance += 5 * absi(int(bridge["penalty"]))
-	if randi_range(1, 100) > chance:
+	if damage_rng.randi_range(1, 100) > chance:
 		return ""
 	var counts: Dictionary = s.get("fumbles", {})
 	counts[role] = int(counts.get(role, 0)) + 1
@@ -6144,15 +6207,15 @@ func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
 	var who := "%s's %s (%s)" % [s["name"], ROLE_TITLES.get(role, role), GRADE_NAMES.get(_grade(s, role), "Average")]
 	if _is_hostile(s):
 		# You only see the effect, and only while your sensors hold the ship; never its officers or grades.
-		var slipped := "delay:%.0f" % float(randi_range(1, 3)) if randi_range(1, 100) <= FUMBLE_DELAY_SHARE else "fail"
+		var slipped := "delay:%.0f" % float(damage_rng.randi_range(1, 3)) if damage_rng.randi_range(1, 100) <= FUMBLE_DELAY_SHARE else "fail"
 		if contact_manager.is_currently_detected("friendly", str(s["id"])):
 			_log("[color=#80ff99]%s fumbles %s%s.[/color]" % [_shown_name(s), ENEMY_FUMBLE_TEXT.get(role, "an order"), "" if slipped == "fail" else ", late"])
 		_record_event("crew_fumble", {"ship_id": str(s["id"]), "role": role, "outcome": slipped, "count": int(counts[role])})
 		return slipped
 	var outcome := "fail"
 	var text := ""
-	if randi_range(1, 100) <= FUMBLE_DELAY_SHARE:
-		var delay := float(randi_range(1, 3))
+	if damage_rng.randi_range(1, 100) <= FUMBLE_DELAY_SHARE:
+		var delay := float(damage_rng.randi_range(1, 3))
 		outcome = "delay:%.0f" % delay
 		text = "%s is slow with %s; it goes %.0f s late." % [who, what, delay]
 	else:
@@ -6500,8 +6563,8 @@ func _grade(s: Dictionary, role: String) -> String:
 
 # D1.12: roll 2d10- once per role. 0 on odd dice = Poor, 8 = Veteran, 9 = Elite, else Average.
 func _roll_one_grade() -> String:
-	var a := randi_range(0, 9)
-	var b := randi_range(0, 9)
+	var a := damage_rng.randi_range(0, 9)
+	var b := damage_rng.randi_range(0, 9)
 	var r := absi(a - b)
 	if r == 0 and a % 2 == 1:
 		return "POOR"
@@ -6579,7 +6642,7 @@ func _crew_number(s: Dictionary) -> int:
 # A crew quality check: roll d10, pass on crew number + penalty or less. Logged with the result.
 func _crew_check(s: Dictionary, penalty: int, what: String) -> bool:
 	var need := _crew_number(s) + penalty + _alert_mod(s)
-	var roll := randi_range(1, 10)
+	var roll := damage_rng.randi_range(1, 10)
 	var passed := roll <= need
 	if passed:
 		wardroom_campaign_ops._xp(s, "CREW", 1)
@@ -7321,8 +7384,10 @@ func _finish_cycle() -> void:
 			return
 		if approach_active:
 			_stop_approach("battle ending", false)
+		_sim_accum = 0.0
 		_end_game()
 	else:
+		_sim_accum = 0.0
 		state = "plan"
 		turn += 1
 		time_slider.value = 0.0
@@ -7629,7 +7694,7 @@ func _ai_form_up(place_on_stations: bool = false) -> void:
 		var choices: Array = []
 		for i in range(1, FORMATION_TYPES.size()):
 			choices.append(str(FORMATION_TYPES[i][0]))
-		ai_start_formation = str(choices[randi() % choices.size()])
+		ai_start_formation = str(choices[damage_rng.randi() % choices.size()])
 	var form_type := ai_start_formation
 	var spacing := 8.0 if form_type == "screen" else AI_FORMATION_SPACING
 	if place_on_stations:
@@ -8204,7 +8269,7 @@ func _spawn_lac_squadron(carrier: Dictionary, wing: Dictionary, seq: int, slot_i
 	StealthType.reset(sq)
 	sq["sidewalls_down"] = false
 	var sq_fac := _side_faction(side_s == "hostile")
-	sq["captain"] = {"name": CampaignStateType.random_name(sq_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
+	sq["captain"] = {"name": CampaignStateType.random_name(sq_fac), "personality": OfficerPersonalityType.pick(damage_rng.randi_range(1, OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
 	var offs := {}
 	for role in GRADE_ROLES:
 		var rg := _grade(sq, role)
@@ -8752,7 +8817,7 @@ func _check_bridge_casualties(ship: Dictionary, brg_hits: int, flg_hits: int) ->
 			_record_event("officer_casualty", {"ship_id": str(ship["id"]), "role": "CO", "name": old_name, "status": status})
 			if status == "kia":
 				var xo_name := CampaignStateType.random_name(_side_faction(hostile_s))
-				var xo_pers := OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight()))
+				var xo_pers := OfficerPersonalityType.pick(damage_rng.randi_range(1, OfficerPersonalityType.total_weight()))
 				ship["captain"] = {"name": xo_name, "personality": xo_pers, "casualty": "acting", "known": bool(cap.get("known", false))}
 				if not hostile_s:
 					var flag_note := " Flag command shifts to the acting commander." if was_flag else ""
@@ -9136,8 +9201,9 @@ func _add_shimmer(target: Dictionary, side: String, hits: int) -> void:
 	if target.is_empty():
 		return
 	if hits > 0:
-		var flash_ms: int = 140 if GameSettingsType.reduce_flashes() else 360
-		target["cad_hit_until_ms"] = Time.get_ticks_msec() + flash_ms
+		var flash_s: float = 0.14 if GameSettingsType.reduce_flashes() else 0.36
+		target["cad_hit_until_t"] = game_time + flash_s
+		target["cad_hit_dur_t"] = flash_s
 	if hits <= 0 or not (side in ["port", "starboard", "wedge"]):
 		return
 	# Keep the list short in big fights: one shimmer per ship and side, refreshed by new hits.
@@ -9267,7 +9333,7 @@ func _escort_checks() -> void:
 		var bridge := _bridge_state(s)
 		var penalty := 0 if bool(bridge["gone"]) else int(bridge["penalty"])
 		var need := _crew_number(s) + penalty
-		var roll := randi_range(1, 10)
+		var roll := damage_rng.randi_range(1, 10)
 		s["escort_ok"] = roll <= need and not bool(bridge["gone"])
 		if bool(s["escort_ok"]):
 			wardroom_campaign_ops._xp(s, "CREW", 1)

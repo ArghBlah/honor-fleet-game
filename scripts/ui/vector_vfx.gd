@@ -66,6 +66,7 @@ var cam_mid_screen := Vector2.ZERO
 var cam_px := 10.0
 var cam_map_h := 600.0
 var visual_time := 0.0
+var _shake_time := 0.0
 var idle_redraw_accum := 0.0
 
 # Persistent hull damage & breakup state (reset each battle)
@@ -101,7 +102,14 @@ static func unit_circle(segs: int) -> PackedVector2Array:
 
 func _init(host: Control = null) -> void:
 	g = host
-	vfx_rng.randomize()
+	vfx_rng.seed = 19050104
+
+
+func set_battle_seed(seed_val: int) -> void:
+	var base_s: int = absi(seed_val) if seed_val != 0 else 19050104
+	vfx_rng.seed = absi(base_s ^ 0x517CC1B7)
+	if breakup_vfx != null:
+		breakup_vfx.set_seed(absi(base_s ^ 0x2F6E2B1))
 
 
 func reset() -> void:
@@ -115,6 +123,7 @@ func reset() -> void:
 	warp_waves = []
 	impact_puffs = []
 	puff_cursor = 0
+	_shake_time = 0.0
 	if breakup_vfx != null:
 		breakup_vfx.reset()
 	if ship_sprite_layer != null:
@@ -127,6 +136,22 @@ func reset() -> void:
 		shockwave_canvas.visible = false
 	if label_overlay_canvas != null:
 		label_overlay_canvas.queue_redraw()
+
+
+func trim_battle_pools(warm_floor: int = 4) -> void:
+	if ship_3d_layer != null:
+		ship_3d_layer.trim_unused_pools(warm_floor)
+
+
+func shutdown() -> void:
+	reset()
+	trim_battle_pools(0)
+	if neon_canvas != null and is_instance_valid(neon_canvas):
+		neon_canvas.owner_vfx = null
+	if label_overlay_canvas != null and is_instance_valid(label_overlay_canvas):
+		label_overlay_canvas.host_ctrl = null
+	shockwave_mat = null
+	g = null
 
 
 # ---------- GPU HDR 2D Bloom & Additive Neon Layer Setup ----------
@@ -566,9 +591,7 @@ func get_camera_shake_offset() -> Vector2:
 		return Vector2.ZERO
 	if not GameSettingsType.screen_shake_enabled():
 		return Vector2.ZERO
-	if g != null and str(g.state) != "exec":
-		return Vector2.ZERO
-	return breakup_vfx.get_shake_offset(visual_time)
+	return breakup_vfx.get_shake_offset(_shake_time)
 
 
 func _add_impact_puff(pos: Vector2, vel: Vector2, max_r_px: float, life: float) -> void:
@@ -645,10 +668,19 @@ func _add_vent_body(pos: Vector2, vel: Vector2, is_body: bool) -> void:
 
 # ---------- Per-Frame Real-Time Visual Step ----------
 
-func step(delta: float, sim_running: bool) -> void:
-	var urgent_now: bool = breakup_vfx != null and breakup_vfx.has_urgent_vfx()
-	if sim_running or urgent_now:
-		visual_time += delta
+func step(real_dt: float, vfx_dt: float, sim_running: bool) -> void:
+	if not sim_running:
+		if breakup_vfx != null and breakup_vfx.step_pause_shake_decay(real_dt):
+			_shake_time += real_dt
+			if g != null:
+				g.queue_redraw()
+		return
+	_shake_time += real_dt
+	if vfx_dt <= 0.0:
+		return
+	visual_time += vfx_dt
+	var delta: float = vfx_dt
+	var sim_dt: float = vfx_dt
 	# Step warp waves (in-place compaction — zero per-frame Array allocation)
 	if not warp_waves.is_empty():
 		var write_w := 0
@@ -661,27 +693,25 @@ func step(delta: float, sim_running: bool) -> void:
 				write_w += 1
 		warp_waves.resize(write_w)
 	# Cool molten breach rims & spawn trailing hull-fire embers on damaged ships (frozen when paused)
-	var sim_dt: float = delta if sim_running else 0.0
-	if sim_running:
-		for sid in breaches_by_ship.keys():
-			var list: Array = breaches_by_ship[sid]
-			var ship: Dictionary = g._ship(str(sid)) if g != null else {}
-			var emit_ok := not ship.is_empty() and (bool(ship.get("alive", false)) or bool(ship.get("struck", false)) or bool(ship.get("hulked", false)) or bool(ship.get("going_critical", false))) and not bool(ship.get("withdrawn", false))
-			for b in list:
-				if float(b["heat"]) > 0.0:
-					b["heat"] = maxf(0.0, float(b["heat"]) - delta / BREACH_COOL_S)
-				if emit_ok and vfx_rng.randf() < clampf(delta * 4.2 * float(b["fire"]), 0.0, 0.85):
-					var world_off := Vector2(b["local"]).rotated(float(ship["facing"])) * 0.9
-					var spos := Vector2(ship["pos"]) + world_off
-					var svel := Vector2(ship["vel"])
-					var trail_v := -svel * 0.35 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * vfx_rng.randf_range(0.15, 0.55)
-					var is_arc := vfx_rng.randf() < 0.18
-					var ecol := Color(0.7, 1.9, 2.8) if is_arc else Color(2.6, vfx_rng.randf_range(0.85, 1.55), 0.25)
-					_add_ember(spos, trail_v, ecol, vfx_rng.randf_range(0.7, 1.8))
-	# Step decoupled UV-sliced breakup engine (runs when sim active or finishing an active blast/shake)
+	for sid in breaches_by_ship.keys():
+		var list: Array = breaches_by_ship[sid]
+		var ship: Dictionary = g._ship(str(sid)) if g != null else {}
+		var emit_ok := not ship.is_empty() and (bool(ship.get("alive", false)) or bool(ship.get("struck", false)) or bool(ship.get("hulked", false)) or bool(ship.get("going_critical", false))) and not bool(ship.get("withdrawn", false))
+		for b in list:
+			if float(b["heat"]) > 0.0:
+				b["heat"] = maxf(0.0, float(b["heat"]) - delta / BREACH_COOL_S)
+			if emit_ok and vfx_rng.randf() < clampf(delta * 4.2 * float(b["fire"]), 0.0, 0.85):
+				var world_off := Vector2(b["local"]).rotated(float(ship["facing"])) * 0.9
+				var spos := Vector2(ship["pos"]) + world_off
+				var svel := Vector2(ship["vel"])
+				var trail_v := -svel * 0.35 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * vfx_rng.randf_range(0.15, 0.55)
+				var is_arc := vfx_rng.randf() < 0.18
+				var ecol := Color(0.7, 1.9, 2.8) if is_arc else Color(2.6, vfx_rng.randf_range(0.85, 1.55), 0.25)
+				_add_ember(spos, trail_v, ecol, vfx_rng.randf_range(0.7, 1.8))
+	# Step decoupled UV-sliced breakup engine (runs strictly at vfx_dt so pause freezes & speed scales match)
 	var breakup_active: bool = false
-	if breakup_vfx != null and (sim_running or urgent_now):
-		breakup_active = breakup_vfx.step(delta, sim_dt)
+	if breakup_vfx != null:
+		breakup_active = breakup_vfx.step(vfx_dt, sim_dt)
 		for ae_v in breakup_vfx.pending_audio_events:
 			var ae: Dictionary = ae_v as Dictionary
 			var aep: Vector2 = Vector2(ae.get("pos", Vector2.ZERO))
@@ -762,16 +792,8 @@ func step(delta: float, sim_running: bool) -> void:
 				impact_puffs[write_p] = pf
 				write_p += 1
 		impact_puffs.resize(write_p)
-	var has_urgent: bool = breakup_vfx != null and breakup_vfx.has_urgent_vfx()
 	if g != null and (breakup_active or not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty() or not impact_puffs.is_empty()):
-		if sim_running or has_urgent or not warp_waves.is_empty() or not impact_puffs.is_empty():
-			g.queue_redraw()
-		else:
-			# Build 105: throttle idle ember/wreck redraws during planning to ~20 Hz.
-			idle_redraw_accum += delta
-			if idle_redraw_accum >= 0.05:
-				idle_redraw_accum = 0.0
-				g.queue_redraw()
+		g.queue_redraw()
 
 
 # ---------- 1. Reactive Geometry Wars Space-Time Warp Grid ----------

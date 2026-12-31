@@ -564,7 +564,7 @@ func _prune_old_sightings() -> void:
 
 
 func _los_blocked(obs_pos: Vector2, tgt_pos: Vector2) -> bool:
-	if g.tactical_map_draw_ops != null and bool(g.tactical_map_draw_ops.is_los_blocked(obs_pos, tgt_pos)):
+	if g.terrain_ops != null and bool(g.terrain_ops.is_los_blocked(obs_pos, tgt_pos)):
 		return true
 	if g.scenario_rt != null and bool(g.scenario_rt.is_terrain_los_blocked(obs_pos, tgt_pos)):
 		return true

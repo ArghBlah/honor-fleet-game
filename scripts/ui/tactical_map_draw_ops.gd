@@ -30,7 +30,6 @@ const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 
 var g: Control
 var _backdrop: BattlespaceBackdropType = null
-var _terrain_ops: TacticalTerrainOpsType = null
 var _deferred_labels: Array = []
 var _deferred_placed: Dictionary = {}
 var _deferred_font: Font = null
@@ -57,9 +56,9 @@ func _init(host: Control) -> void:
 
 
 func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
-	if _terrain_ops == null:
+	if g == null or g.terrain_ops == null:
 		return false
-	return _terrain_ops.is_los_blocked(from_world, to_world)
+	return bool(g.terrain_ops.is_los_blocked(from_world, to_world))
 
 
 func cluster_at_point(mouse: Vector2) -> Dictionary:
@@ -80,6 +79,11 @@ func poll_backdrop_bake() -> void:
 func shutdown() -> void:
 	if _backdrop != null:
 		_backdrop.shutdown()
+		_backdrop = null
+	_deferred_font = null
+	_deferred_labels.clear()
+	_deferred_placed.clear()
+	g = null
 
 
 func draw_map() -> void:
@@ -292,10 +296,10 @@ func draw_map() -> void:
 	if g.scenario_rt != null:
 		g.scenario_rt.draw_terrain_and_entities(mid_world, mid_screen, px, font)
 	if _backdrop != null:
-		if _terrain_ops == null:
-			_terrain_ops = TacticalTerrainOpsType.new()
-		_terrain_ops.ensure_for_context(g, _backdrop.get_context_key(), _backdrop.get_spec())
-		_terrain_ops.draw_terrain_and_los(g, mid_world, mid_screen, px, view, font, _backdrop.get_light_dir())
+		if g.terrain_ops == null:
+			g.terrain_ops = TacticalTerrainOpsType.new()
+		g.terrain_ops.ensure_for_context(g, _backdrop.get_context_key(), _backdrop.get_spec())
+		g.terrain_ops.draw_terrain_and_los(g, mid_world, mid_screen, px, view, font, _backdrop.get_light_dir())
 	g.sensor_assets_ops._draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
 	_draw_initial_bearing_cone(mid_world, mid_screen, px, font)
@@ -2962,7 +2966,9 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var ship_mode: String = GameSettingsType.ship_render_mode()
 	var use_cad: bool = (ship_mode == "cad")
 	var use_sprite: bool = GameSettingsType.uses_sprite_assets()
-	var cad_flash: float = clampf(float(int(s.get("cad_hit_until_ms", 0)) - Time.get_ticks_msec()) / 360.0, 0.0, 1.0)
+	var hit_until_t: float = float(s.get("cad_hit_until_t", -1.0))
+	var hit_dur_t: float = maxf(0.05, float(s.get("cad_hit_dur_t", 0.36)))
+	var cad_flash: float = clampf((hit_until_t - float(g.game_time)) / hit_dur_t, 0.0, 1.0)
 	var cad_hull_frac: float = float(g._health_fraction(s))
 	var l_px: float = float(g.last_px)
 	var sel_ship: String = str(g.selected_ship)

@@ -634,7 +634,7 @@ func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
 			var rot: float = float(td.get("rotation_deg", 0.0))
 			if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, radii, rot):
 				worst = maxi(worst, ScenarioDataType.terrain_mql_penalty(kind, str(td.get("density", "standard"))))
-	if g != null and g.tactical_map_draw_ops != null and bool(g.tactical_map_draw_ops.is_los_blocked(shooter_pos, target_pos)):
+	if g != null and g.terrain_ops != null and bool(g.terrain_ops.is_los_blocked(shooter_pos, target_pos)):
 		worst = mini(4, worst + 1)
 	return worst
 
@@ -658,7 +658,7 @@ func beam_accuracy_mult(shooter_pos: Vector2, target_pos: Vector2) -> float:
 			var rot: float = float(td.get("rotation_deg", 0.0))
 			if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.point_in_terrain(shooter_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, radii, rot):
 				mult = minf(mult, ScenarioDataType.terrain_beam_accuracy_mult(kind, str(td.get("density", "standard"))))
-	if g != null and g.tactical_map_draw_ops != null and bool(g.tactical_map_draw_ops.is_los_blocked(shooter_pos, target_pos)):
+	if g != null and g.terrain_ops != null and bool(g.terrain_ops.is_los_blocked(shooter_pos, target_pos)):
 		mult *= 0.45
 	return maxf(0.25, mult)
 

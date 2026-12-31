@@ -15,6 +15,10 @@ const EXTENSIONS := [".webp", ".png"]
 
 static var _tex_cache: Dictionary = {}
 
+
+static func clear_cache() -> void:
+	_tex_cache.clear()
+
 var _context_key: String = ""
 var _occluders: Array = []   # Array of {pos: Vector2, radius: float, tex_id: String, rot: float, kind: String}
 

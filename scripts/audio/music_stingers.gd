@@ -114,6 +114,11 @@ func prewarm_all() -> void:
 		get_all_streams(k)
 
 
+func clear_cache() -> void:
+	_cache.clear()
+	_variant_cursor.clear()
+
+
 static func duck_duration_for(kind: String) -> float:
 	return float(DUCK_DURATIONS.get(kind, 5.5))
 

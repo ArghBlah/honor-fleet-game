@@ -6,6 +6,8 @@ class_name BattleState
 extends RefCounted
 
 const CycleEventLogType = preload("res://scripts/replay/cycle_event_log.gd")
+const TacticalTerrainOpsType = preload("res://scripts/ui/tactical_terrain_ops.gd")
+const BattlespaceBackdropType = preload("res://scripts/ui/battlespace_backdrop.gd")
 
 
 static func reset_host(g: Control) -> void:
@@ -144,6 +146,7 @@ static func reset_host(g: Control) -> void:
 	g.turn = 1
 	g.cycle_t = 0.0
 	g.game_time = 0.0
+	g._sim_accum = 0.0
 	g.state = "plan"
 	g.banner = ""
 	g.battle_end_pending = false
@@ -181,6 +184,20 @@ static func reset_host(g: Control) -> void:
 	g.selected_id = -1
 	g.sync_launch_enabled = true
 	g.pending_log_lines.clear()
+	if g.terrain_ops != null:
+		g.terrain_ops.reset()
+
+
+static func init_terrain_for_battle(g: Control) -> void:
+	if g == null:
+		return
+	if g.terrain_ops == null:
+		g.terrain_ops = TacticalTerrainOpsType.new()
+	var bd_probe := BattlespaceBackdropType.new()
+	var info: Dictionary = bd_probe.resolve_context_info(g)
+	var ctx_key: String = str(info.get("key", ""))
+	var ctx_spec: Dictionary = info.get("spec", {}) as Dictionary
+	g.terrain_ops.ensure_for_context(g, ctx_key, ctx_spec)
 
 
 static func init_fleet_subsystems(g: Control) -> void:
