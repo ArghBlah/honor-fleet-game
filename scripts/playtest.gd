@@ -259,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "405"
+const BUILD_LABEL := "406"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1166,7 +1166,7 @@ func _derive_battle_seed(explicit_seed: int = 0) -> int:
 	if explicit_seed != 0:
 		return absi(explicit_seed)
 	if not active_strategic_encounter.is_empty():
-		var st_day: int = int(strategic_state.day) if strategic_state != null else 0
+		var st_day: int = int(floor(float(strategic_state.day_float))) if strategic_state != null else 0
 		var st_rng_state: int = int(strategic_state.rng.state) if (strategic_state != null and strategic_state.rng != null) else 0
 		var key: String = "%s|%s|%s|%d|%d" % [
 			str(active_strategic_encounter.get("system_id", "")),

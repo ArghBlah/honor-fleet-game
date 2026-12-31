@@ -5,7 +5,10 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 405 (**Build 405 [Antigravity]: Packet 09 — Homeworld Soundscape: Zoom Audio, 4X UI SFX, Stereo Biome Ambience & 4X Stingers**; `BUILD_LABEL` in `scripts/playtest.gd` reads `405`).
+- Latest build: 406 (**Build 406 [Antigravity]: Hotfix — Fix `StrategicState.day_float` crash when commencing 4X battle**; `BUILD_LABEL` in `scripts/playtest.gd` reads `406`).
+
+### Build 406 — Hotfix: `StrategicState.day_float` Crash When Commencing 4X Battle (`[Antigravity]`)
+- **Fixed `_derive_battle_seed()` (`scripts/playtest.gd`):** Replaced non-existent `strategic_state.day` property access with `int(floor(float(strategic_state.day_float)))` so clicking **Commence Battle** from any 4X strategic encounter launches cleanly into tactical combat.
 
 ### Build 405 — Packet 09: Homeworld Soundscape: Zoom Audio, 4X UI SFX, Stereo Biome Ambience & 4X Stingers (`[Antigravity]`)
 - **Zoom Audio, `SFX_Far`, 3-Zone Cooldowns, Density Bed & Mix Polish (`tactical_audio.gd`, `playtest.gd`, `beam_ops.gd`, `salvo_ops.gd`, `tactical_map_draw_ops.gd`):** Added logarithmic zoom LPF (`3.6 kHz` overview ↔ `20.5 kHz` close-up, composed with pause LPF via `minf`) + `-5 dB` far rolloff on `SFX_Weapons`/`SFX_Explosions` (strictly cached; `Radio`/`SFX_UI` untouched), pre-filtered `SFX_Far` bus (`2.8 kHz`, `-4 dB`), 3-zone spatial cooldown buckets, stereo Battle Density bed (`>= 5` events / `250 ms`), `SFX_Explosions` compressor (`-8 dB`, `3.5:1`, `10 ms` attack), expanded 24-voice spatial pool with `0.014s` click-free voice-steal micro-fade, capital tonnage pitch/sub-thump weighting (`>= 450 kt`), and guarded pause `AudioEffectReverb` (`0.0 → 0.22` wet).
