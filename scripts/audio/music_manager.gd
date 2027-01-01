@@ -12,13 +12,16 @@ signal track_changed(info: Dictionary)
 signal playback_state_changed(is_playing: bool)
 
 const MUSIC_DIR := "res://assets/music"
+const SUITES_DIR := "res://assets/music/suites"
+const SUITE_STEM_ORDER := ["stalk", "engaged", "climax"]
+const BATTLE_BRIDGE_PATH := "res://assets/audio/stingers/battle_bridge.mp3"
 const CONTEXT_ORDER := ["intro", "4x", "battle"]
 const CONTEXT_LABELS := {
 	"intro": "INTRO",
 	"4x": "4X GALAXY",
 	"battle": "BATTLE",
 }
-# Build 387: Adaptive music sub-states within 4X and Battle contexts.
+# Build 387/418: Adaptive music sub-states within 4X and Battle contexts.
 const SUBSTATE_LABELS := {
 	"intro_main": "TITLE",
 	"4x_peace": "PEACE",
@@ -27,6 +30,7 @@ const SUBSTATE_LABELS := {
 	"battle_stalk": "STALK",
 	"battle_engaged": "ENGAGED",
 	"battle_climax": "CLIMAX",
+	"battle_suite": "ADAPTIVE SUITE",
 }
 const SUBSTATE_INTENSITY := {
 	"intro_main": 0,
@@ -37,6 +41,10 @@ const SUBSTATE_INTENSITY := {
 	"battle_engaged": 1,
 	"battle_climax": 2,
 }
+const FACTION_THEME_WEIGHT := 0.60
+const SUITE_STEM_FADE_SEC := 2.0
+const SUITE_ESCALATE_HOLD_SEC := 0.6
+const SUITE_DEESCALATE_HOLD_SEC := 2.5
 const CONTEXT_XFADE_SEC := 1.8
 const SUBSTATE_XFADE_SEC := 2.8
 const SUBSTATE_ESCALATE_MIN_SEC := 10.0
@@ -68,6 +76,7 @@ var _stream_lru: Array[String] = []
 var _current_track_id: String = ""
 var _current_context: String = ""
 var _current_substate: String = ""
+var _active_faction: String = ""
 var _pending_substate: String = ""
 var _pending_substate_sec: float = 0.0
 var _track_elapsed_sec: float = 0.0
@@ -84,6 +93,8 @@ var _silence_remaining_sec: float = 0.0
 var _silence_reason: String = ""
 var _deck_a_gain: float = 0.0
 var _deck_b_gain: float = 0.0
+var _suite_stem_gains: Array[float] = [1.0, 0.0, 0.0]
+var _battle_bridge_stream: AudioStream = null
 var _history: Array[String] = []
 var _shuffle_bags: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
@@ -157,6 +168,45 @@ static func context_and_substate_label(ctx: String, sub: String) -> String:
 	if sub_lbl == "" or ctx == "intro":
 		return base_lbl
 	return "%s · %s" % [base_lbl, sub_lbl]
+
+
+# Build 418 (Packet 19): Normalize player/polity faction IDs and classify faction-tagged 4X themes.
+static func normalize_faction_id(raw: String) -> String:
+	var low: String = raw.strip_edges().to_lower()
+	if low == "":
+		return ""
+	if low.find("manticor") >= 0 or low == "rmn" or low.find("star_kingdom") >= 0 or low.find("star kingdom") >= 0:
+		return "manticore"
+	if low.find("haven") >= 0 or low == "prn" or low.find("iron_republic") >= 0 or low.find("iron republic") >= 0:
+		return "haven"
+	if low.find("anderm") >= 0 or low == "ian" or low.find("imperial_march") >= 0:
+		return "andermani"
+	if low.find("silesi") >= 0 or low.find("corsair") >= 0:
+		return "silesia"
+	return low
+
+
+static func classify_track_faction(stem: String) -> String:
+	var low: String = stem.to_lower()
+	if low.find("manticore") >= 0 or low.find("star_kingdom") >= 0 or low.find("rmn_") >= 0:
+		return "manticore"
+	if low.find("haven") >= 0 or low.find("iron_republic") >= 0 or low.find("prn_") >= 0:
+		return "haven"
+	if low.find("andermani") >= 0 or low.find("imperial_march") >= 0:
+		return "andermani"
+	if low.find("silesia") >= 0 or low.find("corsair") >= 0:
+		return "silesia"
+	return ""
+
+
+static func _format_suite_title(dir_name: String) -> String:
+	var parts: PackedStringArray = dir_name.replace("-", "_").split("_", false)
+	var words: PackedStringArray = []
+	for p in parts:
+		var w: String = str(p).strip_edges()
+		if w != "":
+			words.append(w.substr(0, 1).to_upper() + w.substr(1).to_lower())
+	return " ".join(words) if not words.is_empty() else dir_name
 
 
 # Build 387/399: Classify any auto-discovered soundtrack stem into its musical sub-state.
@@ -376,12 +426,47 @@ func scan_tracks() -> Array[Dictionary]:
 						"title": str(parsed["title"]),
 						"context": ctx_s,
 						"substate": classify_track_substate(ctx_s, stem),
+						"faction": classify_track_faction(stem) if ctx_s == "4x" else "",
+						"is_suite": false,
 						"path": res_path,
 						"ext": ext,
 						"duration": dur,
 					}
 		fname = dir.get_next()
 	dir.list_dir_end()
+	# Build 418 (Packet 19): Discover phase-locked 3-stem Battle Suites under res://assets/music/suites/<suite_id>/
+	var sdir: DirAccess = DirAccess.open(SUITES_DIR)
+	if sdir != null:
+		sdir.list_dir_begin()
+		var sname: String = sdir.get_next()
+		while sname != "":
+			if sdir.current_is_dir() and not sname.begins_with("."):
+				var stem_paths: Array[String] = []
+				var all_ok: bool = true
+				for st_name in SUITE_STEM_ORDER:
+					var sp: String = "%s/%s/%s.ogg" % [SUITES_DIR, sname, str(st_name)]
+					if FileAccess.file_exists(sp):
+						stem_paths.append(sp)
+					else:
+						all_ok = false
+						break
+				if all_ok and stem_paths.size() == SUITE_STEM_ORDER.size():
+					var sid: String = "suite_%s" % _make_track_id(sname)
+					by_stem[sid] = {
+						"id": sid,
+						"stem": sname,
+						"title": "%s (Suite)" % _format_suite_title(sname),
+						"context": "battle",
+						"substate": "battle_suite",
+						"faction": "",
+						"is_suite": true,
+						"suite_paths": stem_paths,
+						"path": stem_paths[0],
+						"ext": "suite",
+						"duration": _probe_ogg_duration(stem_paths[0]),
+					}
+			sname = sdir.get_next()
+		sdir.list_dir_end()
 	var raw_list: Array[Dictionary] = []
 	for k in by_stem.keys():
 		raw_list.append(by_stem[k] as Dictionary)
@@ -394,10 +479,48 @@ func scan_tracks() -> Array[Dictionary]:
 			ib = 99
 		if ia != ib:
 			return ia < ib
+		var sa: bool = bool(a.get("is_suite", false))
+		var sb: bool = bool(b.get("is_suite", false))
+		if sa != sb:
+			return sa
 		return str(a["title"]).to_lower() < str(b["title"]).to_lower()
 	)
 	_tracks = raw_list
 	return _tracks
+
+
+func get_battle_suites() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for tr_d in _tracks:
+		if bool(tr_d.get("is_suite", false)):
+			out.append(tr_d.duplicate())
+	return out
+
+
+func get_faction_tracks(faction: String) -> Array[Dictionary]:
+	var norm: String = normalize_faction_id(faction)
+	var out: Array[Dictionary] = []
+	for tr_d in _tracks:
+		if str(tr_d.get("context", "")) == "4x" and str(tr_d.get("faction", "")) == norm:
+			out.append(tr_d.duplicate())
+	return out
+
+
+func set_active_faction(faction: String) -> void:
+	_active_faction = normalize_faction_id(faction)
+
+
+func active_faction() -> String:
+	return _active_faction
+
+
+func is_playing_battle_suite() -> bool:
+	var act_p: AudioStreamPlayer = _active_player()
+	return act_p != null and act_p.stream is AudioStreamSynchronized
+
+
+func get_suite_stem_gains() -> Array[float]:
+	return _suite_stem_gains.duplicate()
 
 
 func get_tracks() -> Array:
@@ -439,30 +562,80 @@ func load_track_stream(track_id: String) -> AudioStream:
 	return _load_track_stream(tr_d)
 
 
+static func _suite_target_gains(substate: String) -> Array[float]:
+	match substate:
+		"battle_climax":
+			return [1.0, 1.0, 1.0]
+		"battle_engaged":
+			return [1.0, 1.0, 0.0]
+		_:
+			return [1.0, 0.0, 0.0]
+
+
+func _apply_suite_stem_volumes(sync_stream: AudioStreamSynchronized) -> void:
+	if sync_stream == null:
+		return
+	var cnt: int = mini(sync_stream.stream_count, _suite_stem_gains.size())
+	for i in range(cnt):
+		var g_lin: float = clampf(_suite_stem_gains[i], 0.0, 1.0)
+		var db_val: float = -60.0 if g_lin <= 0.001 else linear_to_db(g_lin)
+		sync_stream.set_sync_stream_volume(i, db_val)
+
+
+func _build_suite_stream(tr_d: Dictionary) -> AudioStreamSynchronized:
+	var paths: Array = tr_d.get("suite_paths", []) as Array
+	if paths.size() < SUITE_STEM_ORDER.size():
+		return null
+	var sync_stream := AudioStreamSynchronized.new()
+	sync_stream.stream_count = SUITE_STEM_ORDER.size()
+	for i in range(SUITE_STEM_ORDER.size()):
+		var sp: String = str(paths[i])
+		if not FileAccess.file_exists(sp):
+			return null
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(sp)
+		if bytes.is_empty():
+			return null
+		var ogg: AudioStreamOggVorbis = AudioStreamOggVorbis.load_from_buffer(bytes)
+		if ogg == null:
+			return null
+		ogg.loop = true
+		sync_stream.set_sync_stream(i, ogg)
+	_suite_stem_gains = _suite_target_gains(_current_substate if _current_substate != "" else "battle_stalk")
+	_apply_suite_stem_volumes(sync_stream)
+	return sync_stream
+
+
 func _load_track_stream(tr_d: Dictionary) -> AudioStream:
 	var tid: String = str(tr_d["id"])
 	if _stream_cache.has(tid):
 		_stream_lru.erase(tid)
 		_stream_lru.append(tid)
-		return _stream_cache[tid] as AudioStream
-	var res_path: String = str(tr_d["path"])
-	if not FileAccess.file_exists(res_path):
-		return null
-	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
-	if bytes.is_empty():
-		return null
+		var cached_s: AudioStream = _stream_cache[tid] as AudioStream
+		if cached_s is AudioStreamSynchronized:
+			_suite_stem_gains = _suite_target_gains(_current_substate if _current_substate != "" else "battle_stalk")
+			_apply_suite_stem_volumes(cached_s as AudioStreamSynchronized)
+		return cached_s
 	var stream: AudioStream = null
-	var ext: String = str(tr_d["ext"])
-	if ext == "ogg":
-		var ogg: AudioStreamOggVorbis = AudioStreamOggVorbis.load_from_buffer(bytes)
-		if ogg != null:
-			ogg.loop = false
-			stream = ogg
+	if bool(tr_d.get("is_suite", false)):
+		stream = _build_suite_stream(tr_d)
 	else:
-		var mp3: AudioStreamMP3 = AudioStreamMP3.new()
-		mp3.data = bytes
-		mp3.loop = false
-		stream = mp3
+		var res_path: String = str(tr_d["path"])
+		if not FileAccess.file_exists(res_path):
+			return null
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
+		if bytes.is_empty():
+			return null
+		var ext: String = str(tr_d["ext"])
+		if ext == "ogg":
+			var ogg: AudioStreamOggVorbis = AudioStreamOggVorbis.load_from_buffer(bytes)
+			if ogg != null:
+				ogg.loop = false
+				stream = ogg
+		else:
+			var mp3: AudioStreamMP3 = AudioStreamMP3.new()
+			mp3.data = bytes
+			mp3.loop = false
+			stream = mp3
 	if stream == null:
 		return null
 	# Refresh duration with exact decoder length if previously unknown
@@ -544,19 +717,80 @@ func play_stinger(kind: String, intensity: float = 1.0, force_audition: bool = f
 	return true
 
 
+# Build 418 (Packet 19): 1.0s timpani/brass transition bridge for legacy single-track battle MP3 crossfades.
+func _get_battle_bridge_stream() -> AudioStream:
+	if _battle_bridge_stream != null:
+		return _battle_bridge_stream
+	if not FileAccess.file_exists(BATTLE_BRIDGE_PATH):
+		return null
+	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(BATTLE_BRIDGE_PATH)
+	if bytes.is_empty():
+		return null
+	var mp3 := AudioStreamMP3.new()
+	mp3.data = bytes
+	mp3.loop = false
+	_battle_bridge_stream = mp3
+	return _battle_bridge_stream
+
+
+func play_battle_bridge() -> bool:
+	if not GameSettingsType.music_stingers_enabled():
+		return false
+	var bridge_s: AudioStream = _get_battle_bridge_stream()
+	if bridge_s == null:
+		return false
+	if _stinger_player != null and _stinger_player.playing:
+		return false
+	_duck_hold_sec = maxf(_duck_hold_sec, 1.0)
+	if _stinger_player == null or DisplayServer.get_name() == "headless":
+		return true
+	var music_vol: float = GameSettingsType.effective_music_volume()
+	if music_vol <= 0.001:
+		return false
+	var gain: float = clampf(music_vol * 0.62, 0.0, 1.0)
+	_stinger_player.stop()
+	_stinger_player.stream = bridge_s
+	_stinger_player.volume_db = linear_to_db(maxf(0.001, gain))
+	_stinger_player.play(0.0)
+	return true
+
+
 func _eligible_pool(ctx: String, substate: String = "") -> Array[Dictionary]:
 	var mode: String = GameSettingsType.music_context_mode()
 	var pool: Array[Dictionary] = []
 	if mode == "auto" and ctx != "":
 		if substate != "":
 			for tr_d in _tracks:
-				if str(tr_d["context"]) == ctx and str(tr_d.get("substate", "")) == substate and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+				if str(tr_d["context"]) != ctx or not GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+					continue
+				# Build 418: 3-stem Battle Suites match every battle sub-state.
+				if ctx == "battle" and bool(tr_d.get("is_suite", false)):
+					pool.append(tr_d)
+				elif str(tr_d.get("substate", "")) == substate:
 					pool.append(tr_d)
 		# Graceful fallback if all tracks in the sub-state are unchecked (or 4x_somber falls back to 4x_tension)
 		if pool.is_empty() and substate == "4x_somber":
 			for tr_d in _tracks:
 				if str(tr_d["context"]) == ctx and str(tr_d.get("substate", "")) == "4x_tension" and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
 					pool.append(tr_d)
+		# Build 418: In 4X mode, exclude other factions' signature themes when an active faction is set.
+		if ctx == "4x" and _active_faction != "":
+			var fac_filtered: Array[Dictionary] = []
+			for tr_d in pool:
+				var tfac: String = str(tr_d.get("faction", ""))
+				if tfac == "" or tfac == _active_faction:
+					fac_filtered.append(tr_d)
+			if not fac_filtered.is_empty():
+				pool = fac_filtered
+			# Always include the active faction's enabled 4X themes so 60/40 weighting applies across 4X sub-states.
+			var seen_f: Dictionary = {}
+			for p_tr in pool:
+				seen_f[str(p_tr["id"])] = true
+			for tr_d in _tracks:
+				var tid_f: String = str(tr_d["id"])
+				if str(tr_d["context"]) == "4x" and str(tr_d.get("faction", "")) == _active_faction and not seen_f.has(tid_f) and GameSettingsType.is_music_track_enabled(tid_f):
+					pool.append(tr_d)
+					seen_f[tid_f] = true
 		# Build 399: Avoid repeating tiny 1-2 track sub-state pools by padding with remaining enabled tracks from this context.
 		if pool.size() < 3:
 			var seen_ids: Dictionary = {}
@@ -565,6 +799,8 @@ func _eligible_pool(ctx: String, substate: String = "") -> Array[Dictionary]:
 			for tr_d in _tracks:
 				var tid: String = str(tr_d["id"])
 				if str(tr_d["context"]) == ctx and not seen_ids.has(tid) and GameSettingsType.is_music_track_enabled(tid):
+					if ctx == "4x" and _active_faction != "" and str(tr_d.get("faction", "")) != "" and str(tr_d.get("faction", "")) != _active_faction:
+						continue
 					pool.append(tr_d)
 					seen_ids[tid] = true
 	# If all tracks in current context are unchecked (or mode == "all"), fall back to all enabled tracks
@@ -578,13 +814,47 @@ func _eligible_pool(ctx: String, substate: String = "") -> Array[Dictionary]:
 func _bag_key(ctx: String, substate: String = "") -> String:
 	if GameSettingsType.music_context_mode() != "auto" or ctx == "":
 		return "all"
-	if substate != "":
-		return "%s::%s" % [ctx, substate]
-	return ctx
+	var base_k: String = "%s::%s" % [ctx, substate] if substate != "" else ctx
+	if ctx == "4x" and _active_faction != "":
+		return "%s::%s" % [base_k, _active_faction]
+	return base_k
 
 
-# Build 391: Shuffle-bag selector with guaranteed anti-repeat across launches, context switches, and loops.
+# Build 418 (Packet 19): 60% faction theme / 40% universal 4X weighted track picker.
+func pick_4x_track_for_faction(faction: String, substate: String = "4x_peace", avoid_id: String = "") -> Dictionary:
+	var prev_f: String = _active_faction
+	_active_faction = normalize_faction_id(faction)
+	var pool: Array[Dictionary] = _eligible_pool("4x", substate)
+	var res: Dictionary = _pick_shuffled_track(pool, _bag_key("4x", substate), avoid_id)
+	_active_faction = prev_f
+	return res
+
+
+# Build 391/418: Shuffle-bag selector with guaranteed anti-repeat and 60%/40% 4X faction weighting.
 func _pick_shuffled_track(pool: Array[Dictionary], bag_key: String, avoid_id: String = "") -> Dictionary:
+	if pool.is_empty():
+		return {}
+	if pool.size() == 1:
+		return pool[0]
+	# Build 418: In 4X context with an active faction, weight 60% faction themes / 40% universal tracks.
+	if bag_key.begins_with("4x") and _active_faction != "":
+		var fac_pool: Array[Dictionary] = []
+		var uni_pool: Array[Dictionary] = []
+		for tr_d in pool:
+			var tfac: String = str(tr_d.get("faction", ""))
+			if tfac == _active_faction:
+				fac_pool.append(tr_d)
+			elif tfac == "":
+				uni_pool.append(tr_d)
+		if not fac_pool.is_empty() and not uni_pool.is_empty():
+			var single_fac_blocked: bool = (fac_pool.size() == 1 and avoid_id != "" and str(fac_pool[0]["id"]) == avoid_id)
+			if not single_fac_blocked and _rng.randf() < FACTION_THEME_WEIGHT:
+				return _pick_from_bag(fac_pool, bag_key + "::fac", avoid_id)
+			return _pick_from_bag(uni_pool, bag_key + "::uni", avoid_id)
+	return _pick_from_bag(pool, bag_key, avoid_id)
+
+
+func _pick_from_bag(pool: Array[Dictionary], bag_key: String, avoid_id: String = "") -> Dictionary:
 	if pool.is_empty():
 		return {}
 	if pool.size() == 1:
@@ -738,7 +1008,7 @@ func _poll_prefetch() -> void:
 
 
 func _request_prefetch(tr_d: Dictionary) -> void:
-	if tr_d.is_empty() or _prefetch_task_id >= 0 or _shutdown_requested or DisplayServer.get_name() == "headless":
+	if tr_d.is_empty() or bool(tr_d.get("is_suite", false)) or _prefetch_task_id >= 0 or _shutdown_requested or DisplayServer.get_name() == "headless":
 		return
 	var tid: String = str(tr_d["id"])
 	if _stream_cache.has(tid):
@@ -820,8 +1090,10 @@ func _enter_silence_gap(duration_sec: float, reason: String, fade_out_sec: float
 		_deck_b_gain = 0.0
 
 
-func step(delta: float, active_context: String, active_substate: String = "") -> void:
+func step(delta: float, active_context: String, active_substate: String = "", active_faction_id: String = "") -> void:
 	_poll_prefetch()
+	if active_faction_id != "":
+		_active_faction = normalize_faction_id(active_faction_id)
 	if _tracks.is_empty() or _deck_a == null or _deck_b == null:
 		return
 	# Build 387: Smooth music-bed ducking while orchestral stingers speak.
@@ -838,6 +1110,22 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 
 	if not _paused:
 		_track_elapsed_sec += delta
+
+	# Build 418 (Packet 19): Smooth beat-locked vertical stem fading for AudioStreamSynchronized suites.
+	var act_deck_s: AudioStreamPlayer = _active_player()
+	var playing_suite: bool = (act_deck_s != null and act_deck_s.stream is AudioStreamSynchronized)
+	if playing_suite and not _paused:
+		var targets: Array[float] = _suite_target_gains(_current_substate)
+		var step_g: float = delta / maxf(0.1, SUITE_STEM_FADE_SEC)
+		var stem_dirty: bool = false
+		for si in range(mini(_suite_stem_gains.size(), targets.size())):
+			var cur_g: float = _suite_stem_gains[si]
+			var tgt_g: float = targets[si]
+			if absf(tgt_g - cur_g) > 0.001:
+				_suite_stem_gains[si] = move_toward(cur_g, tgt_g, step_g)
+				stem_dirty = true
+		if stem_dirty:
+			_apply_suite_stem_volumes(act_deck_s.stream as AudioStreamSynchronized)
 
 	var ctx_changed: bool = (active_context != "" and active_context != _current_context)
 	if ctx_changed:
@@ -861,7 +1149,7 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 				_silence_reason = ""
 				var cur_d: Dictionary = _find_track(_current_track_id)
 				var already_matching: bool = (not cur_d.is_empty() and str(cur_d["context"]) == active_context and GameSettingsType.is_music_track_enabled(_current_track_id))
-				if already_matching and active_substate != "" and str(cur_d.get("substate", "")) != active_substate:
+				if already_matching and active_substate != "" and not bool(cur_d.get("is_suite", false)) and str(cur_d.get("substate", "")) != active_substate:
 					already_matching = false
 				if was_empty or not already_matching:
 					var pool_c: Array[Dictionary] = _eligible_pool(active_context, active_substate)
@@ -885,7 +1173,8 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 				_silence_reason = ""
 				_advance_auto(2.4)
 	elif active_substate != "" and active_substate != _current_substate and GameSettingsType.music_context_mode() == "auto" and not _manual_context_override and not _paused:
-		# Build 387: Anti-thrash sub-state crossfading (escalate faster, de-escalate patiently).
+		# Build 387/418: Anti-thrash sub-state transitions — phase-locked stem fading for Battle Suites,
+		# or 1.0s timpani/brass bridge + crossfade for legacy single-track battle MP3s.
 		if active_substate == _pending_substate:
 			_pending_substate_sec += delta
 		else:
@@ -894,20 +1183,25 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 		var cur_int: int = int(SUBSTATE_INTENSITY.get(_current_substate, 0))
 		var nxt_int: int = int(SUBSTATE_INTENSITY.get(active_substate, 0))
 		var escalating: bool = (nxt_int > cur_int)
-		var min_track_s: float = SUBSTATE_ESCALATE_MIN_SEC if escalating else SUBSTATE_DEESCALATE_MIN_SEC
-		var min_hold_s: float = SUBSTATE_ESCALATE_HOLD_SEC if escalating else SUBSTATE_DEESCALATE_HOLD_SEC
+		var min_track_s: float = 0.0 if playing_suite else (SUBSTATE_ESCALATE_MIN_SEC if escalating else SUBSTATE_DEESCALATE_MIN_SEC)
+		var min_hold_s: float = (SUITE_ESCALATE_HOLD_SEC if escalating else SUITE_DEESCALATE_HOLD_SEC) if playing_suite else (SUBSTATE_ESCALATE_HOLD_SEC if escalating else SUBSTATE_DEESCALATE_HOLD_SEC)
 		if _pending_substate_sec >= min_hold_s and _track_elapsed_sec >= min_track_s and not _xfade_active:
 			_current_substate = active_substate
 			_pending_substate = ""
 			_pending_substate_sec = 0.0
-			var cur_d2: Dictionary = _find_track(_current_track_id)
-			if str(cur_d2.get("substate", "")) != active_substate:
-				var pool_s: Array[Dictionary] = _eligible_pool(_current_context, active_substate)
-				if not pool_s.is_empty():
-					var pick_s: Dictionary = _pick_shuffled_track(pool_s, _bag_key(_current_context, active_substate), _current_track_id)
-					_start_track(pick_s, SUBSTATE_XFADE_SEC, true)
-			else:
+			if playing_suite:
 				track_changed.emit(current_track_info())
+			else:
+				var cur_d2: Dictionary = _find_track(_current_track_id)
+				if str(cur_d2.get("substate", "")) != active_substate:
+					var pool_s: Array[Dictionary] = _eligible_pool(_current_context, active_substate)
+					if not pool_s.is_empty():
+						var pick_s: Dictionary = _pick_shuffled_track(pool_s, _bag_key(_current_context, active_substate), _current_track_id)
+						if _current_context == "battle":
+							play_battle_bridge()
+						_start_track(pick_s, SUBSTATE_XFADE_SEC, true)
+				else:
+					track_changed.emit(current_track_info())
 	else:
 		_pending_substate = ""
 		_pending_substate_sec = 0.0
@@ -955,7 +1249,7 @@ func step(delta: float, active_context: String, active_substate: String = "") ->
 
 	# Monitor active track end for graceful looping / playlist progression (with 4X peace breathing gap).
 	var act_p: AudioStreamPlayer = _active_player()
-	if act_p == null:
+	if act_p == null or act_p.stream is AudioStreamSynchronized:
 		return
 	var dur: float = current_duration_sec()
 	var want_peace_gap: bool = (_current_context == "4x" and _current_substate == "4x_peace" and not _manual_context_override and not GameSettingsType.music_repeat_one())
@@ -1174,6 +1468,7 @@ func shutdown() -> void:
 		_stinger_player.stream = null
 	_stream_cache.clear()
 	_stream_lru.clear()
+	_battle_bridge_stream = null
 	if _stingers != null:
 		_stingers.clear_cache()
 	g = null

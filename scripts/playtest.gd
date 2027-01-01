@@ -259,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "417"
+const BUILD_LABEL := "418"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4845,7 +4845,8 @@ func _process(delta: float) -> void:
 			var close_energy_m: bool = (not beam_effects.is_empty()) or _cached_threat_close
 			var heat_m: float = clampf((0.25 if state == "exec" else 0.12) + (0.35 if _cached_live_msl_n > 0 else 0.0) + (0.35 if _cached_threat_close else 0.0), 0.0, 1.0)
 			music_sub = MusicManagerType.resolve_battle_substate(has_contact_m, _music_battle_shots_fired, heat_m, _music_battle_capital_lost, close_energy_m)
-		music_manager.step(delta, music_ctx, music_sub)
+		var music_fac: String = str(strategic_state.player_faction) if strategic_state != null else _side_faction(false)
+		music_manager.step(delta, music_ctx, music_sub, music_fac)
 	if tactical_header != null:
 		tactical_header.visible = not overlay_blocks_tac
 	if overlay_blocks_tac and estimate_strip != null:
