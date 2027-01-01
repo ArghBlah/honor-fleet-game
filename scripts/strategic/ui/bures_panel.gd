@@ -223,6 +223,12 @@ func _build_ui() -> void:
 		title_l.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
 		CicThemeType.apply_bold(title_l)
 		hdr.add_child(title_l)
+		var rep_lbl := Label.new()
+		rep_lbl.visible = false
+		rep_lbl.add_theme_font_size_override("font_size", 11)
+		rep_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+		CicThemeType.apply_bold(rep_lbl)
+		hdr.add_child(rep_lbl)
 		var pips := CicWidgetsType.LevelPips.new(0, BuResType.MAX_LEVEL, accent)
 		pips.tooltip_text = str(fdef["summary"])
 		hdr.add_child(pips)
@@ -305,16 +311,77 @@ func _build_ui() -> void:
 		CicThemeType.apply_bold(rp_l)
 		mom_hb.add_child(rp_l)
 
+		var doc_row: HBoxContainer = null
+		var doc_btn_a: Button = null
+		var doc_btn_b: Button = null
+		var doc_badge: Label = null
+		if BuResType.DOCTRINE_FORKS.has(fid):
+			doc_row = HBoxContainer.new()
+			doc_row.add_theme_constant_override("separation", 6)
+			doc_row.visible = false
+			vb.add_child(doc_row)
+			var f_opts: Array = (BuResType.DOCTRINE_FORKS[fid] as Dictionary).get("options", []) as Array
+			if f_opts.size() >= 2:
+				var oa: Dictionary = f_opts[0] as Dictionary
+				var ob: Dictionary = f_opts[1] as Dictionary
+				var cap_fa := fid
+				var id_a := str(oa["id"])
+				var id_b := str(ob["id"])
+				doc_btn_a = Button.new()
+				doc_btn_a.text = str(oa["short"])
+				doc_btn_a.tooltip_text = "%s: %s (Mutually exclusive naval doctrine)" % [str(oa["label"]), str(oa["summary"])]
+				doc_btn_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				doc_btn_a.custom_minimum_size = Vector2(0, 22)
+				doc_btn_a.add_theme_font_size_override("font_size", 10)
+				CicThemeType.apply_bold(doc_btn_a)
+				doc_btn_a.pressed.connect(func() -> void:
+					if state == null:
+						return
+					var r: Dictionary = BuResType.choose_doctrine_fork(state, state.player_faction, cap_fa, id_a)
+					UiAudioType.play_cue("confirm_order" if bool(r.get("ok", false)) else "error_buzz")
+					refresh(state)
+					changed.emit(str(r.get("msg", "")))
+				)
+				doc_row.add_child(doc_btn_a)
+				doc_btn_b = Button.new()
+				doc_btn_b.text = str(ob["short"])
+				doc_btn_b.tooltip_text = "%s: %s (Mutually exclusive naval doctrine)" % [str(ob["label"]), str(ob["summary"])]
+				doc_btn_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				doc_btn_b.custom_minimum_size = Vector2(0, 22)
+				doc_btn_b.add_theme_font_size_override("font_size", 10)
+				CicThemeType.apply_bold(doc_btn_b)
+				doc_btn_b.pressed.connect(func() -> void:
+					if state == null:
+						return
+					var r: Dictionary = BuResType.choose_doctrine_fork(state, state.player_faction, cap_fa, id_b)
+					UiAudioType.play_cue("confirm_order" if bool(r.get("ok", false)) else "error_buzz")
+					refresh(state)
+					changed.emit(str(r.get("msg", "")))
+				)
+				doc_row.add_child(doc_btn_b)
+			doc_badge = Label.new()
+			doc_badge.visible = false
+			doc_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			doc_badge.add_theme_font_size_override("font_size", 10)
+			doc_badge.add_theme_color_override("font_color", Color(0.55, 0.96, 0.78))
+			CicThemeType.apply_bold(doc_badge)
+			doc_row.add_child(doc_badge)
+
 		field_widgets[fid] = {
 			"card": pc,
 			"accent": accent,
 			"pips": pips,
+			"rep_lbl": rep_lbl,
 			"slider": sl,
 			"pct": pct_l,
 			"lock": lock_cb,
 			"mom_pb": mom_pb,
 			"band": band_l,
 			"rp": rp_l,
+			"doc_row": doc_row,
+			"doc_btn_a": doc_btn_a,
+			"doc_btn_b": doc_btn_b,
+			"doc_badge": doc_badge,
 		}
 
 	var log_p := PanelContainer.new()
@@ -362,7 +429,8 @@ func _refresh_slider_readouts() -> void:
 		top_pills_hb.add_child(CicWidgetsType.make_stat_pill("bures", "%d%% · %d Cr/mo (%d/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)], Color(1.0, 0.86, 0.42), fund_tip, true))
 		var span_txt := "Span %d/%d (+%d%% R&D)" % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else "Span %d/%d (Nominal)" % [span_owned, span_max]
 		var span_col := (Color(1.0, 0.42, 0.36) if span_excess >= 4 else Color(1.0, 0.68, 0.34)) if span_excess > 0 else Color(0.45, 1.0, 0.72)
-		var span_tip := "Admiralty Command Span: %d / %d systems (+%d%% R&D cost overhead)." % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else "Admiralty Command Span: %d / %d systems (No R&D overhead until exceeding %d systems)." % [span_owned, span_max, span_max]
+		var drag_pct := roundi((float(span_info.get("upkeep_drag_mult", 1.0)) - 1.0) * 100.0)
+		var span_tip := "Admiralty Command Span: %d / %d systems (+%d%% R&D cost, +%d%% upkeep drag). Raise span via BuRes Logistics (+1/lv) & Naval Depots T2/T3." % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0), drag_pct] if span_excess > 0 else "Admiralty Command Span: %d / %d systems (Nominal — raise via BuRes Logistics +1/lv & Naval Depots T2/T3)." % [span_owned, span_max]
 		top_pills_hb.add_child(CicWidgetsType.make_stat_pill("dock_ring", span_txt, span_col, span_tip, true))
 		if bool(br.get("stalled", false)):
 			top_pills_hb.add_child(CicWidgetsType.make_stat_pill("", "LABS STALLED", Color(1.0, 0.36, 0.32), "Treasury exhausted or Emergency Austerity active — R&D labs paused.", true))
@@ -381,6 +449,42 @@ func _refresh_slider_readouts() -> void:
 		var pips: CicWidgetsType.LevelPips = w["pips"]
 		pips.level = clampi(lv, 0, BuResType.MAX_LEVEL)
 		pips.queue_redraw()
+		var rep_l: Label = w.get("rep_lbl", null)
+		if rep_l != null:
+			if lv > BuResType.MAX_LEVEL:
+				rep_l.visible = true
+				rep_l.text = "Lv %d (+%d%%)" % [lv, (lv - BuResType.MAX_LEVEL) * 2]
+				rep_l.tooltip_text = "Repeatable Mastery: +%d%% cumulative bonus beyond Lv 5 (max Lv %d)." % [(lv - BuResType.MAX_LEVEL) * 2, BuResType.REPEATABLE_MAX_LEVEL]
+			else:
+				rep_l.visible = false
+		var doc_row: HBoxContainer = w.get("doc_row", null)
+		if doc_row != null:
+			var chosen_doc: String = BuResType.doctrine_fork_for(emp, fid)
+			var unlock_lv: int = int((BuResType.DOCTRINE_FORKS[fid] as Dictionary).get("unlock_lv", 3))
+			var btn_a: Button = w.get("doc_btn_a", null)
+			var btn_b: Button = w.get("doc_btn_b", null)
+			var badge: Label = w.get("doc_badge", null)
+			if chosen_doc != "":
+				doc_row.visible = true
+				if btn_a != null:
+					btn_a.visible = false
+				if btn_b != null:
+					btn_b.visible = false
+				if badge != null:
+					var opt_d: Dictionary = BuResType.doctrine_option_info(fid, chosen_doc)
+					badge.visible = true
+					badge.text = "Doctrine: %s" % str(opt_d.get("label", chosen_doc))
+					badge.tooltip_text = str(opt_d.get("summary", ""))
+			elif lv >= unlock_lv:
+				doc_row.visible = true
+				if btn_a != null:
+					btn_a.visible = true
+				if btn_b != null:
+					btn_b.visible = true
+				if badge != null:
+					badge.visible = false
+			else:
+				doc_row.visible = false
 		if not bool(_dragging_fields.get(fid, false)):
 			(w["slider"] as HSlider).value = pct
 		(w["slider"] as HSlider).editable = not locked
@@ -451,12 +555,15 @@ func _pick_license_field() -> String:
 	var alloc: Dictionary = br["alloc"]
 	var best_f := ""
 	var best_pct := -1.0
-	for f_v in BuResType.FIELD_ORDER:
-		var fid := str(f_v)
-		if int(levels.get(fid, 0)) >= BuResType.MAX_LEVEL:
-			continue
-		var pct: float = float(alloc.get(fid, 0.0))
-		if pct > best_pct:
-			best_pct = pct
-			best_f = fid
+	for cap in [BuResType.MAX_LEVEL, BuResType.REPEATABLE_MAX_LEVEL]:
+		for f_v in BuResType.FIELD_ORDER:
+			var fid := str(f_v)
+			if int(levels.get(fid, 0)) >= cap:
+				continue
+			var pct: float = float(alloc.get(fid, 0.0))
+			if pct > best_pct:
+				best_pct = pct
+				best_f = fid
+		if best_f != "":
+			break
 	return best_f

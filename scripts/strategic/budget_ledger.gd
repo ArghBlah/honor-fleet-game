@@ -99,7 +99,11 @@ static func compute_projection(state, faction_id: String, cached_monthly_out: Di
 	var appr := clampf(float(emp.get("approval", 60.0)), 5.0, 100.0)
 	var appr_mult := approval_multiplier(appr)
 	var base_budget := float(emp.get("annual_budget", 1000.0))
-	var grant_cr := base_budget * appr_mult
+	var cur_gdp: float = float(state.current_core_gdp(faction_id)) if state.has_method("current_core_gdp") else 100.0
+	var start_gdp: float = maxf(1.0, float(emp.get("starting_core_gdp", cur_gdp)))
+	var gdp_mult := clampf(cur_gdp / start_gdp, 0.35, 2.25)
+	var scaled_budget := base_budget * gdp_mult
+	var grant_cr := scaled_budget * appr_mult
 	var monthly_out: Dictionary = cached_monthly_out if not cached_monthly_out.is_empty() else BuLogType.projected_monthly_output(state, faction_id)
 	var monthly_trade_cr := float(monthly_out["econ_cr"])
 	var annual_trade_est := monthly_trade_cr * 12.0
@@ -116,7 +120,9 @@ static func compute_projection(state, faction_id: String, cached_monthly_out: Di
 	var stored_spares := maxi(0, int(emp.get("spares", 0)))
 	var stockpile_upkeep_cr := (float(stored_missiles) / 100.0) * MISSILE_STORAGE_CR_PER_100 + (float(stored_spares) / 100.0) * SPARES_STORAGE_CR_PER_100
 	var span_info: Dictionary = state.command_span_info(faction_id)
-	var overextension_cr := float(span_info.get("admin_cr", 0.0))
+	var upkeep_drag_mult := float(span_info.get("upkeep_drag_mult", 1.0))
+	var overextension_pct_cr := (hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr) * maxf(0.0, upkeep_drag_mult - 1.0)
+	var overextension_cr := float(span_info.get("admin_cr", 0.0)) + overextension_pct_cr
 	var rd_annual_cr := BuResType.annual_rd_cost(emp, faction_id)
 	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr + industry_upkeep_cr + sensor_net_upkeep_cr + fortification_upkeep_cr + stockpile_upkeep_cr + overextension_cr
 	var annual_settlement_net := grant_cr - annual_fixed_expenses
@@ -135,6 +141,8 @@ static func compute_projection(state, faction_id: String, cached_monthly_out: Di
 		"approval": appr,
 		"approval_mult": appr_mult,
 		"base_budget": base_budget,
+		"gdp_mult": gdp_mult,
+		"scaled_budget": scaled_budget,
 		"grant_cr": grant_cr,
 		"monthly_trade_cr": monthly_trade_cr,
 		"annual_trade_est": annual_trade_est,
@@ -154,6 +162,7 @@ static func compute_projection(state, faction_id: String, cached_monthly_out: Di
 		"stored_missiles": stored_missiles,
 		"stored_spares": stored_spares,
 		"overextension_cr": overextension_cr,
+		"upkeep_drag_mult": upkeep_drag_mult,
 		"owned_systems": int(span_info.get("owned", 0)),
 		"command_span": int(span_info.get("span", 7)),
 		"excess_systems": int(span_info.get("excess", 0)),

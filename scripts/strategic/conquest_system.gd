@@ -45,6 +45,22 @@ static func hegemony_budget_target(state) -> float:
 	return float(VICTORY_HEGEMONY_BUDGET_BY_SCALE.get(sc, VICTORY_HEGEMONY_BUDGET))
 
 
+# Build 414 (Packet 15): Galaxy-scaled victory system targets so random/large galaxies scale proportionally.
+static func dominion_systems_target(state) -> int:
+	var total: int = state.systems.size() if (state != null and state.systems is Dictionary) else 30
+	return maxi(10, roundi(float(total) * 0.52))
+
+
+static func hegemony_systems_target(state) -> int:
+	var total: int = state.systems.size() if (state != null and state.systems is Dictionary) else 30
+	return maxi(7, roundi(float(total) * 0.34))
+
+
+static func diplomatic_systems_target(state) -> int:
+	var total: int = state.systems.size() if (state != null and state.systems is Dictionary) else 30
+	return maxi(6, roundi(float(total) * 0.27))
+
+
 static func is_capital(sys_id: String) -> bool:
 	return CAPITAL_SYSTEMS.has(sys_id)
 
@@ -78,6 +94,8 @@ static func ensure_victory_state(state) -> Dictionary:
 	vs["systems_conquered"] = maxi(0, int(vs.get("systems_conquered", 0)))
 	vs["capitals_captured"] = maxi(0, int(vs.get("capitals_captured", 0)))
 	vs["empires_eliminated"] = maxi(0, int(vs.get("empires_eliminated", 0)))
+	if not vs.has("rival_warnings") or typeof(vs["rival_warnings"]) != TYPE_DICTIONARY:
+		vs["rival_warnings"] = {}
 	return vs
 
 
@@ -540,15 +558,21 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 				flt_cnt += 1
 				ship_cnt += sc
 	var heg_budget: float = hegemony_budget_target(state)
-	var dom_met := (owned_sys >= VICTORY_DOMINION_SYSTEMS) or (surviving_rivals == 0 and owned_sys > 0)
-	var heg_met := (owned_sys >= VICTORY_HEGEMONY_SYSTEMS and est_annual_gross >= heg_budget and appr >= VICTORY_HEGEMONY_APPROVAL and owned_yards >= VICTORY_HEGEMONY_SHIPYARDS)
-	var dip_met := (owned_sys >= VICTORY_DIPLO_SYSTEMS and appr >= VICTORY_DIPLO_APPROVAL and pirate_bases_left == 0 and surviving_rivals > 0 and allied_rivals == surviving_rivals)
+	var dom_target: int = dominion_systems_target(state)
+	var heg_target: int = hegemony_systems_target(state)
+	var dip_target: int = diplomatic_systems_target(state)
+	var dom_met := (owned_sys >= dom_target) or (surviving_rivals == 0 and owned_sys > 0)
+	var heg_met := (owned_sys >= heg_target and est_annual_gross >= heg_budget and appr >= VICTORY_HEGEMONY_APPROVAL and owned_yards >= VICTORY_HEGEMONY_SHIPYARDS)
+	var dip_met := (owned_sys >= dip_target and appr >= VICTORY_DIPLO_APPROVAL and pirate_bases_left == 0 and surviving_rivals > 0 and allied_rivals == surviving_rivals)
 	var defeated := (owned_sys == 0)
 	var vs := ensure_victory_state(state)
 	return {
 		"faction": fid,
 		"owned_systems": owned_sys,
 		"total_systems": state.systems.size(),
+		"dominion_target": dom_target,
+		"hegemony_target": heg_target,
+		"diplomatic_target": dip_target,
 		"owned_shipyards": owned_yards,
 		"owned_hubs": owned_hubs,
 		"total_hubs": total_hubs,
@@ -569,15 +593,15 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 		"hegemony_met": heg_met,
 		"diplomatic_met": dip_met,
 		"defeated": defeated,
-		"dominion_pct": clampf(float(owned_sys) / float(VICTORY_DOMINION_SYSTEMS), 0.0, 1.0) if surviving_rivals > 0 else 1.0,
+		"dominion_pct": clampf(float(owned_sys) / float(dom_target), 0.0, 1.0) if surviving_rivals > 0 else 1.0,
 		"hegemony_pct": clampf(
-			0.35 * minf(1.0, float(owned_sys) / float(VICTORY_HEGEMONY_SYSTEMS))
+			0.35 * minf(1.0, float(owned_sys) / float(heg_target))
 			+ 0.30 * minf(1.0, est_annual_gross / heg_budget)
 			+ 0.20 * minf(1.0, appr / VICTORY_HEGEMONY_APPROVAL)
 			+ 0.15 * minf(1.0, float(owned_yards) / float(VICTORY_HEGEMONY_SHIPYARDS)),
 			0.0, 1.0),
 		"diplomatic_pct": clampf(
-			0.30 * minf(1.0, float(owned_sys) / float(VICTORY_DIPLO_SYSTEMS))
+			0.30 * minf(1.0, float(owned_sys) / float(dip_target))
 			+ 0.20 * minf(1.0, appr / VICTORY_DIPLO_APPROVAL)
 			+ 0.20 * (1.0 if pirate_bases_left == 0 else 0.0)
 			+ 0.30 * (float(allied_rivals) / float(maxi(1, surviving_rivals)) if surviving_rivals > 0 else 0.0),
@@ -624,4 +648,47 @@ static func check_victory_or_defeat(state) -> Dictionary:
 		vs["achieved_day"] = float(state.day_float)
 		vs["acknowledged"] = false
 		state.add_log("CAMPAIGN VICTORY (GRAND COALITION): %s forged lasting galactic peace!" % pf_name, "info")
+	else:
+		# Build 414 (Packet 15): Evaluate rival AI victory progress (75% warning + AI victory race).
+		var warnings: Dictionary = vs.get("rival_warnings", {}) as Dictionary
+		for rival in state.PLAYABLE_FACTIONS:
+			var rf: String = str(rival)
+			if rf == str(state.player_faction) or not state.empires.has(rf):
+				continue
+			var r_obj: Dictionary = evaluate_objectives(state, rf)
+			if bool(r_obj.get("defeated", false)):
+				continue
+			var r_name: String = str((state.FACTION_DEFS.get(rf, {}) as Dictionary).get("name", rf.capitalize()))
+			var r_win_kind: String = ""
+			if bool(r_obj.get("dominion_met", false)):
+				r_win_kind = "Galactic Dominion"
+			elif bool(r_obj.get("hegemony_met", false)):
+				r_win_kind = "Commercial & Naval Hegemony"
+			elif bool(r_obj.get("diplomatic_met", false)):
+				r_win_kind = "Grand Coalition"
+			if r_win_kind != "":
+				vs["status"] = "defeat"
+				vs["kind"] = "rival_victory"
+				vs["title"] = "RIVAL GALACTIC VICTORY — CAMPAIGN DEFEAT"
+				vs["summary"] = "The %s achieved %s Victory (%d star systems) before the %s could secure galactic supremacy." % [
+					r_name, r_win_kind, int(r_obj.get("owned_systems", 0)), pf_name]
+				vs["achieved_day"] = float(state.day_float)
+				vs["acknowledged"] = false
+				state.add_log("CAMPAIGN DEFEAT: The %s achieved %s Victory!" % [r_name, r_win_kind], "alert")
+				break
+			var tracks := [
+				["dominion", "Galactic Dominion", float(r_obj.get("dominion_pct", 0.0))],
+				["hegemony", "Economic Hegemony", float(r_obj.get("hegemony_pct", 0.0))],
+				["diplomatic", "Grand Coalition", float(r_obj.get("diplomatic_pct", 0.0))],
+			]
+			for tr_i in tracks:
+				var tk: String = str(tr_i[0])
+				var t_lbl: String = str(tr_i[1])
+				var pct_v: float = float(tr_i[2])
+				var wkey: String = "%s:%s" % [rf, tk]
+				if pct_v >= 0.75 and not bool(warnings.get(wkey, false)):
+					warnings[wkey] = true
+					state.add_log("RIVAL VICTORY WARNING: The %s has reached %d%% toward %s Victory!" % [
+						r_name, roundi(pct_v * 100.0), t_lbl], "alert")
+		vs["rival_warnings"] = warnings
 	return vs

@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 413
-- **Last Feature Commit:** Build 412 (`87a7a0c` on `main` — Packet 13: Asymmetric Ship Tricks & Non-Annihilation Wins); Build 413 (Packet 14 + Tapered Ship Contrails) ready for playtest / commit & push
+- **Live Build:** 414
+- **Last Feature Commit:** Build 413 (`a90c408` on `main` — Packet 14: Active Crew & Officer Agency + Tapered Ship Contrails); Build 414 (Packet 15: 4X Economy Anti-Snowball, Branching BuRes Doctrines & Faithful Auto-Resolve) ready for playtest / commit & push
 - **Installed Assets:** `154/154` portraits · `19/19` hero plates · `36/36` widescreen event plates (`12 chains × 3 Acts`; `assets/events/*.webp`) · `52/52` 2D ship sprites (strict `1024px` max edge) · `52/52` real-time 3D `.glb` warships & stations (100% fleet coverage, shared `1024×1024` naval armor trim sheet + baked BVHTree AO + deck windows + nav lights) + `1` shared 3D `.glb` escape pod · `52/52` 3D roll atlases (fallback) · `4/4` ordnance sprites (`1024px`) · `3/3` clean-alpha Blender terrain sprites (`1024×1024`) · `4/4` intro paintings · `48` VHF CIC radio clips · `42` mastered orchestral soundtrack tracks (`5 Intro`, `22 4X`, `15 Battle`; `assets/music/*.mp3`) · `24` studio-mastered multi-variant combat SFX WAVs (`assets/audio/sfx/*.wav`) · `7` real-instrument orchestral MP3 battle stingers (`assets/audio/stingers/*.mp3`; 2 alternating variants for Friendly Cap Loss)
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,8 +12,8 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 413** (`main`, ready for playtest / commit & push; Build 412 pushed at `87a7a0c`) — **Phase 3 Packet 14 + Tapered Ship Contrails shipped**.
-- **Exact Next Step (Active Baton):** Continue Phase 3 of `docs/AAA_PRODUCTION_PLAN.md` at **Packet 15 (`Build 414`, `[Gemini]`)** — *4X Economy Anti-Snowball, Branching `BuRes` Doctrines & Faithful Auto-Resolve*.
+- **Current Build & Commit:** **Build 414** (`main`, ready for playtest / commit & push; Build 413 pushed at `a90c408`) — **Phase 3 Packet 15 shipped**.
+- **Exact Next Step (Active Baton):** Continue Phase 3 of `docs/AAA_PRODUCTION_PLAN.md` at **Packet 16 (`Build 415`, `[Gemini]`)** — *4X Diplomacy Depth, Scaled Endgame Crisis, AI Infrastructure & Late-Game Anti-Tedium QOL*.
 - **Carry-Forward Guardrails:**
   - **Sequential Build Numbers:** Always bump sequentially from `STATUS.md`'s Live Build (`Packet 12 → Build 411`, `Packet 13 → Build 412`, `Packet 14 → Build 413`, `Packet 15 → Build 414`, etc.) instead of the original `Target Build` labels in `docs/AAA_PRODUCTION_PLAN.md`.
   - **Paused Frame Budget (`3840×2160 @ 75 Hz` owner monitor; `1920×1080` & `1280×800` UI targets):** Preserve Build 402–404 dirty-checked caching (`Ship3DLayer`, `BattlespaceBackdropSubViewport`, `GalaxyBackdropSubViewport`, `orders_drawer_panel`, throttled paused hover redraws); never queue full-screen redraws every idle paused frame.

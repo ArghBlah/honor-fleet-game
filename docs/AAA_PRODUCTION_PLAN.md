@@ -354,8 +354,8 @@
 
 ---
 
-### [ ] Packet 15 — 4X Economy Anti-Snowball, Branching `BuRes` Doctrines & Faithful Auto-Resolve
-- **Target Build:** `Build 408` · **Owner:** `[Gemini]` · **Effort:** `L`
+### [x] Done (Build 414) — Packet 15 — 4X Economy Anti-Snowball, Branching `BuRes` Doctrines & Faithful Auto-Resolve
+- **Target Build:** `Build 408` (Shipped: `Build 414`) · **Owner:** `[Gemini]` · **Effort:** `L`
 - **Goal:** Keep 4X mid/late games tense on any galaxy size, replace linear tech with meaningful mutually exclusive choices, and make Auto-Resolve respect real strategic preparation.
 - **Exact Tasks & Files/Line Anchors:**
   1. **Galaxy-Scaled Economy, Span, Victory & AI Race (`scripts/strategic/budget_ledger.gd`, `scripts/strategic/strategic_state.gd:318`, `scripts/strategic/conquest_system.gd`):**

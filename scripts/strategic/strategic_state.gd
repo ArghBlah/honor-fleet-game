@@ -576,22 +576,48 @@ func is_system_friendly_port(faction_id: String, sys_id: String) -> bool:
 	return false
 
 
+# Build 414 (Packet 15): Current core economic base (sum of owned system econ) for dynamic annual budget scaling.
+func current_core_gdp(faction_id: String) -> float:
+	var gdp := 0.0
+	for sid in systems.keys():
+		var s: Dictionary = systems[sid] as Dictionary
+		if str(s.get("owner", "")) == faction_id:
+			gdp += float(s.get("econ", 0))
+	return gdp
+
+
+# Build 414 (Packet 15): Galaxy-scaled Command Span, expandable via BuRes Logistics (+1/lv) & Naval Depots T2/T3,
+# plus real % upkeep drag (+4%/excess system) to curb late-game snowballing.
 func command_span_info(faction_id: String) -> Dictionary:
 	var owned := 0
+	var depot_span_bonus := 0
 	for sid in systems.keys():
-		if str((systems[sid] as Dictionary).get("owner", "")) == faction_id:
+		var s: Dictionary = systems[sid] as Dictionary
+		if str(s.get("owner", "")) == faction_id:
 			owned += 1
-	var span := COMMAND_SPAN_BASE
+			var dlv: int = int(s.get("depot_level", 0))
+			if dlv >= 2:
+				depot_span_bonus += dlv - 1
+	var log_span_bonus := 0
+	if empires.has(faction_id):
+		log_span_bonus = BuResType.field_level(empires[faction_id] as Dictionary, "logistics")
+	var base_span := maxi(COMMAND_SPAN_BASE, roundi(float(systems.size()) * 0.24))
+	var span := base_span + log_span_bonus + depot_span_bonus
 	var excess := maxi(0, owned - span)
 	var bures_mult := 1.0 + COMMAND_SPAN_BURES_PCT_PER_EXCESS * float(excess)
+	var upkeep_drag_mult := 1.0 + 0.04 * float(excess)
 	var admin_cr := 0.0
 	if excess > 0:
 		admin_cr = float(mini(excess, 8)) * COMMAND_SPAN_ADMIN_CR_BASE + float(maxi(0, excess - 8)) * COMMAND_SPAN_ADMIN_CR_HIGH
 	return {
 		"owned": owned,
 		"span": span,
+		"base_span": base_span,
+		"logistics_bonus": log_span_bonus,
+		"depot_bonus": depot_span_bonus,
 		"excess": excess,
 		"bures_cost_mult": bures_mult,
+		"upkeep_drag_mult": upkeep_drag_mult,
 		"admin_cr": admin_cr,
 	}
 
@@ -718,6 +744,8 @@ func _init_slice2_systems() -> void:
 		BuLogType.ensure_missile_stocks(emp)
 		emp["spares"] = maxi(0, int(emp.get("spares", 0)))
 		emp["approval"] = clampf(float(emp.get("approval", 60.0)), 5.0, 100.0)
+		if float(emp.get("starting_core_gdp", 0.0)) <= 0.0:
+			emp["starting_core_gdp"] = maxf(1.0, current_core_gdp(f_str))
 		BuResType.ensure_empire_bures(emp, f_str)
 		BudgetLedgerType.ensure_empire_ledger(emp)
 		if not emp.has("lac_pool") or typeof(emp["lac_pool"]) != TYPE_ARRAY:
@@ -2515,7 +2543,14 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 	var kept: Array = []
 	var lost_names: Array = []
 	var lost_classes: Array = []
+	var lost_templates: Array = []
 	for sh in (flt["ships"] as Array):
+		if severity <= 0.005:
+			# Build 414 (Packet 15): Overwhelming victory — zero hull damage floor, minimal ordnance expenditure.
+			sh["mag_pct"] = maxf(10.0, float(sh["mag_pct"]) - rng.randf_range(5.0, 12.0))
+			sh["cm_pct"] = maxf(10.0, float(sh["cm_pct"]) - rng.randf_range(3.0, 8.0))
+			kept.append(sh)
+			continue
 		var dmg := rng.randf_range(severity * 45.0, severity * 105.0)
 		var new_hp := float(sh["hull_pct"]) - dmg
 		sh["mag_pct"] = maxf(10.0, float(sh["mag_pct"]) - rng.randf_range(15.0, 40.0))
@@ -2523,12 +2558,13 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 		if new_hp <= 0.0 and allow_losses:
 			lost_names.append(str(sh["name"]))
 			lost_classes.append(str(sh.get("class_id", "")))
+			lost_templates.append((sh as Dictionary).duplicate(true))
 			HighCommandType.handle_flagship_destroyed(self, flt, str(sh.get("uid", "")), str(sh["name"]))
 		else:
 			sh["hull_pct"] = maxf(12.0, new_hp)
 			kept.append(sh)
 	flt["ships"] = kept
-	return {"lost": lost_names, "lost_classes": lost_classes, "survivors": kept.size()}
+	return {"lost": lost_names, "lost_classes": lost_classes, "lost_templates": lost_templates, "survivors": kept.size()}
 
 
 func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
@@ -2660,10 +2696,9 @@ func _estimate_auto_losses(flt_list: Array, severity: float) -> float:
 	return exp_lost
 
 
-# Build 371 (AAA Polish #10): Analytical pre-battle Auto-Resolve forecast matching auto_resolve_pending().
-func preview_auto_resolve(enc: Dictionary) -> Dictionary:
-	if enc.is_empty():
-		return {}
+# Build 414 (Packet 15): Shared tactically faithful Auto-Resolve evaluator (Orbital Forts, Terrain,
+# ONI Sensor Fouling, Admiral traits, Magazine state, and Morale/Mutiny) used by both preview and execution.
+func _auto_resolve_context(enc: Dictionary) -> Dictionary:
 	var enc_kind: String = str(enc.get("encounter_kind", "fleet"))
 	var pf_ids: Array = _encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
 	var hf_ids: Array = _encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
@@ -2673,19 +2708,115 @@ func preview_auto_resolve(enc: Dictionary) -> Dictionary:
 	var hp: float = 0.0
 	var p_ships: int = 0
 	var h_ships: int = 0
+	var p_mag_sum: float = 0.0
+	var h_mag_sum: float = 0.0
+	var p_morale_sum: float = 0.0
+	var p_max_mutiny: int = 0
+	var h_morale_sum: float = 0.0
+	var h_max_mutiny: int = 0
+	var p_adm_bonus: float = 1.0
+	var h_adm_bonus: float = 1.0
 	for fid in pf_ids:
 		if fleets.has(fid):
 			var pf: Dictionary = fleets[fid]
 			p_flts.append(pf)
 			pp += fleet_power(pf)
-			p_ships += (pf.get("ships", []) as Array).size()
+			var sh_a: Array = pf.get("ships", []) as Array
+			p_ships += sh_a.size()
+			for sh_v in sh_a:
+				p_mag_sum += float((sh_v as Dictionary).get("mag_pct", 100.0))
+			var ms: Dictionary = OfficerMoraleType.fleet_morale_summary(self, pf)
+			p_morale_sum += float(ms.get("morale", 70.0))
+			p_max_mutiny = maxi(p_max_mutiny, int(ms.get("max_mutiny_risk", 0)))
+			var ab: Dictionary = BuPersType.admiral_bonuses_for_fleet(pf)
+			p_adm_bonus = maxf(p_adm_bonus, float(ab.get("combat_mult", 1.0)))
 	for fid in hf_ids:
 		if fleets.has(fid):
 			var hf: Dictionary = fleets[fid]
 			h_flts.append(hf)
 			hp += fleet_power(hf)
-			h_ships += (hf.get("ships", []) as Array).size()
+			var sh_h: Array = hf.get("ships", []) as Array
+			h_ships += sh_h.size()
+			for sh_v in sh_h:
+				h_mag_sum += float((sh_v as Dictionary).get("mag_pct", 100.0))
+			var ms_h: Dictionary = OfficerMoraleType.fleet_morale_summary(self, hf)
+			h_morale_sum += float(ms_h.get("morale", 70.0))
+			h_max_mutiny = maxi(h_max_mutiny, int(ms_h.get("max_mutiny_risk", 0)))
+			var ab_h: Dictionary = BuPersType.admiral_bonuses_for_fleet(hf)
+			h_adm_bonus = maxf(h_adm_bonus, float(ab_h.get("combat_mult", 1.0)))
+
 	var mod_notes: PackedStringArray = PackedStringArray()
+	if p_adm_bonus > 1.01:
+		mod_notes.append("Friendly Admiral (+%d%%)" % roundi((p_adm_bonus - 1.0) * 100.0))
+	if h_adm_bonus > 1.01:
+		mod_notes.append("Hostile Admiral (+%d%%)" % roundi((h_adm_bonus - 1.0) * 100.0))
+
+	# 1. Orbital Defense Forts in system
+	var sys_id: String = str(enc.get("system_id", ""))
+	var sys_d: Dictionary = systems.get(sys_id, {}) as Dictionary
+	var sys_owner: String = str(sys_d.get("owner", ""))
+	var hf_fac: String = str(enc.get("hostile_faction", ""))
+	var fort_tier: int = get_system_fort_tier(sys_d) if not sys_d.is_empty() else 0
+	if fort_tier >= 1:
+		var fort_pwr: float = 35.0 if fort_tier == 1 else (75.0 if fort_tier == 2 else 125.0)
+		if sys_owner == player_faction:
+			pp += fort_pwr
+			mod_notes.append("Friendly Orbital Forts T%d (+%d pwr)" % [fort_tier, roundi(fort_pwr)])
+		elif sys_owner != "" and sys_owner == hf_fac:
+			hp += fort_pwr
+			mod_notes.append("Hostile Orbital Forts T%d (+%d pwr)" % [fort_tier, roundi(fort_pwr)])
+
+	# 2. System Terrain (Nebula / Asteroid cover favors system owner or ambusher)
+	var terr: String = str(sys_d.get("terrain", "open"))
+	if terr == "nebula" or terr == "asteroid":
+		if sys_owner == player_faction:
+			pp *= 1.08
+			mod_notes.append("%s Defense (+8%% Friendly)" % terr.capitalize())
+		elif sys_owner != "" and sys_owner == hf_fac:
+			hp *= 1.08
+			mod_notes.append("%s Defense (+8%% Hostile)" % terr.capitalize())
+
+	# 3. ONI Sensor Fouling & Ambush / Caught Off Guard
+	if bool(enc.get("sensor_fouled_surprise", false)):
+		pp *= 1.12
+		mod_notes.append("ONI Sensor Fouling (+12%% Friendly)")
+	if bool(enc.get("caught_off_guard", false)):
+		pp *= 0.90
+		mod_notes.append("Caught Off Guard (-10%% Friendly)")
+
+	# 4. Magazine / Ammo Depletion
+	if p_ships > 0 and (p_mag_sum / float(p_ships)) < 20.0:
+		pp *= 0.85
+		mod_notes.append("Low Friendly Magazines (-15%%)")
+	if h_ships > 0 and (h_mag_sum / float(h_ships)) < 20.0:
+		hp *= 0.85
+		mod_notes.append("Low Hostile Magazines (-15%%)")
+
+	# 5. Crew Morale & Mutiny Risk
+	if not p_flts.is_empty():
+		var p_avg_m: float = p_morale_sum / float(p_flts.size())
+		if p_max_mutiny >= 25:
+			pp *= 0.85
+			mod_notes.append("Friendly Mutiny Risk (-15%%)")
+		elif p_avg_m < 35.0:
+			pp *= 0.90
+			mod_notes.append("Low Friendly Morale (-10%%)")
+		elif p_avg_m >= 85.0:
+			pp *= 1.05
+			mod_notes.append("High Friendly Morale (+5%%)")
+	if not h_flts.is_empty():
+		var h_avg_m: float = h_morale_sum / float(h_flts.size())
+		if h_max_mutiny >= 25:
+			hp *= 0.85
+			mod_notes.append("Hostile Mutiny Risk (-15%%)")
+		elif h_avg_m < 35.0:
+			hp *= 0.90
+			mod_notes.append("Low Hostile Morale (-10%%)")
+		elif h_avg_m >= 85.0:
+			hp *= 1.05
+			mod_notes.append("High Hostile Morale (+5%%)")
+
+	# 6. Encounter-specific modifiers
 	if enc_kind == "convoy_ambush":
 		if str(enc.get("convoy_side", "hostile")) == "friendly":
 			pp += 8.0
@@ -2703,6 +2834,43 @@ func preview_auto_resolve(enc: Dictionary) -> Dictionary:
 		pp *= 1.40
 		mod_notes.append("Q-Ship Ambush Surprise (1.40x Friendly Power)")
 
+	return {
+		"enc_kind": enc_kind,
+		"pf_ids": pf_ids,
+		"hf_ids": hf_ids,
+		"p_flts": p_flts,
+		"h_flts": h_flts,
+		"pp": pp,
+		"hp": hp,
+		"p_ships": p_ships,
+		"h_ships": h_ships,
+		"is_q_ambush": is_q_ambush,
+		"mod_notes": mod_notes,
+	}
+
+
+static func _auto_resolve_player_severity(roll: float) -> float:
+	if roll < 1.0:
+		return clampf(0.55 + 0.25 / maxf(0.2, roll), 0.55, 0.95)
+	if roll >= 2.2:
+		return 0.0
+	var min_sev: float = clampf((2.2 - roll) / 1.2 * 0.08, 0.0, 0.08)
+	return clampf(0.32 / maxf(0.4, roll), min_sev, 0.55)
+
+
+# Build 371 (AAA Polish #10) + Build 414 (Packet 15): Analytical pre-battle Auto-Resolve forecast matching auto_resolve_pending().
+func preview_auto_resolve(enc: Dictionary) -> Dictionary:
+	if enc.is_empty():
+		return {}
+	var ctx: Dictionary = _auto_resolve_context(enc)
+	var p_flts: Array = ctx["p_flts"] as Array
+	var h_flts: Array = ctx["h_flts"] as Array
+	var pp: float = float(ctx["pp"])
+	var hp: float = float(ctx["hp"])
+	var p_ships: int = int(ctx["p_ships"])
+	var h_ships: int = int(ctx["h_ships"])
+	var mod_notes: PackedStringArray = ctx["mod_notes"] as PackedStringArray
+
 	var ratio: float = pp / maxf(1.0, hp)
 	# roll = ratio * U(0.85, 1.15) >= 1.0  =>  U >= 1.0 / ratio
 	var win_prob: float = clampf((1.15 - (1.0 / maxf(0.01, ratio))) / 0.30, 0.0, 1.0)
@@ -2711,18 +2879,18 @@ func preview_auto_resolve(enc: Dictionary) -> Dictionary:
 	# Expected losses across favorable (roll_hi) vs unfavorable (roll_lo) bounds
 	var roll_hi: float = ratio * 1.12
 	var roll_lo: float = ratio * 0.88
-	var p_sev_best: float = clampf(0.32 / maxf(0.4, roll_hi), 0.08, 0.55) if roll_hi >= 1.0 else clampf(0.55 + 0.25 / maxf(0.2, roll_hi), 0.55, 0.95)
-	var p_sev_worst: float = clampf(0.32 / maxf(0.4, roll_lo), 0.08, 0.55) if roll_lo >= 1.0 else clampf(0.55 + 0.25 / maxf(0.2, roll_lo), 0.55, 0.95)
-	var h_sev_best: float = clampf(0.60 + 0.25 * minf(2.0, roll_hi), 0.55, 1.15) if roll_hi >= 1.0 else clampf(0.28 * roll_hi, 0.08, 0.48)
-	var h_sev_worst: float = clampf(0.60 + 0.25 * minf(2.0, roll_lo), 0.55, 1.15) if roll_lo >= 1.0 else clampf(0.28 * roll_lo, 0.08, 0.48)
+	var p_sev_best: float = _auto_resolve_player_severity(roll_hi)
+	var p_sev_worst: float = _auto_resolve_player_severity(roll_lo)
+	var h_sev_best: float = clampf(0.60 + 0.25 * minf(2.0, roll_hi), 0.55, 1.15) if roll_hi >= 1.0 else clampf(0.28 * roll_hi, 0.0, 0.48)
+	var h_sev_worst: float = clampf(0.60 + 0.25 * minf(2.0, roll_lo), 0.55, 1.15) if roll_lo >= 1.0 else clampf(0.28 * roll_lo, 0.0, 0.48)
 
 	var p_loss_lo: int = clampi(floori(_estimate_auto_losses(p_flts, minf(p_sev_best, p_sev_worst))), 0, p_ships)
 	var p_loss_hi: int = clampi(ceili(_estimate_auto_losses(p_flts, maxf(p_sev_best, p_sev_worst))), p_loss_lo, p_ships)
 	var h_loss_lo: int = clampi(floori(_estimate_auto_losses(h_flts, minf(h_sev_best, h_sev_worst))), 0, h_ships)
 	var h_loss_hi: int = clampi(ceili(_estimate_auto_losses(h_flts, maxf(h_sev_best, h_sev_worst))), h_loss_lo, h_ships)
 
-	var p_dmg_pct: int = clampi(roundi(((p_sev_best + p_sev_worst) * 0.5) * 75.0), 6, 95)
-	var h_dmg_pct: int = clampi(roundi(((h_sev_best + h_sev_worst) * 0.5) * 75.0), 6, 95)
+	var p_dmg_pct: int = clampi(roundi(((p_sev_best + p_sev_worst) * 0.5) * 75.0), 0, 95)
+	var h_dmg_pct: int = clampi(roundi(((h_sev_best + h_sev_worst) * 0.5) * 75.0), 0, 95)
 
 	var verdict: String = "CONTESTED"
 	var tone: String = "accent_secondary"
@@ -2770,41 +2938,21 @@ func auto_resolve_pending() -> Dictionary:
 		return {}
 	var enc := pending_encounter.duplicate(true)
 	pending_encounter.clear()
-	var enc_kind := str(enc.get("encounter_kind", "fleet"))
-	var pf_ids := _encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
-	var hf_ids := _encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
-	var p_flts: Array = []
-	var h_flts: Array = []
-	var pp := 0.0
-	var hp := 0.0
-	for fid in pf_ids:
-		if fleets.has(fid):
-			var pf: Dictionary = fleets[fid]
-			p_flts.append(pf)
-			pp += fleet_power(pf)
-	for fid in hf_ids:
-		if fleets.has(fid):
-			var hf: Dictionary = fleets[fid]
-			h_flts.append(hf)
-			hp += fleet_power(hf)
-	if enc_kind == "convoy_ambush":
-		if str(enc.get("convoy_side", "hostile")) == "friendly":
-			pp += 8.0
-		else:
-			hp += 8.0
-	elif enc_kind == "pirate_base":
-		hp += 92.0
-		if h_flts.is_empty():
-			hp += 20.0
+	var ctx: Dictionary = _auto_resolve_context(enc)
+	var enc_kind: String = str(ctx["enc_kind"])
+	var pf_ids: Array = ctx["pf_ids"] as Array
+	var hf_ids: Array = ctx["hf_ids"] as Array
+	var p_flts: Array = ctx["p_flts"] as Array
+	var h_flts: Array = ctx["h_flts"] as Array
+	var pp: float = float(ctx["pp"])
+	var hp: float = float(ctx["hp"])
+	var is_q_ambush: bool = bool(ctx["is_q_ambush"])
 	if (p_flts.is_empty() and enc_kind != "convoy_ambush") or (h_flts.is_empty() and enc_kind == "fleet"):
 		return {"outcome": "aborted", "summary": "Contact lost before engagement."}
-	var is_q_ambush := bool(enc.get("qship_ambush", false))
-	if is_q_ambush:
-		pp *= 1.40
 	var roll := (pp / maxf(1.0, hp)) * rng.randf_range(0.85, 1.15)
 	var won := roll >= 1.0
-	var p_sev := clampf(0.32 / maxf(0.4, roll), 0.08, 0.55) if won else clampf(0.55 + 0.25 / maxf(0.2, roll), 0.55, 0.95)
-	var h_sev := clampf(0.60 + 0.25 * minf(2.0, roll), 0.55, 1.15) if won else clampf(0.28 * roll, 0.08, 0.48)
+	var p_sev := _auto_resolve_player_severity(roll)
+	var h_sev := clampf(0.60 + 0.25 * minf(2.0, roll), 0.55, 1.15) if won else clampf(0.28 * roll, 0.0, 0.48)
 	if enc_kind == "skirmish":
 		p_sev *= 0.32
 		h_sev *= 0.32
@@ -2812,6 +2960,7 @@ func auto_resolve_pending() -> Dictionary:
 	var h_lost: Array = []
 	var p_lost_classes: Array = []
 	var h_lost_classes: Array = []
+	var h_lost_templates: Array = []
 	var p_surv := 0
 	var h_surv := 0
 	var enc_sys_name := str(enc.get("system_name", "Deep Space"))
@@ -2837,6 +2986,7 @@ func auto_resolve_pending() -> Dictionary:
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
 		h_lost.append_array(h_res["lost"] as Array)
 		h_lost_classes.append_array(h_res.get("lost_classes", []) as Array)
+		h_lost_templates.append_array(h_res.get("lost_templates", []) as Array)
 		if (hf["ships"] as Array).is_empty():
 			_handle_fleet_wiped_admiral(hf)
 			fleets.erase(str(hf["id"]))
@@ -2886,10 +3036,37 @@ func auto_resolve_pending() -> Dictionary:
 		var q_nm := str((p_flts[0] as Dictionary).get("name", "Q-Ship")) if not p_flts.is_empty() else "Q-Ship"
 		var r_nm := str((h_flts[0] as Dictionary).get("name", "Raider")) if not h_flts.is_empty() else "Raider"
 		ConvoyWarfareType.record_qship_ambush(self, str(enc["system_id"]), q_nm, r_nm, enc_hf_fac, won, float(bounty_cr))
+	# Build 414 (Packet 15): Small surrender/prize-capture chance on decisive fleet auto-resolve wins (manual play remains more rewarding).
+	var prizes_captured: int = 0
+	if won and roll >= 1.55 and enc_kind == "fleet" and not h_lost_templates.is_empty() and p_surv > 0 and rng.randf() < 0.15:
+		var recv_flt: Dictionary = {}
+		for pf_cand in p_flts:
+			var pf_c: Dictionary = pf_cand as Dictionary
+			if fleets.has(str(pf_c.get("id", ""))) and not (pf_c.get("ships", []) as Array).is_empty():
+				recv_flt = pf_c
+				break
+		if not recv_flt.is_empty():
+			var prize: Dictionary = (h_lost_templates[rng.randi_range(0, h_lost_templates.size() - 1)] as Dictionary).duplicate(true)
+			var base_nm: String = str(prize.get("name", "Captured Vessel"))
+			if not base_nm.ends_with(" [Prize]"):
+				prize["name"] = "%s [Prize]" % base_nm
+			prize["uid"] = "prize_%d_%d" % [int(floor(day_float)), rng.randi_range(1000, 9999)]
+			prize["hull_pct"] = rng.randf_range(22.0, 38.0)
+			prize["crew_pct"] = 50.0
+			prize["mag_pct"] = minf(float(prize.get("mag_pct", 30.0)), 30.0)
+			prize["cm_pct"] = minf(float(prize.get("cm_pct", 30.0)), 30.0)
+			prize["prize"] = true
+			prize["mothballed"] = false
+			(recv_flt["ships"] as Array).append(prize)
+			prizes_captured = 1
+			extra_note += " Captured enemy prize %s!" % str(prize["name"])
+			add_log("PRIZE CAPTURED: Surviving crew of %s struck their colors in %s and were secured by %s." % [
+				str(prize["name"]), enc_sys_name, str(recv_flt.get("name", "Friendly Fleet"))], "battle")
+
 	var emp: Dictionary = empires[player_faction]
 	var prev_appr := float(emp.get("approval", 60.0))
 	var hf_fac := str(enc.get("hostile_faction", ""))
-	DomesticFactionsType.on_battle_outcome(self, player_faction, won, p_lost.size(), hf_fac, 0)
+	DomesticFactionsType.on_battle_outcome(self, player_faction, won, p_lost.size(), hf_fac, prizes_captured)
 	if PLAYABLE_FACTIONS.has(hf_fac):
 		DomesticFactionsType.on_battle_outcome(self, hf_fac, not won, h_lost.size(), player_faction, 0)
 	var auto_surv_ships: Array = []
@@ -2905,7 +3082,7 @@ func auto_resolve_pending() -> Dictionary:
 		"mode": "Auto",
 		"p_lost": p_lost.size(),
 		"h_lost": h_lost.size(),
-		"prizes": 0,
+		"prizes": prizes_captured,
 		"flagship": auto_flag_name,
 	})
 	GalacticEventsType.on_battle_resolved(self, str(enc.get("system_id", "")), hf_fac, won, {
@@ -2914,14 +3091,14 @@ func auto_resolve_pending() -> Dictionary:
 		"p_lost": p_lost.size(),
 		"h_lost": h_lost.size(),
 		"hostile_power": hp,
-		"prizes": 0,
+		"prizes": prizes_captured,
 	})
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var outcome_txt := "VICTORY" if won else "DEFEAT"
 	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)." % [
 		str(enc["system_name"]), outcome_txt, p_lost.size(), h_lost.size(), extra_note, appr_delta]
 	add_log(summary, "battle")
-	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc["system_name"]), outcome_txt], "Auto-resolved: lost %d friendly, destroyed %d hostile.%s" % [p_lost.size(), h_lost.size(), extra_note], {"won": won, "p_lost": p_lost.size(), "h_lost": h_lost.size(), "prizes": 0, "system": str(enc["system_name"])})
+	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc["system_name"]), outcome_txt], "Auto-resolved: lost %d friendly, destroyed %d hostile.%s" % [p_lost.size(), h_lost.size(), extra_note], {"won": won, "p_lost": p_lost.size(), "h_lost": h_lost.size(), "prizes": prizes_captured, "system": str(enc["system_name"])})
 	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	save_to_disk()
 	return {"outcome": "won" if won else "lost", "summary": summary, "p_lost": p_lost, "h_lost": h_lost}

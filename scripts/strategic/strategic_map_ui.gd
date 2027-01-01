@@ -5410,7 +5410,7 @@ func _refresh_top_bar() -> void:
 		objectives_btn.text = "VICTORY" if vs_st == "victory" else ("Goals %d%%" % best_pct)
 		objectives_btn.modulate = Color(0.45, 1.0, 0.65) if vs_st == "victory" else Color(1.0, 0.90, 0.48)
 		objectives_btn.tooltip_text = "Campaign Victory Objectives (Click to inspect):\n• Galactic Dominion: %d%% (%d/%d systems)\n• Economic Hegemony: %d%%\n• Grand Coalition: %d%%\nActive Sieges: %d  ·  Our Systems Blockaded: %d" % [
-			roundi(float(obj["dominion_pct"]) * 100.0), int(obj["owned_systems"]), ConquestSystemType.VICTORY_DOMINION_SYSTEMS,
+			roundi(float(obj["dominion_pct"]) * 100.0), int(obj["owned_systems"]), int(obj.get("dominion_target", ConquestSystemType.dominion_systems_target(state))),
 			roundi(float(obj["hegemony_pct"]) * 100.0), roundi(float(obj["diplomatic_pct"]) * 100.0),
 			int(obj["active_sieges_ours"]), int(obj["blockaded_ours"])]
 	if fleets_toggle_btn != null:

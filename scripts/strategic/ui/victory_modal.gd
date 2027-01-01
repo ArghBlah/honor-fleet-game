@@ -236,7 +236,7 @@ func refresh() -> void:
 			bool(obj["dominion_met"]),
 			Color(1.0, 0.48, 0.42),
 			"Control %d / %d Star Systems  OR  eliminate all rival major empires (%d surviving)." % [
-				owned_sys, ConquestSystemType.VICTORY_DOMINION_SYSTEMS, surv_r]
+				owned_sys, int(obj.get("dominion_target", ConquestSystemType.dominion_systems_target(state))), surv_r]
 		)
 		_add_track_card(
 			"2. COMMERCIAL & NAVAL HEGEMONY (Economic Supremacy)",
@@ -244,7 +244,7 @@ func refresh() -> void:
 			bool(obj["hegemony_met"]),
 			Color(1.0, 0.86, 0.38),
 			"Systems: %d/%d  ·  Annual Revenue: %.0f/%.0f Cr  ·  Approval: %.0f%%/%.0f%%  ·  Shipyards: %d/%d" % [
-				owned_sys, ConquestSystemType.VICTORY_HEGEMONY_SYSTEMS,
+				owned_sys, int(obj.get("hegemony_target", ConquestSystemType.hegemony_systems_target(state))),
 				ann_g, float(obj.get("hegemony_budget_target", ConquestSystemType.hegemony_budget_target(state))),
 				appr, ConquestSystemType.VICTORY_HEGEMONY_APPROVAL,
 				owned_y, ConquestSystemType.VICTORY_HEGEMONY_SHIPYARDS]
@@ -255,7 +255,7 @@ func refresh() -> void:
 			bool(obj["diplomatic_met"]),
 			Color(0.42, 0.96, 0.72),
 			"Systems: %d/%d  ·  Approval: %.0f%%/%.0f%%  ·  Trade/NAP Pacts: %d/%d rivals  ·  Pirate Bases Left: %d" % [
-				owned_sys, ConquestSystemType.VICTORY_DIPLO_SYSTEMS,
+				owned_sys, int(obj.get("diplomatic_target", ConquestSystemType.diplomatic_systems_target(state))),
 				appr, ConquestSystemType.VICTORY_DIPLO_APPROVAL,
 				allied_r, surv_r, pb_left]
 		)

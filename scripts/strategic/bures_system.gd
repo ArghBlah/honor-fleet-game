@@ -11,6 +11,8 @@ const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
 const SHIP_TECH_FIELDS := ["propulsion", "missiles", "energy", "defenses", "sensors"]
 const MAX_LEVEL := 5
+const REPEATABLE_MAX_LEVEL := 20
+const REPEATABLE_BONUS_PER_LV := 0.02
 const MIN_RD_BUDGET_PCT := 0.0
 const MAX_RD_BUDGET_PCT := 35.0
 const BASE_MONTHLY_LAB_FLOOR := 18.0
@@ -63,7 +65,7 @@ const FIELD_DEFS := {
 	"logistics": {
 		"label": "Logistics & Industry",
 		"short": "Logistics",
-		"summary": "+8% yard speed & +6% yield/lv; Lv 1 (+Def Lv 1) unlocks Era II BB & SD; Lv 2 (+Prop Lv 3) unlocks CLACs & Strike LACs",
+		"summary": "+8% yard speed, +6% yield & +1 Command Span/lv; Lv 1 (+Def Lv 1) unlocks Era II BB & SD; Lv 2 (+Prop Lv 3) unlocks CLACs",
 	},
 }
 
@@ -120,6 +122,216 @@ const BREAKTHROUGHS := {
 }
 
 
+# Build 414 (Packet 15): Mutually exclusive Era II/III Naval Doctrine Forks unlocked at Lv 3.
+const DOCTRINE_FORKS := {
+	"missiles": {
+		"unlock_lv": 3,
+		"options": [
+			{
+				"id": "pod_saturation",
+				"label": "Podnought Saturation",
+				"short": "Pod Saturation",
+				"summary": "-1 tactical MQL (denser salvo rolls) & +6% fleet combat power",
+			},
+			{
+				"id": "mdm_precision",
+				"label": "MDM Stand-Off Precision",
+				"short": "MDM Precision",
+				"summary": "+15% missile powered endurance & +6% fleet combat power",
+			},
+		],
+	},
+	"propulsion": {
+		"unlock_lv": 3,
+		"options": [
+			{
+				"id": "clac_swarms",
+				"label": "CLAC Strike Swarms",
+				"short": "CLAC Swarms",
+				"summary": "+5% hyper-lane transit, +8% tactical accel & +4% fleet power",
+			},
+			{
+				"id": "heavy_wallers",
+				"label": "Heavy Battleline Wallers",
+				"short": "Heavy Wallers",
+				"summary": "+8% fleet combat power & +0.5 tactical point-defense rating",
+			},
+		],
+	},
+	"sensors": {
+		"unlock_lv": 3,
+		"options": [
+			{
+				"id": "ghost_rider",
+				"label": "Ghost-Rider Offensive",
+				"short": "Ghost-Rider",
+				"summary": "+20% tactical sensor range & +4% fleet combat power",
+			},
+			{
+				"id": "stealth_ecm",
+				"label": "Stealth / ECM Ambush Net",
+				"short": "Stealth ECM",
+				"summary": "+1 tactical ECM strength & +4% fleet combat power",
+			},
+		],
+	},
+}
+
+# Build 414 (Packet 15): Faction-authentic breakthrough naming (no Havenite "Grayson" or "Apollo").
+const FACTION_BREAKTHROUGH_OVERRIDES := {
+	"haven": {
+		"propulsion": {
+			1: "Bolthole High-G Inertial Compensators",
+			2: "Shannon-Class CLAC Translation Tuning",
+		},
+		"missiles": {
+			2: "Sovereign-of-Space Podnought Doctrine",
+			3: "Republic Multi-Drive Booster Array",
+			4: "Long-Range Salvo Telemetry Guidance",
+		},
+		"sensors": {
+			2: "Moriarty Recon Drone Net",
+			3: "Moriarty / FTL Gravitic Fire-Control",
+		},
+	},
+	"andermani": {
+		"propulsion": {
+			1: "Kaiserswerft High-G Inertial Compensators",
+		},
+		"missiles": {
+			2: "Imperial Wall-of-Battle Pod Doctrine",
+			4: "Kaiserliche Stand-Off MDM Guidance",
+		},
+		"sensors": {
+			2: "Aufklarer Recon Drone Array",
+			3: "Imperial FTL Gravitic Fire-Control",
+		},
+	},
+	"silesia": {
+		"propulsion": {
+			1: "Confederacy High-G Inertial Compensators",
+		},
+		"missiles": {
+			2: "Licensed Pod-Layer Salvage Doctrine",
+			4: "Extended-Range Merchant-Escort MDMs",
+		},
+		"sensors": {
+			2: "Frontier Recon Drone Mesh",
+			3: "Licensed FTL Gravitic Fire-Control",
+		},
+	},
+}
+
+
+static func breakthrough_info_for(faction_id: String, field: String, level_index: int) -> Dictionary:
+	var next_lv: int = level_index + 1
+	if level_index >= MAX_LEVEL:
+		var rep_idx: int = next_lv - MAX_LEVEL
+		var flbl: String = str((FIELD_DEFS.get(field, {}) as Dictionary).get("short", field.capitalize()))
+		return {
+			"name": "%s Iterative Refinement Mk.%d" % [flbl, rep_idx],
+			"effect": "+2%% repeatable %s mastery (Lv %d)" % [flbl.to_lower(), next_lv],
+		}
+	var bt_list: Array = BREAKTHROUGHS.get(field, [])
+	var base_info: Dictionary = bt_list[mini(level_index, bt_list.size() - 1)] if not bt_list.is_empty() else {"name": "Breakthrough Mk.%d" % next_lv, "effect": "+1 tier"}
+	var nm: String = str(base_info.get("name", "Breakthrough Mk.%d" % next_lv))
+	var fac_ov: Dictionary = FACTION_BREAKTHROUGH_OVERRIDES.get(faction_id, {}) as Dictionary
+	if fac_ov.has(field):
+		var fld_ov: Dictionary = fac_ov[field] as Dictionary
+		if fld_ov.has(level_index):
+			nm = str(fld_ov[level_index])
+	return {"name": nm, "effect": str(base_info.get("effect", "+1 tier"))}
+
+
+static func doctrine_fork_for(emp: Dictionary, field: String) -> String:
+	if emp.is_empty() or not emp.has("bures"):
+		return ""
+	var br: Dictionary = emp["bures"] as Dictionary
+	var docs: Dictionary = br.get("doctrines", {}) as Dictionary
+	return str(docs.get(field, ""))
+
+
+static func doctrine_option_info(field: String, fork_id: String) -> Dictionary:
+	if not DOCTRINE_FORKS.has(field) or fork_id == "":
+		return {}
+	var fdef: Dictionary = DOCTRINE_FORKS[field] as Dictionary
+	for opt_v in (fdef.get("options", []) as Array):
+		var opt: Dictionary = opt_v as Dictionary
+		if str(opt.get("id", "")) == fork_id:
+			return opt
+	return {}
+
+
+static func choose_doctrine_fork(state, faction_id: String, field: String, fork_id: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid empire."}
+	if not DOCTRINE_FORKS.has(field):
+		return {"ok": false, "msg": "No doctrine fork exists for this discipline."}
+	var emp: Dictionary = state.empires[faction_id]
+	var br: Dictionary = ensure_empire_bures(emp, faction_id)
+	var unlock_lv: int = int((DOCTRINE_FORKS[field] as Dictionary).get("unlock_lv", 3))
+	if field_level(emp, field) < unlock_lv:
+		return {"ok": false, "msg": "Requires %s Lv %d to adopt a naval doctrine." % [str((FIELD_DEFS[field] as Dictionary)["short"]), unlock_lv]}
+	var docs: Dictionary = br["doctrines"] as Dictionary
+	if str(docs.get(field, "")) != "":
+		return {"ok": false, "msg": "Naval doctrine for %s is already locked in." % str((FIELD_DEFS[field] as Dictionary)["short"])}
+	var opt: Dictionary = doctrine_option_info(field, fork_id)
+	if opt.is_empty():
+		return {"ok": false, "msg": "Unknown doctrine option."}
+	docs[field] = fork_id
+	if faction_id == str(state.player_faction):
+		state.add_log("BuRes DOCTRINE ADOPTED [%s]: %s — %s." % [
+			str((FIELD_DEFS[field] as Dictionary)["short"]), str(opt["label"]), str(opt["summary"])
+		], "tech")
+	return {"ok": true, "msg": "Adopted %s doctrine." % str(opt["label"]), "option": opt}
+
+
+static func _ai_pick_doctrines(state, fid: String, emp: Dictionary, br: Dictionary) -> void:
+	var docs: Dictionary = br.get("doctrines", {}) as Dictionary
+	var prefs := {
+		"manticore": {"missiles": "mdm_precision", "propulsion": "clac_swarms", "sensors": "ghost_rider"},
+		"haven": {"missiles": "pod_saturation", "propulsion": "heavy_wallers", "sensors": "stealth_ecm"},
+		"andermani": {"missiles": "pod_saturation", "propulsion": "heavy_wallers", "sensors": "ghost_rider"},
+		"silesia": {"missiles": "mdm_precision", "propulsion": "clac_swarms", "sensors": "stealth_ecm"},
+	}
+	var fpref: Dictionary = prefs.get(fid, {}) as Dictionary
+	for f_k in DOCTRINE_FORKS.keys():
+		var field: String = str(f_k)
+		if str(docs.get(field, "")) != "":
+			continue
+		var unlock_lv: int = int((DOCTRINE_FORKS[field] as Dictionary).get("unlock_lv", 3))
+		if field_level(emp, field) >= unlock_lv:
+			var pick: String = str(fpref.get(field, ""))
+			if pick == "":
+				var opts: Array = (DOCTRINE_FORKS[field] as Dictionary).get("options", []) as Array
+				if not opts.is_empty():
+					pick = str((opts[0] as Dictionary).get("id", ""))
+			if pick != "":
+				choose_doctrine_fork(state, fid, field, pick)
+
+
+static func _scaled_field_bonus(lv: int, base_per_lv: float) -> float:
+	var core_lv: int = mini(lv, MAX_LEVEL)
+	var rep_lv: int = maxi(0, lv - MAX_LEVEL)
+	return float(core_lv) * base_per_lv + float(rep_lv) * REPEATABLE_BONUS_PER_LV
+
+
+static func _doctrine_combat_bonus(emp: Dictionary) -> float:
+	var bonus: float = 0.0
+	var m_doc: String = doctrine_fork_for(emp, "missiles")
+	if m_doc == "pod_saturation" or m_doc == "mdm_precision":
+		bonus += 0.06
+	var p_doc: String = doctrine_fork_for(emp, "propulsion")
+	if p_doc == "heavy_wallers":
+		bonus += 0.08
+	elif p_doc == "clac_swarms":
+		bonus += 0.04
+	var s_doc: String = doctrine_fork_for(emp, "sensors")
+	if s_doc == "ghost_rider" or s_doc == "stealth_ecm":
+		bonus += 0.04
+	return bonus
+
+
 static func default_bures_dict(faction_id: String) -> Dictionary:
 	var doc: Dictionary = FACTION_DOCTRINE_ALLOC.get(faction_id, {})
 	var alloc := {}
@@ -140,6 +352,7 @@ static func default_bures_dict(faction_id: String) -> Dictionary:
 		"locks": locks,
 		"levels": levels,
 		"invested": invested,
+		"doctrines": {},
 		"discoveries": [],
 	}
 
@@ -159,6 +372,8 @@ static func ensure_empire_bures(emp: Dictionary, faction_id: String) -> Dictiona
 		br["levels"] = {}
 	if not br.has("invested") or typeof(br["invested"]) != TYPE_DICTIONARY:
 		br["invested"] = {}
+	if not br.has("doctrines") or typeof(br["doctrines"]) != TYPE_DICTIONARY:
+		br["doctrines"] = {}
 	if not br.has("discoveries") or typeof(br["discoveries"]) != TYPE_ARRAY:
 		br["discoveries"] = []
 	var alloc: Dictionary = br["alloc"]
@@ -172,7 +387,7 @@ static func ensure_empire_bures(emp: Dictionary, faction_id: String) -> Dictiona
 		else:
 			alloc[f] = clampf(float(alloc[f]), 0.0, 100.0)
 		locks[f] = bool(locks.get(f, false))
-		levels[f] = clampi(int(levels.get(f, 0)), 0, MAX_LEVEL)
+		levels[f] = clampi(int(levels.get(f, 0)), 0, REPEATABLE_MAX_LEVEL)
 		invested[f] = maxf(0.0, float(invested.get(f, 0.0)))
 	_normalize_alloc_dict(alloc, locks, "")
 	return br
@@ -338,11 +553,14 @@ static func effective_monthly_rp_pool(state, emp: Dictionary, faction_id: String
 
 
 static func next_level_threshold(current_level: int, cost_mult: float = 1.0) -> float:
-	return 65.0 * pow(1.65, float(maxi(0, current_level))) * maxf(1.0, cost_mult)
+	var lv: int = maxi(0, current_level)
+	if lv < MAX_LEVEL:
+		return 65.0 * pow(1.65, float(lv)) * maxf(1.0, cost_mult)
+	return 65.0 * pow(1.65, float(MAX_LEVEL)) * pow(1.22, float(lv - MAX_LEVEL)) * maxf(1.0, cost_mult)
 
 
 static func progress_band(invested_rp: float, current_level: int, alloc_pct: float = 10.0, cost_mult: float = 1.0) -> String:
-	if current_level >= MAX_LEVEL:
+	if current_level >= REPEATABLE_MAX_LEVEL:
 		return "Mastered"
 	if invested_rp <= 0.1 and alloc_pct <= 0.1:
 		return "Idle"
@@ -358,7 +576,7 @@ static func progress_band(invested_rp: float, current_level: int, alloc_pct: flo
 
 # Build 237: Lucky Early, Guaranteed On Time — 0% below 50%, ramping 4-45% at 50-99%, 100% deterministic at >= 100%.
 static func monthly_breakthrough_chance(invested_rp: float, current_level: int, cost_mult: float = 1.0) -> float:
-	if current_level >= MAX_LEVEL:
+	if current_level >= REPEATABLE_MAX_LEVEL:
 		return 0.0
 	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level, cost_mult))
 	if ratio < 0.50:
@@ -389,11 +607,15 @@ static func _update_ai_rd_policy(state, fid: String, emp: Dictionary, br: Dictio
 	var alloc: Dictionary = br["alloc"]
 	var locks: Dictionary = br["locks"]
 	var levels: Dictionary = br["levels"]
+	_ai_pick_doctrines(state, fid, emp, br)
 	for f in FIELD_ORDER:
 		locks[f] = false
 		var base_w := float(doc.get(f, 100.0 / float(FIELD_ORDER.size())))
-		if int(levels.get(f, 0)) >= MAX_LEVEL:
+		var cur_lv: int = int(levels.get(f, 0))
+		if cur_lv >= REPEATABLE_MAX_LEVEL:
 			base_w = 0.0
+		elif cur_lv >= MAX_LEVEL:
+			base_w *= 0.35
 		alloc[f] = base_w
 	if not era2_bc_unlocked(emp):
 		alloc["propulsion"] = float(alloc["propulsion"]) + 14.0
@@ -426,7 +648,7 @@ static func monthly_tick(state) -> void:
 		var discoveries: Array = br["discoveries"]
 		var active_pct := 0.0
 		for f_a in FIELD_ORDER:
-			if int(levels[f_a]) < MAX_LEVEL:
+			if int(levels[f_a]) < REPEATABLE_MAX_LEVEL:
 				active_pct += maxf(0.0, float(alloc[f_a]))
 		var m_cost := monthly_rd_cost(emp, fid)
 		var eff_cost := m_cost * (active_pct / 100.0)
@@ -459,7 +681,7 @@ static func monthly_tick(state) -> void:
 			var prop_boon := float(boons.get("res_prop_mult", 1.0))
 			for f in FIELD_ORDER:
 				var lv := int(levels[f])
-				if lv >= MAX_LEVEL:
+				if lv >= REPEATABLE_MAX_LEVEL:
 					continue
 				var pct := float(alloc[f])
 				if funded and pct > 0.01:
@@ -476,8 +698,7 @@ static func monthly_tick(state) -> void:
 					levels[f] = next_lv
 					var thresh := next_level_threshold(lv, span_mult)
 					invested[f] = maxf(0.0, (cur_inv - thresh) * 0.25)
-					var bt_list: Array = BREAKTHROUGHS.get(f, [])
-					var bt_info: Dictionary = bt_list[mini(lv, bt_list.size() - 1)] if not bt_list.is_empty() else {"name": "Breakthrough Mk.%d" % next_lv, "effect": "+1 tier"}
+					var bt_info: Dictionary = breakthrough_info_for(str(fid), f, lv)
 					var rec := {
 						"day": int(floor(state.day_float)),
 						"date": state.date_string(),
@@ -492,7 +713,8 @@ static func monthly_tick(state) -> void:
 					if fid == state.player_faction:
 						var flbl := str((FIELD_DEFS[f] as Dictionary)["short"])
 						var refit_hint := " (Dock ships at a Shipyard or Depot for quick tech refit)" if SHIP_TECH_FIELDS.has(f) else ""
-						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!%s" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"]), refit_hint], "alert")
+						var fork_hint := " [Doctrine Fork unlocked in BuRes!]" if (next_lv == 3 and DOCTRINE_FORKS.has(f) and doctrine_fork_for(emp, f) == "") else ""
+						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!%s%s" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"]), refit_hint, fork_hint], "alert")
 						state.pending_breakthrough_pause = true
 						state.queue_stinger("tech_breakthrough")
 		# Passive Sensors & Comms sweep can uncover hidden Pirate Bases near owned systems/fleets
@@ -554,7 +776,7 @@ static func field_level(emp: Dictionary, field: String) -> int:
 		return 0
 	var br: Dictionary = emp["bures"]
 	var levels: Dictionary = br.get("levels", {})
-	return clampi(int(levels.get(field, 0)), 0, MAX_LEVEL)
+	return clampi(int(levels.get(field, 0)), 0, REPEATABLE_MAX_LEVEL)
 
 
 static func era2_bc_unlocked(emp: Dictionary) -> bool:
@@ -625,41 +847,40 @@ static func hull_unlock_status(emp: Dictionary, spec: Dictionary) -> Dictionary:
 
 
 static func transit_speed_mult(emp: Dictionary) -> float:
-	return 1.0 + 0.04 * float(field_level(emp, "propulsion"))
+	var doc_spd: float = 0.05 if doctrine_fork_for(emp, "propulsion") == "clac_swarms" else 0.0
+	return 1.0 + _scaled_field_bonus(field_level(emp, "propulsion"), 0.04) + doc_spd
 
 
 static func fleet_combat_mult(emp: Dictionary) -> float:
 	var m := field_level(emp, "missiles")
 	var e := field_level(emp, "energy")
 	var d := field_level(emp, "defenses")
-	return 1.0 + 0.05 * float(m) + 0.04 * float(e) + 0.05 * float(d)
+	return 1.0 + _scaled_field_bonus(m, 0.05) + _scaled_field_bonus(e, 0.04) + _scaled_field_bonus(d, 0.05) + _doctrine_combat_bonus(emp)
 
 
 static func yard_speed_mult(emp: Dictionary) -> float:
-	return 1.0 + 0.08 * float(field_level(emp, "logistics"))
+	return 1.0 + _scaled_field_bonus(field_level(emp, "logistics"), 0.08)
 
 
 static func logistics_yield_mult(emp: Dictionary) -> float:
-	return 1.0 + 0.06 * float(field_level(emp, "logistics"))
+	return 1.0 + _scaled_field_bonus(field_level(emp, "logistics"), 0.06)
 
 
 static func gravitic_pulse_unlocked(emp: Dictionary) -> bool:
 	return field_level(emp, "sensors") >= 2
 
 
-static func tactical_mods(emp: Dictionary) -> Dictionary:
-	var prop_lv := field_level(emp, "propulsion")
-	var msl_lv := field_level(emp, "missiles")
-	var eng_lv := field_level(emp, "energy")
-	var def_lv := field_level(emp, "defenses")
-	var sen_lv := field_level(emp, "sensors")
-	var accel_bonus := 1.0 + (0.05 if prop_lv >= 2 else 0.0) + (0.05 if prop_lv >= 4 else 0.0)
-	var mql_mod := -1 if msl_lv >= 3 else 0
-	var endurance_mult := 1.10 if msl_lv >= 5 else 1.0
+static func _build_tactical_mods(emp: Dictionary, prop_lv: int, msl_lv: int, eng_lv: int, def_lv: int, sen_lv: int) -> Dictionary:
+	var m_doc: String = doctrine_fork_for(emp, "missiles")
+	var p_doc: String = doctrine_fork_for(emp, "propulsion")
+	var s_doc: String = doctrine_fork_for(emp, "sensors")
+	var accel_bonus := 1.0 + (0.05 if prop_lv >= 2 else 0.0) + (0.05 if prop_lv >= 4 else 0.0) + (0.08 if p_doc == "clac_swarms" else 0.0) + float(maxi(0, prop_lv - MAX_LEVEL)) * 0.02
+	var mql_mod := (-1 if msl_lv >= 3 else 0) + (-1 if m_doc == "pod_saturation" else 0)
+	var endurance_mult := (1.10 if msl_lv >= 5 else 1.0) + (0.15 if m_doc == "mdm_precision" else 0.0) + float(maxi(0, msl_lv - MAX_LEVEL)) * 0.02
 	var beam_bonus := (1 if eng_lv >= 2 else 0) + (1 if eng_lv >= 4 else 0)
-	var ecm_mod := 1 if def_lv >= 2 else 0
-	var pd_mod := 0.5 if def_lv >= 4 else 0.0
-	var sensor_mult := 1.0 + 0.10 * float(sen_lv)
+	var ecm_mod := (1 if def_lv >= 2 else 0) + (1 if s_doc == "stealth_ecm" else 0)
+	var pd_mod := (0.5 if def_lv >= 4 else 0.0) + (0.5 if p_doc == "heavy_wallers" else 0.0)
+	var sensor_mult := 1.0 + _scaled_field_bonus(sen_lv, 0.10) + (0.20 if s_doc == "ghost_rider" else 0.0)
 	return {
 		"accel_mult": accel_bonus,
 		"mql_mod": mql_mod,
@@ -668,11 +889,25 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"ecm_mod": ecm_mod,
 		"pd_mod": pd_mod,
 		"sensor_mult": sensor_mult,
-		"apollo": apollo_unlocked(emp),
+		"apollo": sen_lv >= 4 and msl_lv >= 3,
 		"clac": clac_unlocked(emp),
-		"gravitic_pulse": gravitic_pulse_unlocked(emp),
+		"gravitic_pulse": sen_lv >= 2,
 		"bow_wall": def_lv >= 1,
+		"doctrine_missiles": m_doc,
+		"doctrine_propulsion": p_doc,
+		"doctrine_sensors": s_doc,
 	}
+
+
+static func tactical_mods(emp: Dictionary) -> Dictionary:
+	return _build_tactical_mods(
+		emp,
+		field_level(emp, "propulsion"),
+		field_level(emp, "missiles"),
+		field_level(emp, "energy"),
+		field_level(emp, "defenses"),
+		field_level(emp, "sensors")
+	)
 
 
 # Build 353: Per-ship BuRes tech snapshot & refit tracking (ships adopt new breakthroughs via quick Shipyard/Depot refit).
@@ -692,7 +927,7 @@ static func ensure_ship_tech_levels(ship: Dictionary, emp: Dictionary) -> Dictio
 		if not tl.has(f):
 			tl[f] = field_level(emp, f)
 		else:
-			tl[f] = clampi(int(tl[f]), 0, MAX_LEVEL)
+			tl[f] = clampi(int(tl[f]), 0, REPEATABLE_MAX_LEVEL)
 	return tl
 
 
@@ -700,7 +935,7 @@ static func ship_field_level(ship: Dictionary, emp: Dictionary, field: String) -
 	if ship.has("tech_levels") and typeof(ship["tech_levels"]) == TYPE_DICTIONARY:
 		var tl: Dictionary = ship["tech_levels"]
 		if tl.has(field):
-			return clampi(int(tl[field]), 0, MAX_LEVEL)
+			return clampi(int(tl[field]), 0, REPEATABLE_MAX_LEVEL)
 	return field_level(emp, field)
 
 
@@ -734,11 +969,12 @@ static func ship_combat_mult(ship: Dictionary, emp: Dictionary) -> float:
 	var m := ship_field_level(ship, emp, "missiles")
 	var e := ship_field_level(ship, emp, "energy")
 	var d := ship_field_level(ship, emp, "defenses")
-	return 1.0 + 0.05 * float(m) + 0.04 * float(e) + 0.05 * float(d)
+	return 1.0 + _scaled_field_bonus(m, 0.05) + _scaled_field_bonus(e, 0.04) + _scaled_field_bonus(d, 0.05) + _doctrine_combat_bonus(emp)
 
 
 static func ship_transit_speed_mult(ship: Dictionary, emp: Dictionary) -> float:
-	return 1.0 + 0.04 * float(ship_field_level(ship, emp, "propulsion"))
+	var doc_spd: float = 0.05 if doctrine_fork_for(emp, "propulsion") == "clac_swarms" else 0.0
+	return 1.0 + _scaled_field_bonus(ship_field_level(ship, emp, "propulsion"), 0.04) + doc_spd
 
 
 static func fleet_transit_speed_mult(flt: Dictionary, emp: Dictionary) -> float:
@@ -755,31 +991,14 @@ static func fleet_transit_speed_mult(flt: Dictionary, emp: Dictionary) -> float:
 
 
 static func tactical_mods_for_ship(ship: Dictionary, emp: Dictionary) -> Dictionary:
-	var prop_lv := ship_field_level(ship, emp, "propulsion")
-	var msl_lv := ship_field_level(ship, emp, "missiles")
-	var eng_lv := ship_field_level(ship, emp, "energy")
-	var def_lv := ship_field_level(ship, emp, "defenses")
-	var sen_lv := ship_field_level(ship, emp, "sensors")
-	var accel_bonus := 1.0 + (0.05 if prop_lv >= 2 else 0.0) + (0.05 if prop_lv >= 4 else 0.0)
-	var mql_mod := -1 if msl_lv >= 3 else 0
-	var endurance_mult := 1.10 if msl_lv >= 5 else 1.0
-	var beam_bonus := (1 if eng_lv >= 2 else 0) + (1 if eng_lv >= 4 else 0)
-	var ecm_mod := 1 if def_lv >= 2 else 0
-	var pd_mod := 0.5 if def_lv >= 4 else 0.0
-	var sensor_mult := 1.0 + 0.10 * float(sen_lv)
-	return {
-		"accel_mult": accel_bonus,
-		"mql_mod": mql_mod,
-		"endurance_mult": endurance_mult,
-		"beam_bonus": beam_bonus,
-		"ecm_mod": ecm_mod,
-		"pd_mod": pd_mod,
-		"sensor_mult": sensor_mult,
-		"apollo": sen_lv >= 4 and msl_lv >= 3,
-		"clac": clac_unlocked(emp),
-		"gravitic_pulse": sen_lv >= 2,
-		"bow_wall": def_lv >= 1,
-	}
+	return _build_tactical_mods(
+		emp,
+		ship_field_level(ship, emp, "propulsion"),
+		ship_field_level(ship, emp, "missiles"),
+		ship_field_level(ship, emp, "energy"),
+		ship_field_level(ship, emp, "defenses"),
+		ship_field_level(ship, emp, "sensors")
+	)
 
 
 # Build 340: Silesian Confederacy signature lever — License Foreign Tech (convert treasury into immediate RP)
@@ -801,8 +1020,8 @@ static func purchase_tech_license(state, faction_id: String, field: String) -> D
 	var emp: Dictionary = state.empires[faction_id]
 	var br: Dictionary = ensure_empire_bures(emp, faction_id)
 	var levels: Dictionary = br["levels"]
-	if int(levels.get(field, 0)) >= MAX_LEVEL:
-		return {"ok": false, "msg": "%s is already mastered (Lv %d)." % [str((FIELD_DEFS[field] as Dictionary)["short"]), MAX_LEVEL]}
+	if int(levels.get(field, 0)) >= REPEATABLE_MAX_LEVEL:
+		return {"ok": false, "msg": "%s is already mastered (Lv %d)." % [str((FIELD_DEFS[field] as Dictionary)["short"]), REPEATABLE_MAX_LEVEL]}
 	var rem: float = tech_license_cooldown_remaining(state, faction_id)
 	if rem > 0.01:
 		return {"ok": false, "msg": "Tech licensing on cooldown (%d days remaining)." % ceili(rem)}
