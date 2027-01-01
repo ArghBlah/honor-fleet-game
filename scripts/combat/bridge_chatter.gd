@@ -182,6 +182,7 @@ func emit_event(event_id: String, ship: Dictionary, game_time: float, context: D
 	var dur := float(CALLOUT_DURATION.get(severity, 2.6))
 	var wpos := Vector2(context.get("world_pos", ship.get("pos", Vector2.ZERO)))
 
+	var fac_key := str(ctx_in.get("faction", "manticore")).strip_edges().to_lower()
 	var entry: Dictionary = {
 		"id": _next_id,
 		"time": now_t,
@@ -190,6 +191,8 @@ func emit_event(event_id: String, ship: Dictionary, game_time: float, context: D
 		"station": station,
 		"speaker": speaker,
 		"personality": personality,
+		"faction": fac_key,
+		"variant": variant_idx,
 		"event_id": event_id,
 		"voice_cue_id": voice_cue_id,
 		"voice_path": voice_path,

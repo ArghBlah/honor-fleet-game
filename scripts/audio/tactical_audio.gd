@@ -482,6 +482,10 @@ func setup() -> void:
 				var synth_w: AudioStreamWAV = synth_clip(kind_s)
 				streams[kind_s] = synth_w
 				variant_streams[kind_s] = [synth_w]
+		var cap_exp_vars: Array = _load_sfx_variants("ship_explode_capital")
+		if not cap_exp_vars.is_empty():
+			variant_streams["ship_explode_capital"] = cap_exp_vars
+			streams["ship_explode_capital"] = cap_exp_vars[0]
 	if players.is_empty():
 		voice_priority.resize(VOICE_POOL_SIZE)
 		voice_started_ms.resize(VOICE_POOL_SIZE)
@@ -588,6 +592,14 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 		elif tier == "active" and _last_chatter_tier == "calm":
 			_chatter_timer = minf(_chatter_timer, 1.4)
 		_last_chatter_tier = tier
+	# Packet 18 (Build 417): Generic timer CIC chatter is demoted to a subtle -18 dB background bridge murmur
+	# and yields whenever an event-matched neural VHF officer voice is actively transmitting.
+	var voice_active: bool = _radio_voice_player != null and is_instance_valid(_radio_voice_player) and _radio_voice_player.playing
+	if voice_active:
+		if chatter_bg_player.playing:
+			chatter_bg_player.stop()
+		_chatter_timer = maxf(_chatter_timer, 1.2)
+		return
 	_chatter_timer -= delta
 	if _chatter_timer > 0.0 or chatter_bg_player.playing:
 		return
@@ -600,27 +612,27 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 		pick_idx = (pick_idx + 1 + rng.randi_range(0, pool.size() - 2)) % pool.size()
 	_last_chatter_idx[tier] = pick_idx
 	chatter_bg_player.stream = pool[pick_idx] as AudioStream
-	var gain_t: float = 0.16
-	var wait_lo: float = 10.0
-	var wait_hi: float = 18.0
+	var gain_t: float = 0.020
+	var wait_lo: float = 14.0
+	var wait_hi: float = 24.0
 	match tier:
 		"friendly_hit":
-			gain_t = 0.30
-			wait_lo = 0.9
-			wait_hi = 2.0
+			gain_t = 0.038
+			wait_lo = 3.5
+			wait_hi = 6.5
 		"enemy_hit":
-			gain_t = 0.25
-			wait_lo = 1.6
-			wait_hi = 3.2
+			gain_t = 0.032
+			wait_lo = 4.5
+			wait_hi = 8.0
 		"active":
-			gain_t = 0.21
-			wait_lo = 3.2
-			wait_hi = 6.0
+			gain_t = 0.026
+			wait_lo = 6.5
+			wait_hi = 11.5
 		_:
-			gain_t = 0.16
-			wait_lo = 10.0
-			wait_hi = 18.0
-	chatter_bg_player.volume_db = linear_to_db(clampf(gain_t * _eff_chatter(), 0.005, 0.50))
+			gain_t = 0.020
+			wait_lo = 14.0
+			wait_hi = 24.0
+	chatter_bg_player.volume_db = linear_to_db(clampf(gain_t * _eff_chatter(), 0.002, 0.08))
 	chatter_bg_player.pitch_scale = rng.randf_range(0.98, 1.02)
 	chatter_bg_player.play()
 	_chatter_timer = rng.randf_range(wait_lo, wait_hi)
@@ -781,7 +793,7 @@ func sync_volumes_from_settings() -> void:
 		if eff_chat <= 0.005:
 			chatter_bg_player.stop()
 		else:
-			chatter_bg_player.volume_db = linear_to_db(clampf(0.22 * eff_chat, 0.005, 0.50))
+			chatter_bg_player.volume_db = linear_to_db(clampf(0.028 * eff_chat, 0.002, 0.08))
 
 
 func set_master_volume(v: float) -> void:
@@ -1065,6 +1077,9 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 	var target_bus: StringName = StringName(BUS_SFX_FAR) if (use_spatial and (offscreen or near_edge) and is_combat_bus) else StringName(base_bus_s)
 	var tight_pitch := kind == "sensor_ping" or kind == "ui_commit" or kind == "ui_click" or kind == "qship_unmask" or kind == "comms_chirp" or kind == "comms_order" or kind == "comms_combat" or kind == "comms_warning" or kind == "comms_critical"
 	var pitch_spread := 0.015 if tight_pitch else 0.075
+	var stream_kind: String = kind
+	if kind == "ship_explode" and tons >= 450000.0 and variant_streams.has("ship_explode_capital"):
+		stream_kind = "ship_explode_capital"
 	var raw_pitch: float = pitch_override if pitch_override > 0.0 else 1.0
 	var chosen_pitch: float = clampf(raw_pitch * ton_pitch_mult * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.68, 1.35)
 	if use_spatial:
@@ -1079,7 +1094,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		sp_player.bus = target_bus
 		sp_player.position = screen_pos
 		sp_player.max_distance = maxf(2400.0, view_sz.x * 2.4)
-		sp_player.stream = _pick_stream_for(kind)
+		sp_player.stream = _pick_stream_for(stream_kind)
 		if was_playing and s_idx < _spatial_steal_t.size():
 			_spatial_steal_t[s_idx] = 0.001
 			_spatial_target_gain[s_idx] = final_gain
@@ -1101,7 +1116,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		if voice_idx < voice_started_ms.size():
 			voice_started_ms[voice_idx] = now_ms
 		player.bus = target_bus
-		player.stream = _pick_stream_for(kind)
+		player.stream = _pick_stream_for(stream_kind)
 		player.volume_db = linear_to_db(final_gain)
 		player.pitch_scale = chosen_pitch
 		player.play()
@@ -1117,8 +1132,45 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		_explosion_duck = maxf(_explosion_duck, 0.45)
 
 
-# Voice-ready chatter playback hook: plays a real voice clip from res://audio/voices/ if present,
-# otherwise routes to severity/station-distinct procedural military CIC radio cues.
+func _resolve_cached_voice_stream(entry: Dictionary) -> AudioStream:
+	var candidates: Array[String] = []
+	var vpath: String = str(entry.get("voice_path", ""))
+	if vpath.begins_with("res://audio/voices/") and not vpath.contains(".."):
+		candidates.append(vpath)
+		if vpath.ends_with(".ogg"):
+			candidates.append(vpath.trim_suffix(".ogg") + ".wav")
+	var ev_id: String = str(entry.get("event_id", "")).strip_edges().to_lower()
+	var fac: String = str(entry.get("faction", "manticore")).strip_edges().to_lower()
+	var var_i: int = clampi(int(entry.get("variant", 1)), 1, 2)
+	var alt_i: int = 2 if var_i == 1 else 1
+	if ev_id != "" and not ev_id.contains("..") and not ev_id.contains("/"):
+		if fac != "" and fac != "manticore" and not fac.contains("..") and not fac.contains("/"):
+			candidates.append("res://audio/voices/chatter/%s/%s/%02d.wav" % [ev_id, fac, var_i])
+			candidates.append("res://audio/voices/chatter/%s/%s/01.wav" % [ev_id, fac])
+		candidates.append("res://audio/voices/chatter/%s/default/%02d.wav" % [ev_id, var_i])
+		candidates.append("res://audio/voices/chatter/%s/default/%02d.wav" % [ev_id, alt_i])
+	for cand in candidates:
+		if _voice_cache.has(cand):
+			var cached: Variant = _voice_cache[cand]
+			if cached is AudioStream:
+				return cached as AudioStream
+			continue
+		var loaded: AudioStream = null
+		if cand.ends_with(".wav"):
+			loaded = _load_wav_direct(cand)
+		elif ResourceLoader.exists(cand):
+			var res: Variant = ResourceLoader.load(cand)
+			if res is AudioStream:
+				loaded = res as AudioStream
+		_voice_cache[cand] = loaded
+		if loaded != null:
+			return loaded
+	return null
+
+
+# Packet 18 (Build 417): Event-matched neural VHF radio voice playback with faction/default fallback.
+# Plays the matching res://audio/voices/chatter/<event_id>/ WAV directly via _load_wav_direct() so
+# spoken officer audio aligns 1:1 with RadioSubtitleBanner; falls back to procedural CIC cues if absent.
 func play_chatter(entry: Dictionary) -> void:
 	var eff_chat: float = _eff_chatter()
 	if not enabled or eff_chat <= 0.005 or players.is_empty():
@@ -1128,49 +1180,25 @@ func play_chatter(entry: Dictionary) -> void:
 	if g != null and bool(g.replay_mode):
 		return
 	var sev := str(entry.get("severity", "order"))
-	var vpath := str(entry.get("voice_path", ""))
-	var chosen_vpath := ""
-	if vpath.begins_with("res://audio/voices/") and not vpath.contains(".."):
-		if _voice_cache.has(vpath):
-			chosen_vpath = vpath
-		elif ResourceLoader.exists(vpath):
-			chosen_vpath = vpath
-		elif vpath.ends_with(".ogg"):
-			var wav_path := vpath.trim_suffix(".ogg") + ".wav"
-			if _voice_cache.has(wav_path) or ResourceLoader.exists(wav_path):
-				chosen_vpath = wav_path
-			else:
-				_voice_cache[vpath] = null
-		else:
-			_voice_cache[vpath] = null
-	if chosen_vpath != "":
-		var vstream: Variant = _voice_cache.get(chosen_vpath, null)
-		if not _voice_cache.has(chosen_vpath):
-			var load_st: int = ResourceLoader.load_threaded_get_status(chosen_vpath)
-			if load_st == ResourceLoader.THREAD_LOAD_LOADED:
-				vstream = ResourceLoader.load_threaded_get(chosen_vpath)
-				_voice_cache[chosen_vpath] = vstream if vstream is AudioStream else null
-			elif load_st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-				vstream = null
-			else:
-				ResourceLoader.load_threaded_request(chosen_vpath)
-				vstream = null
-		if vstream is AudioStream:
-			var vprio := 3 if sev == "critical" else (2 if sev == "warning" else 1)
-			var vidx := _pick_voice_index(vprio)
-			if vidx >= 0:
-				var p: AudioStreamPlayer = players[vidx]
-				if vidx < voice_priority.size():
-					voice_priority[vidx] = vprio
-				if vidx < voice_started_ms.size():
-					voice_started_ms[vidx] = Time.get_ticks_msec()
-				p.bus = StringName(BUS_RADIO)
-				p.stream = vstream
-				p.volume_db = linear_to_db(clampf(0.75 * eff_chat, 0.01, 0.96))
-				p.pitch_scale = 1.0
-				p.play()
-				_radio_voice_player = p
-				return
+	var vstream: AudioStream = _resolve_cached_voice_stream(entry)
+	if vstream != null:
+		var vprio := 3 if sev == "critical" else (2 if sev == "warning" else 1)
+		var vidx := _pick_voice_index(vprio)
+		if vidx >= 0:
+			if chatter_bg_player != null and chatter_bg_player.playing:
+				chatter_bg_player.stop()
+			var p: AudioStreamPlayer = players[vidx]
+			if vidx < voice_priority.size():
+				voice_priority[vidx] = vprio
+			if vidx < voice_started_ms.size():
+				voice_started_ms[vidx] = Time.get_ticks_msec()
+			p.bus = StringName(BUS_RADIO)
+			p.stream = vstream
+			p.volume_db = linear_to_db(clampf(0.76 * eff_chat, 0.01, 0.96))
+			p.pitch_scale = rng.randf_range(0.985, 1.015)
+			p.play()
+			_radio_voice_player = p
+			return
 	var cue_kind := "comms_order"
 	var mult := 0.90
 	match sev:

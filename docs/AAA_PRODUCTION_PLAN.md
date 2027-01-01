@@ -413,8 +413,8 @@
 
 ---
 
-### [ ] Packet 18 — Neural-TTS Event-Matched Radio Voices & Layered Foley/AI Combat SFX
-- **Target Build:** `Build 411` · **Owner:** `[Gemini]` · **Effort:** `M`
+### [x] Done (Build 417) — Packet 18 — Neural-TTS Event-Matched Radio Voices & Layered Foley/AI Combat SFX
+- **Target Build:** `Build 411` (Shipped: `Build 417`) · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Replace robotic macOS `say` random chatter and the remaining 24 GDScript synth cues with emotionally directed, event-matched VHF voices and organic-transient studio SFX.
 - **Exact Tasks & Files/Line Anchors:**
   1. **Event-Matched Neural VHF Radio (`tools/generate_cic_chatter.py`, `scripts/combat/bridge_chatter.gd`, `scripts/audio/tactical_audio.gd`):**
