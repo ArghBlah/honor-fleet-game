@@ -274,8 +274,24 @@ func _ai_plan(ai: Dictionary) -> void:
 		ai["ai_withdraw"] = true
 		g._log("[color=#ff9070]%s breaks off under heavy damage to preserve its hull.[/color]" % g._shown_name(ai))
 	if bool(ai.get("ai_withdraw", false)):
-		# Badly hurt: turn away at full thrust; keep countermissiles for self-defence, fire no salvos.
-		ai["plan_facing"] = (Vector2(ai["pos"]) - believed).angle()
+		# Badly hurt: duck behind a nearby solid LOS occluder if available, otherwise turn away at full thrust.
+		var retreat_hdg: float = (Vector2(ai["pos"]) - believed).angle()
+		if g.terrain_ops != null and not g.terrain_ops.get_occluders().is_empty():
+			var best_cover_d: float = 85.0
+			for occ in g.terrain_ops.get_occluders():
+				var oc_p: Vector2 = Vector2(occ["pos"])
+				var oc_r: float = float(occ["radius"])
+				var d_oc: float = Vector2(ai["pos"]).distance_to(oc_p)
+				if d_oc < best_cover_d:
+					var away_from_foe: Vector2 = (oc_p - believed).normalized()
+					var shelter_pt: Vector2 = oc_p + away_from_foe * (oc_r + 8.0)
+					if Vector2(ai["pos"]).distance_to(shelter_pt) > 5.0:
+						best_cover_d = d_oc
+						retreat_hdg = (shelter_pt - Vector2(ai["pos"])).angle()
+		if g.terrain_ops != null:
+			var av_ret: Dictionary = g.terrain_ops.avoid_occluders_heading(Vector2(ai["pos"]), Vector2(ai.get("vel", Vector2.ZERO)), retreat_hdg, 24.0)
+			retreat_hdg = float(av_ret.get("heading", retreat_hdg))
+		ai["plan_facing"] = retreat_hdg
 		ai["plan_thrust"] = 1.0
 		return
 	ai["ai_bs_count"] = 0
@@ -283,8 +299,23 @@ func _ai_plan(ai: Dictionary) -> void:
 		# Escorts are steered every tick by _ai_steer; everyone else closes to doctrinal hold range.
 		var doc_hold_range: float = float(g.AI_HOLD_RANGE) * float(doc.get("hold_mult", 1.0))
 		var bow_ang: float = (believed - Vector2(ai["pos"])).angle()
+		# Build 411 (Packet 12): Anchor near friendly (hostile-owned) Orbital Forts when holding at range.
+		var fort_anchor_hdg: float = bow_ang
+		var anchored_fort := false
+		if g.scenario_rt != null and range_to_target > doc_hold_range * 0.85:
+			for t_item in g.scenario_rt.terrain:
+				var td: Dictionary = t_item
+				if str(td.get("kind", "")) == "station" and str(td.get("infra_kind", "")) == "fort" and str(td.get("owner_side", "")) == "hostile" and not bool(td.get("fouled", false)) and not bool(td.get("suppressed", false)):
+					var fp: Vector2 = Vector2(td["pos"])
+					var d_f: float = Vector2(ai["pos"]).distance_to(fp)
+					if d_f > 22.0 and d_f <= 95.0:
+						fort_anchor_hdg = (fp - Vector2(ai["pos"])).angle()
+						anchored_fort = true
+						break
 		if range_to_target <= 18.0 or (int(ai["magazine"]) <= 0 and range_to_target <= 40.0):
 			# Build 343: Close-range or out-of-ammo slashing broadside pass (protects unshielded throat).
+			if bool(ai.get("bow_wall_capable", false)):
+				ai["bow_wall"] = false
 			var p_left: int = DamageResolverType.sidewall_boxes_left(ai, "port")
 			var s_left: int = DamageResolverType.sidewall_boxes_left(ai, "starboard")
 			var cur_rel_ai: float = wrapf(bow_ang - float(ai["facing"]), -PI, PI)
@@ -296,7 +327,11 @@ func _ai_plan(ai: Dictionary) -> void:
 			elif (side_sign > 0.0 and s_left <= 1 and p_left > s_left) or (side_sign < 0.0 and p_left <= 1 and s_left > p_left):
 				side_sign = -side_sign
 			var slash_deg: float = 72.0 if range_to_target <= 10.0 else 48.0
-			ai["plan_facing"] = wrapf(bow_ang + deg_to_rad(slash_deg * side_sign), -PI, PI)
+			var slash_hdg: float = wrapf(bow_ang + deg_to_rad(slash_deg * side_sign), -PI, PI)
+			if g.terrain_ops != null:
+				var av_sl: Dictionary = g.terrain_ops.avoid_occluders_heading(Vector2(ai["pos"]), Vector2(ai.get("vel", Vector2.ZERO)), slash_hdg, 20.0)
+				slash_hdg = float(av_sl.get("heading", slash_hdg))
+			ai["plan_facing"] = slash_hdg
 			ai["coast"] = false
 			if range_to_target <= 10.0:
 				var tgt_spd: float = Vector2(target.get("vel", Vector2.ZERO)).length()
@@ -304,14 +339,38 @@ func _ai_plan(ai: Dictionary) -> void:
 			else:
 				ai["plan_thrust"] = 0.75
 		else:
-			ai["plan_facing"] = bow_ang
-			ai["plan_thrust"] = 1.0 if range_to_target > doc_hold_range else float(doc.get("hold_thrust", g.AI_HOLD_THRUST))
+			var desired_hdg: float = fort_anchor_hdg if anchored_fort else bow_ang
+			# Build 411 (Packet 12): Use Bow Wall on bow-on approach; skirt dense asteroid belts & solid occluders.
+			if bool(ai.get("bow_wall_capable", false)):
+				ai["bow_wall"] = range_to_target > 22.0
+			if g.scenario_rt != null and not g.scenario_rt.terrain.is_empty():
+				var probe_pt: Vector2 = Vector2(ai["pos"]) + Vector2.RIGHT.rotated(desired_hdg) * 26.0
+				for ti_b in g.scenario_rt.terrain:
+					var tdb: Dictionary = ti_b
+					if str(tdb.get("kind", "")) == "asteroid" and str(tdb.get("density", "standard")) == "dense":
+						var bp: Vector2 = Vector2(tdb["pos"])
+						var br: float = float(tdb.get("radius", 18.0))
+						if probe_pt.distance_to(bp) < br * 0.95:
+							var side_b: float = 1.0 if (bp - Vector2(ai["pos"])).cross(Vector2.RIGHT.rotated(desired_hdg)) >= 0.0 else -1.0
+							desired_hdg = wrapf(desired_hdg + deg_to_rad(38.0 * side_b), -PI, PI)
+							break
+			if g.terrain_ops != null:
+				var av_des: Dictionary = g.terrain_ops.avoid_occluders_heading(Vector2(ai["pos"]), Vector2(ai.get("vel", Vector2.ZERO)), desired_hdg, 26.0)
+				desired_hdg = float(av_des.get("heading", desired_hdg))
+			ai["plan_facing"] = desired_hdg
+			ai["plan_thrust"] = 1.0 if (range_to_target > doc_hold_range or anchored_fort) else float(doc.get("hold_thrust", g.AI_HOLD_THRUST))
 			# Build 83: close enough to shoot, the captain turns broadside and coasts (as the player's Broadside does).
 			var setup := _ai_broadside_setup(ai, target, range_to_target)
-			if bool(setup["active"]):
-				ai["plan_facing"] = float(setup["heading"])
+			if bool(setup["active"]) and not anchored_fort:
+				var bs_hdg: float = float(setup["heading"])
+				if g.terrain_ops != null:
+					var av_bs: Dictionary = g.terrain_ops.avoid_occluders_heading(Vector2(ai["pos"]), Vector2(ai.get("vel", Vector2.ZERO)), bs_hdg, 20.0)
+					bs_hdg = float(av_bs.get("heading", bs_hdg))
+				ai["plan_facing"] = bs_hdg
 				ai["coast"] = true
 				ai["ai_bs_count"] = int(setup["count"])
+				if bool(ai.get("bow_wall_capable", false)):
+					ai["bow_wall"] = false
 				_note_broadside(ai, target, setup)
 	elif not g._formation_of(ai).is_empty():
 		# A formation member follows its anchor's heading; it knows how many tubes the turn should give it.

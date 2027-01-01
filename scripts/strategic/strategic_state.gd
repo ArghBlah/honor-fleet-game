@@ -3190,6 +3190,28 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		sys_mf["minefields"] = rem_mfs.duplicate(true)
 		if not rem_mfs.is_empty():
 			special_note += " %d active minefield%s remain in %s." % [rem_mfs.size(), "" if rem_mfs.size() == 1 else "s", str(sys_mf["name"])]
+	# Build 411 (Packet 12): Persist suppressed/destroyed or captured Orbital Forts to 4X system defense tier.
+	if systems.has(sid_mf) and result.has("fort_outcomes"):
+		var sys_ft: Dictionary = systems[sid_mf]
+		var fort_outs: Array = result.get("fort_outcomes", []) as Array
+		var cur_ftier: int = int(sys_ft.get("fort_tier", 0))
+		for fo_raw in fort_outs:
+			if typeof(fo_raw) != TYPE_DICTIONARY:
+				continue
+			var fo: Dictionary = fo_raw as Dictionary
+			var fname_o: String = str(fo.get("name", "Orbital Fort"))
+			if bool(fo.get("captured", false)):
+				if cur_ftier > 0:
+					cur_ftier = maxi(0, cur_ftier - 1)
+					sys_ft["fort_tier"] = cur_ftier
+				special_note += " %s boarded & captured in %s!" % [fname_o, str(sys_ft["name"])]
+				add_log("ORBITAL FORT CAPTURED: Marines seized %s in %s!" % [fname_o, str(sys_ft["name"])], "combat")
+			elif bool(fo.get("suppressed", false)):
+				if cur_ftier > 0:
+					cur_ftier = maxi(0, cur_ftier - 1)
+					sys_ft["fort_tier"] = cur_ftier
+				special_note += " %s suppressed in %s (Fort Tier -> T%d)." % [fname_o, str(sys_ft["name"]), cur_ftier]
+				add_log("ORBITAL FORT SUPPRESSED: %s knocked offline in %s (Fort Tier -> T%d)." % [fname_o, str(sys_ft["name"]), cur_ftier], "combat")
 	var emp: Dictionary = empires[player_faction]
 	var prev_appr := float(emp.get("approval", 60.0))
 	var hf_fac2 := str(enc_d.get("hostile_faction", ""))

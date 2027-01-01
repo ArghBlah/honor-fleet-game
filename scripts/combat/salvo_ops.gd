@@ -405,6 +405,7 @@ func _step_missiles(dt: float) -> void:
 				float(sm.get("activation_time", g.game_time)), float(sm.get("powered_seconds_remaining", 0.0)),
 				bool(sm.get("powered", true)), bool(sm.get("drive_exhausted", false)))
 		_parallel_kernels.run_salvos(n_step)
+	var has_terrain_occ: bool = (g.terrain_ops != null and not g.terrain_ops.get_occluders().is_empty())
 	for si in range(n_step):
 		var m: Dictionary = step_salvos[si]
 		var target: Dictionary = step_targets[si]
@@ -419,6 +420,66 @@ func _step_missiles(dt: float) -> void:
 		var activated_now: bool = (out_f & 4) != 0
 		var exhausted_now: bool = (out_f & 8) != 0
 		var impact_now: bool = (out_f & 16) != 0
+		# Build 411 (Packet 12): Moon gravity-assist slingshots for missiles (powered AND ballistic)
+		# plus hard-cover rock scraping / impact when salvos cross solid moons or asteroids.
+		if has_terrain_occ and not impact_now and not bool(m.get("probe", false)):
+			var m_pos_t: Vector2 = Vector2(m["pos"])
+			var m_vel_t: Vector2 = Vector2(m["vel"])
+			var gw: Dictionary = g.terrain_ops.gravity_well_at(m_pos_t)
+			if bool(gw.get("active", false)):
+				var m_boost: float = float(gw.get("missile_boost", 0.30))
+				var m_spd_t: float = m_vel_t.length()
+				if m_spd_t > 0.05:
+					var tang_ccw: Vector2 = Vector2(gw["tang_ccw"])
+					var tang_cw: Vector2 = Vector2(gw["tang_cw"])
+					var tang_pick: Vector2 = tang_ccw if tang_ccw.dot(m_vel_t) >= tang_cw.dot(m_vel_t) else tang_cw
+					var sling_dir: Vector2 = (m_vel_t.normalized() * 0.72 + tang_pick * 0.28).normalized()
+					m["pos"] = m_pos_t + sling_dir * (m_spd_t * m_boost * dt)
+					if bool(m.get("powered", true)):
+						# Free gravity-assist delta-v: zero net drive endurance burn while inside moon well
+						m["powered_seconds_remaining"] = float(m["powered_seconds_remaining"]) + dt
+					else:
+						# Ballistic stealth slingshot: curve & kick drift velocity around the moon limb
+						var new_drift: Vector2 = (m_vel_t + tang_pick * (m_spd_t * m_boost * dt * 1.45)).limit_length(float(g.MISSILE_SPEED) * 1.25)
+						m["vel"] = new_drift
+						m["drift_velocity"] = new_drift
+					if not bool(m.get("grav_slingshot_logged", false)):
+						m["grav_slingshot_logged"] = true
+						g.flash.append({"pos": Vector2(m["pos"]), "text": "SLINGSHOT", "age": 0.0})
+						if not g._is_hostile_salvo(m) or g._detected(m):
+							g._log("[color=#66f0ff]Salvo #%d executes a moon gravity-assist slingshot (+%d%% speed, free burn)![/color]" % [int(m["id"]), roundi(m_boost * 100.0)])
+			var occ_chk: Dictionary = g.terrain_ops.missile_occluder_check(prev_pos, Vector2(m["pos"]), Vector2(target["pos"]), Vector2(m["vel"]))
+			if bool(occ_chk.get("hit", false)):
+				var hit_p: Vector2 = Vector2(occ_chk["pos"])
+				var cur_n: int = int(m.get("n", 0))
+				var lost_n: int = cur_n if bool(occ_chk.get("deep_hit", false)) else maxi(1, int(ceil(float(cur_n) * 0.45)))
+				m["n"] = maxi(0, cur_n - lost_n)
+				g.flash.append({"pos": hit_p, "text": "ROCK IMPACT -%d" % lost_n, "age": 0.0})
+				if g.vector_vfx != null:
+					g.vector_vfx.add_warp_impulse(hit_p, 8.0, 12.0, Color(1.0, 0.72, 0.36))
+				if not g._is_hostile_salvo(m) or g._detected(m):
+					g._log("[color=orange]Salvo #%d scrapes hard cover — %d missile%s smashed into rock![/color]" % [int(m["id"]), lost_n, "" if lost_n == 1 else "s"])
+				if int(m["n"]) <= 0:
+					m["dead"] = true
+					_archive_fading_trail(m)
+					continue
+				# Push surviving warheads outside the rock limb
+				var occ_c: Vector2 = Vector2(occ_chk["occ_pos"])
+				var occ_r: float = float(occ_chk["occ_rad"])
+				var push_dir: Vector2 = (hit_p - occ_c).normalized() if hit_p.distance_squared_to(occ_c) > 0.01 else Vector2.RIGHT
+				m["pos"] = occ_c + push_dir * (occ_r + 1.2)
+			elif bool(occ_chk.get("skirt", false)) and bool(m.get("powered", true)):
+				var s_dir: Vector2 = Vector2(occ_chk["steer_dir"])
+				var spd_sk: float = maxf(float(g.MISSILE_SPEED) * 0.85, Vector2(m["vel"]).length())
+				var bent_vel: Vector2 = (Vector2(m["vel"]).normalized() * 0.45 + s_dir * 0.55).normalized() * spd_sk
+				m["vel"] = bent_vel
+				m["pos"] = prev_pos + bent_vel * dt
+				m["powered_seconds_remaining"] = maxf(0.0, float(m["powered_seconds_remaining"]) - dt * 0.65)
+				if not bool(m.get("rock_scraped", false)):
+					m["rock_scraped"] = true
+					m["mql"] = int(m["mql"]) + 2
+					if not g._is_hostile_salvo(m) or g._detected(m):
+						g._log("[color=yellow]Salvo #%d burns wide to skirt rock cover (+2 MQL, extra endurance drain).[/color]" % int(m["id"]))
 		if activated_now:
 			if bool(m.get("retarget_mql", false)):
 				# An off-bore salvo lying in wait sets up its attack now, preserving launch-time type/scenario/retarget MQL mods.
@@ -667,6 +728,9 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	var cmd_m: Dictionary = g._active_command_moment(shooter)
 	if not cmd_m.is_empty():
 		mql += int(cmd_m.get("mql_mod", 0))
+	# Build 411 (Packet 12): Terrain Ambush (-2 MQL for 10 s after breaking LOS from cover)
+	if float(g.game_time) <= float(shooter.get("terrain_ambush_until", -1.0)):
+		mql -= 2
 	return maxi(1, mql)
 
 
@@ -1087,16 +1151,22 @@ func _detonate_ew_salvo(m: Dictionary) -> void:
 	m["dead"] = true
 	var burst_pos: Vector2 = Vector2(m["pos"])
 	var shooter_hostile: bool = g._is_hostile_salvo(m)
+	# Build 411 (Packet 12): Detonating an EW/Jammer salvo inside a nebula triggers a 2x radius / 25s Ion Storm Surge!
+	var in_nebula: bool = (g.scenario_rt != null and g.scenario_rt.point_in_nebula(burst_pos))
+	var eff_radius: float = MissileTypesType.EW_FOUL_RADIUS * (2.0 if in_nebula else 1.0)
+	var eff_dur: float = 25.0 if in_nebula else MissileTypesType.EW_FOUL_DURATION
+	if in_nebula and g.scenario_rt != null:
+		g.scenario_rt.spawn_ion_storm(burst_pos, eff_radius, eff_dur, shooter_hostile)
 	var enemies: Array = g.friendlies if shooter_hostile else g.hostiles
 	var fouled_names: PackedStringArray = PackedStringArray()
 	for e in enemies:
 		if not bool(e["alive"]):
 			continue
-		if Vector2(e["pos"]).distance_to(burst_pos) <= MissileTypesType.EW_FOUL_RADIUS:
-			e["sensors_fouled_until"] = maxf(float(e.get("sensors_fouled_until", -1.0)), g.game_time + MissileTypesType.EW_FOUL_DURATION)
+		if Vector2(e["pos"]).distance_to(burst_pos) <= eff_radius:
+			e["sensors_fouled_until"] = maxf(float(e.get("sensors_fouled_until", -1.0)), g.game_time + eff_dur)
 			fouled_names.append(g._shown_name(e))
 			if shooter_hostile:
-				g._chatter_emit("sensors_fouled", e, {"detail": "EW jammer burst"})
+				g._chatter_emit("sensors_fouled", e, {"detail": "nebula ion-storm surge" if in_nebula else "EW jammer burst"})
 	var disrupted_cms: int = 0
 	for cm in g.cms:
 		if not bool(cm.get("alive", false)):
@@ -1104,21 +1174,24 @@ func _detonate_ew_salvo(m: Dictionary) -> void:
 		var cm_hostile: bool = str(cm.get("side", "friendly")) == "hostile"
 		if cm_hostile == shooter_hostile:
 			continue
-		if Vector2(cm.get("pos", Vector2.ZERO)).distance_to(burst_pos) <= MissileTypesType.EW_FOUL_RADIUS:
+		if Vector2(cm.get("pos", Vector2.ZERO)).distance_to(burst_pos) <= eff_radius:
 			if g.damage_rng.randi_range(1, 100) <= MissileTypesType.EW_CM_DISRUPT_PCT:
 				cm["alive"] = false
 				if g.countermissile_ops != null:
 					g.countermissile_ops._archive_cm_trail(cm)
 				disrupted_cms += 1
-	g.ew_burst_effects.append({"pos": burst_pos, "age": 0.0, "duration": 2.4, "radius": MissileTypesType.EW_FOUL_RADIUS, "hostile": shooter_hostile})
+	g.ew_burst_effects.append({"pos": burst_pos, "age": 0.0, "duration": 4.2 if in_nebula else 2.4, "radius": eff_radius, "hostile": shooter_hostile})
 	if g.vector_vfx != null:
-		g.vector_vfx.add_warp_impulse(burst_pos, 22.0, MissileTypesType.EW_FOUL_RADIUS * 1.4, Color(0.8, 0.45, 1.0))
+		g.vector_vfx.add_warp_impulse(burst_pos, 32.0 if in_nebula else 22.0, eff_radius * 1.4, Color(0.65, 0.45, 1.0) if in_nebula else Color(0.8, 0.45, 1.0))
 	if g.tactical_audio != null:
-		g.tactical_audio.play("ew_burst", burst_pos, 1.05)
-	g._record_event("ew_burst", {"salvo_id": int(m["id"]), "ships_fouled": fouled_names.size(), "cms_disrupted": disrupted_cms, "side": "hostile" if shooter_hostile else "friendly"})
+		g.tactical_audio.play("ew_burst", burst_pos, 1.15 if in_nebula else 1.05)
+	g._record_event("ew_burst", {"salvo_id": int(m["id"]), "ships_fouled": fouled_names.size(), "cms_disrupted": disrupted_cms, "ion_storm": in_nebula, "side": "hostile" if shooter_hostile else "friendly"})
 	var cm_note: String = " (%d CM array%s disrupted!)" % [disrupted_cms, "" if disrupted_cms == 1 else "s"] if disrupted_cms > 0 else ""
 	var who_txt: String = ", ".join(fouled_names) if not fouled_names.is_empty() else "empty space"
-	g._log("[color=#d488ff]EW Jammer salvo #%d bursts! Sensors fouled for %.0f s on %s%s.[/color]" % [int(m["id"]), MissileTypesType.EW_FOUL_DURATION, who_txt, cm_note])
+	if in_nebula:
+		g._log("[color=#c480ff]NEBULA ION-STORM SURGE! EW salvo #%d ignites the gas cloud (%.0f hx / %.0f s): sensors fouled on %s%s![/color]" % [int(m["id"]), eff_radius, eff_dur, who_txt, cm_note])
+	else:
+		g._log("[color=#d488ff]EW Jammer salvo #%d bursts! Sensors fouled for %.0f s on %s%s.[/color]" % [int(m["id"]), eff_dur, who_txt, cm_note])
 
 
 func _resolve_salvo(m: Dictionary) -> void:
@@ -1305,7 +1378,8 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null, s
 	var umbrella_ecm: int = DefenseResolverType.ew_umbrella_ecm_bonus(ship, allies)
 	var burn_punch: int = -1 if (not shooter.is_empty() and bool(shooter.get("alive", false)) and DefenseResolverType.ew_mode(shooter) == "burn_through" and (DefenseResolverType.ew_mode(ship) == "jamming" or umbrella_ecm > 0)) else 0
 	var decoy_min: int = DefenseResolverType.decoy_min_salvo_for(ship, int(g.DECOY_MIN_SALVO))
-	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, decoy_min, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm + umbrella_ecm + burn_punch)
+	var field_ecm: int = g.scenario_rt.ecm_mod_at(Vector2(ship["pos"])) if g.scenario_rt != null else 0
+	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, decoy_min, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm + umbrella_ecm + burn_punch + field_ecm)
 	if float(result["busy_remaining"]) > 0.0:
 		g._log("%s ECM is processing another salvo; %.1f s until ready." % [g._shown_name(ship), float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}

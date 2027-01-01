@@ -28,6 +28,12 @@ func reset() -> void:
 	_occluders.clear()
 
 
+const GRAV_WELL_INNER_MULT := 1.0
+const GRAV_WELL_OUTER_MULT := 2.2
+const GRAV_WELL_SHIP_BOOST := 0.35
+const GRAV_WELL_MISSILE_BOOST := 0.30
+
+
 func get_occluders() -> Array:
 	return _occluders
 
@@ -52,6 +58,138 @@ func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
 		if closest.distance_squared_to(c) < r2:
 			return true
 	return false
+
+
+# Build 411 (Packet 12): Moon / planetoid gravity well band (1.0x-2.2x radius) granting free
+# slingshot delta-v & turn-rate boost to BOTH ships (even Silent/Dark!) and missiles.
+func gravity_well_at(world_pos: Vector2) -> Dictionary:
+	if _occluders.is_empty():
+		return {"active": false}
+	for occ_v in _occluders:
+		var occ: Dictionary = occ_v as Dictionary
+		if str(occ.get("kind", "")) != "moon":
+			continue
+		var c: Vector2 = Vector2(occ["pos"])
+		var r: float = float(occ["radius"])
+		var outer_r: float = r * GRAV_WELL_OUTER_MULT
+		var d_sq: float = world_pos.distance_squared_to(c)
+		if d_sq <= outer_r * outer_r and d_sq >= (r * r * 0.85):
+			var d: float = maxf(0.01, sqrt(d_sq))
+			var radial: Vector2 = (world_pos - c) / d
+			var tang_ccw := Vector2(-radial.y, radial.x)
+			var tang_cw := Vector2(radial.y, -radial.x)
+			var depth_t: float = clampf(1.0 - (d - r) / maxf(0.1, outer_r - r), 0.25, 1.0)
+			return {
+				"active": true,
+				"center": c,
+				"radius": r,
+				"outer_r": outer_r,
+				"radial": radial,
+				"tang_ccw": tang_ccw,
+				"tang_cw": tang_cw,
+				"depth": depth_t,
+				"ship_boost": GRAV_WELL_SHIP_BOOST * lerpf(0.70, 1.15, depth_t),
+				"missile_boost": GRAV_WELL_MISSILE_BOOST * lerpf(0.75, 1.15, depth_t),
+			}
+	return {"active": false}
+
+
+# Build 411 (Packet 12): Hard-cover missile rock-scraping & impact check against solid occluders.
+func missile_occluder_check(prev_pos: Vector2, cur_pos: Vector2, target_pos: Vector2, cur_vel: Vector2) -> Dictionary:
+	if _occluders.is_empty():
+		return {"hit": false, "skirt": false}
+	var step_seg: Vector2 = cur_pos - prev_pos
+	var step_len_sq: float = step_seg.length_squared()
+	var to_tgt: Vector2 = target_pos - cur_pos
+	var tgt_d: float = to_tgt.length()
+	var fwd: Vector2 = cur_vel.normalized() if cur_vel.length_squared() > 0.0001 else (to_tgt.normalized() if tgt_d > 0.001 else Vector2.RIGHT)
+	var look_d: float = minf(tgt_d, maxf(14.0, cur_vel.length() * 2.2))
+	var look_end: Vector2 = cur_pos + fwd * look_d
+	var look_seg: Vector2 = look_end - cur_pos
+	var look_len_sq: float = maxf(0.0001, look_seg.length_squared())
+	for occ_v in _occluders:
+		var occ: Dictionary = occ_v as Dictionary
+		var c: Vector2 = Vector2(occ["pos"])
+		var r: float = float(occ["radius"])
+		var t_hit: float = clampf((c - prev_pos).dot(step_seg) / maxf(0.0001, step_len_sq), 0.0, 1.0) if step_len_sq > 0.0001 else 1.0
+		var hit_pt: Vector2 = prev_pos + step_seg * t_hit
+		var d_hit: float = hit_pt.distance_to(c)
+		if d_hit < r * 0.96:
+			return {
+				"hit": true,
+				"deep_hit": d_hit < r * 0.62,
+				"skirt": false,
+				"pos": hit_pt,
+				"occ_pos": c,
+				"occ_rad": r,
+			}
+		var t_look: float = clampf((c - cur_pos).dot(look_seg) / look_len_sq, 0.0, 1.0)
+		var near_pt: Vector2 = cur_pos + look_seg * t_look
+		var clear_r: float = r + 3.2
+		if t_look > 0.02 and near_pt.distance_squared_to(c) < clear_r * clear_r:
+			var away: Vector2 = near_pt - c
+			if away.length_squared() < 0.0001:
+				away = Vector2(-fwd.y, fwd.x)
+			else:
+				away = away.normalized()
+			var t_a := Vector2(-away.y, away.x)
+			var t_b := Vector2(away.y, -away.x)
+			var tang: Vector2 = t_a if t_a.dot(fwd) >= t_b.dot(fwd) else t_b
+			var steer_dir: Vector2 = (tang * 0.72 + away * 0.58).normalized()
+			return {
+				"hit": false,
+				"skirt": true,
+				"steer_dir": steer_dir,
+				"occ_pos": c,
+				"occ_rad": r,
+			}
+	return {"hit": false, "skirt": false}
+
+
+# Build 411 (Packet 12): Smooth tangent-repulsion steering so ships & AI formations never clip
+# through moons or solid asteroids.
+func avoid_occluders_heading(pos: Vector2, vel: Vector2, desired_heading: float, lookahead_hx: float = 20.0) -> Dictionary:
+	if _occluders.is_empty():
+		return {"adjusted": false, "heading": desired_heading}
+	var des_dir := Vector2.from_angle(desired_heading)
+	var steer_vec := des_dir
+	var adjusted: bool = false
+	var speed_bonus: float = clampf(vel.length() * 2.4, 0.0, 14.0)
+	var look_d: float = maxf(10.0, lookahead_hx + speed_bonus)
+	for occ_v in _occluders:
+		var occ: Dictionary = occ_v as Dictionary
+		var c: Vector2 = Vector2(occ["pos"])
+		var r: float = float(occ["radius"])
+		var margin: float = r + 5.0
+		var to_c: Vector2 = c - pos
+		var dist: float = to_c.length()
+		if dist > look_d + margin:
+			continue
+		if dist < margin:
+			var out_v: Vector2 = (-to_c / maxf(0.01, dist))
+			var tang_a := Vector2(-out_v.y, out_v.x)
+			var tang_b := Vector2(out_v.y, -out_v.x)
+			var tang_best: Vector2 = tang_a if tang_a.dot(des_dir) >= tang_b.dot(des_dir) else tang_b
+			var urg: float = clampf((margin - dist) / maxf(1.0, margin) + 0.85, 0.85, 2.2)
+			steer_vec += (out_v * 1.15 + tang_best * 0.85) * urg
+			adjusted = true
+			continue
+		var proj: float = to_c.dot(des_dir)
+		if proj <= 0.0 or proj > look_d:
+			continue
+		var perp_v: Vector2 = (pos + des_dir * proj) - c
+		var perp_d: float = perp_v.length()
+		if perp_d < margin:
+			var away_n: Vector2 = perp_v.normalized() if perp_d > 0.01 else Vector2(-des_dir.y, des_dir.x)
+			var t_a := Vector2(-away_n.y, away_n.x)
+			var t_b := Vector2(away_n.y, -away_n.x)
+			var t_pick: Vector2 = t_a if t_a.dot(des_dir) >= t_b.dot(des_dir) else t_b
+			var weight: float = clampf((margin - perp_d) / maxf(1.0, margin), 0.15, 1.0) * clampf(1.15 - proj / look_d, 0.25, 1.15)
+			steer_vec += (t_pick * 1.15 + away_n * 0.95) * (weight * 1.65)
+			adjusted = true
+	if not adjusted or steer_vec.length_squared() < 0.0001:
+		return {"adjusted": false, "heading": desired_heading}
+	return {"adjusted": true, "heading": steer_vec.angle()}
 
 
 static func _load_tex(rel_id: String) -> Texture2D:
@@ -100,7 +238,7 @@ func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> vo
 				ship_positions.append(sp)
 				rect = rect.expand(sp)
 		b_center = rect.get_center()
-		b_span = clampf(maxf(rect.size.x, rect.size.y), 90.0, 320.0)
+		b_span = clampf(maxf(rect.size.x, rect.size.y), 150.0, 520.0)
 
 	var seed_val: int = absi((context_key + "|tactical_terrain_v1").hash())
 	var rng := RandomNumberGenerator.new()
@@ -168,27 +306,31 @@ func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> vo
 								"kind": "moon" if tid == "moon_cratered" else "asteroid",
 							})
 
-	# Context-driven procedural occluder clusters when scenario didn't already populate them.
+	# Build 411 (Packet 12): Expansive procedural terrain spread across inner engagement lanes
+	# AND outer flanking corridors so long-range maneuvers have meaningful cover and moon slingshots.
 	if _occluders.is_empty():
 		var target_moons: int = 0
 		var target_rocks: int = 0
 		if has_asteroids:
-			target_rocks = rng.randi_range(5, 8)
-			if scale_tier == "close_orbit":
-				target_moons = 1
+			target_rocks = rng.randi_range(8, 12)
+			target_moons = rng.randi_range(1, 2) if scale_tier == "close_orbit" else 1
 		elif scale_tier == "close_orbit":
-			target_moons = rng.randi_range(1, 2)
-			target_rocks = rng.randi_range(2, 3)
+			target_moons = rng.randi_range(2, 3)
+			target_rocks = rng.randi_range(4, 6)
 		elif scale_tier == "mid_system":
-			target_rocks = rng.randi_range(2, 4)
+			target_moons = rng.randi_range(1, 2)
+			target_rocks = rng.randi_range(4, 7)
 
-		var min_ship_clear: float = clampf(b_span * 0.14, 14.0, 28.0)
-		var ring_min: float = b_span * 0.16
-		var ring_max: float = b_span * 0.62
+		var min_ship_clear: float = clampf(b_span * 0.12, 16.0, 32.0)
+		var ring_min: float = b_span * 0.14
+		var ring_max: float = b_span * 0.96
+		var flank_max: float = b_span * 1.18
 
-		for _m in range(target_moons):
-			var m_rad: float = clampf(b_span * rng.randf_range(0.075, 0.11), 8.5, 19.0)
-			var m_pos: Vector2 = _pick_clear_pos(rng, b_center, ring_min * 1.2, ring_max * 1.15, m_rad, ship_positions, min_ship_clear)
+		for mi in range(target_moons):
+			var m_rad: float = clampf(b_span * rng.randf_range(0.055, 0.095), 9.0, 21.0)
+			var m_lo: float = ring_min * 1.2 if mi == 0 else b_span * 0.48
+			var m_hi: float = ring_max * 0.85 if mi == 0 else flank_max
+			var m_pos: Vector2 = _pick_clear_pos(rng, b_center, m_lo, m_hi, m_rad, ship_positions, min_ship_clear)
 			if m_pos.is_finite():
 				_occluders.append({
 					"pos": m_pos,
@@ -198,9 +340,11 @@ func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> vo
 					"kind": "moon",
 				})
 
-		for _r in range(target_rocks):
-			var r_rad: float = clampf(b_span * rng.randf_range(0.042, 0.078), 4.8, 13.5)
-			var r_pos: Vector2 = _pick_clear_pos(rng, b_center, ring_min, ring_max, r_rad, ship_positions, min_ship_clear)
+		for ri in range(target_rocks):
+			var r_rad: float = clampf(b_span * rng.randf_range(0.032, 0.068), 5.0, 15.0)
+			var r_lo: float = ring_min if ri < 4 else b_span * 0.42
+			var r_hi: float = ring_max if ri < 4 else flank_max
+			var r_pos: Vector2 = _pick_clear_pos(rng, b_center, r_lo, r_hi, r_rad, ship_positions, min_ship_clear)
 			if r_pos.is_finite():
 				_occluders.append({
 					"pos": r_pos,
@@ -257,8 +401,23 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 		var wrad: float = float(occ["radius"])
 		var sc: Vector2 = mid_screen + (wpos - mid_world) * px
 		var r_px: float = maxf(3.0, wrad * px)
-		if not view.grow(r_px + 20.0).has_point(sc):
+		var is_moon: bool = str(occ["kind"]) == "moon"
+		var grav_outer_px: float = r_px * GRAV_WELL_OUTER_MULT if is_moon else r_px
+		if not view.grow(grav_outer_px + 20.0).has_point(sc):
 			continue
+		# Build 411 (Packet 12): Dashed Gravity Well Band (1.0x-2.2x radius) around moons/planetoids
+		if is_moon and grav_outer_px >= 10.0:
+			var gw_col: Color = Color(0.34, 0.88, 0.96, 0.24) if is_frontier else Color(0.44, 0.80, 1.0, 0.22)
+			var dash_n: int = 24
+			var d_step: float = TAU / float(dash_n)
+			for di in range(dash_n):
+				var a0: float = float(di) * d_step
+				g.draw_arc(sc, grav_outer_px, a0, a0 + d_step * 0.56, 3, gw_col, 1.2, true)
+			var mid_gw_px: float = r_px * 1.60
+			var gw_in_col := Color(gw_col.r, gw_col.g, gw_col.b, gw_col.a * 0.55)
+			for di2 in range(0, dash_n, 2):
+				var a1: float = float(di2) * d_step + d_step * 0.25
+				g.draw_arc(sc, mid_gw_px, a1, a1 + d_step * 0.65, 3, gw_in_col, 1.0, true)
 		var tex: Texture2D = _load_tex(str(occ["tex_id"])) if use_sprite_terrain else null
 		var rot: float = float(occ["rot"])
 		if use_sprite_terrain and tex != null:
@@ -277,7 +436,7 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 			var v_fill := Color(0.06, 0.10, 0.14, 0.86)
 			var v_edge: Color = Color(0.46, 0.88, 0.86, 0.82) if is_frontier else Color(0.52, 0.78, 0.96, 0.78)
 			var v_inner := Color(v_edge.r, v_edge.g, v_edge.b, 0.34)
-			if str(occ["kind"]) == "moon":
+			if is_moon:
 				g.draw_circle(sc, r_px, v_fill)
 				g.draw_arc(sc, r_px, 0.0, TAU, 32, v_edge, 1.4, true)
 				if r_px >= 9.0:
@@ -303,8 +462,8 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 		# Subtle tactical contour ring & label when hovered or zoomed close
 		var ring_col: Color = Color(0.45, 0.90, 0.86, 0.24) if is_frontier else Color(0.55, 0.75, 0.92, 0.22)
 		g.draw_arc(sc, r_px * 1.03, 0.0, TAU, 36, ring_col, 1.0, true)
-		if sc.distance_to(hover_pt) <= maxf(22.0, r_px + 8.0):
-			var tag: String = "PLANETOID · LOS BLOCK" if str(occ["kind"]) == "moon" else "ASTEROID · LOS BLOCK"
+		if sc.distance_to(hover_pt) <= maxf(22.0, (grav_outer_px if is_moon else r_px) + 8.0):
+			var tag: String = "PLANETOID · LOS BLOCK · GRAV WELL +35%" if is_moon else "ASTEROID · LOS BLOCK"
 			var tag_sz: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
 			var tag_pos: Vector2 = sc + Vector2(r_px + 8.0, 4.0)
 			var tag_rect: Rect2 = Rect2(tag_pos.x - 4.0, tag_pos.y - 11.0, tag_sz.x + 8.0, 15.0)

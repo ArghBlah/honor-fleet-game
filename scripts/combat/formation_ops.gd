@@ -619,6 +619,11 @@ func _steer_to_destination(h: Dictionary, live: bool) -> void:
 	else:
 		closing = minf(top * drive_fac, sqrt(2.0 * accel * d) * float(g.FORMATION_BRAKE_MARGIN))
 	var heading: float = to_dest.angle()
+	# Build 411 (Packet 12): Tangent rock-avoidance steering so ships never clip through solid moons/asteroids.
+	if g.terrain_ops != null and not g.terrain_ops.get_occluders().is_empty():
+		var av: Dictionary = g.terrain_ops.avoid_occluders_heading(Vector2(h["pos"]), Vector2(h["vel"]), heading, 22.0)
+		if bool(av.get("adjusted", false)):
+			heading = float(av["heading"])
 	h["plan_facing"] = heading
 	var off_course: float = absf(wrapf(heading - float(h["facing"]), -PI, PI))
 	if off_course > deg_to_rad(float(g.FORMATION_TURN_FIRST)):

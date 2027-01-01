@@ -263,7 +263,8 @@ func effective_sensor_range(s: Dictionary) -> float:
 	var ew_mode_sen: float = DefenseResolverType.ew_sensor_mult(s)
 	var scout_sen: float = SCOUT_SENSOR_MULT if _is_scout_ship(s) else 1.0
 	var lac_sen: float = g.LacOpsType.wing_sensor_mult(s)
-	return base_r * tech_sen * adm_sen * ew_foul * ew_mode_sen * scout_sen * lac_sen
+	var shock_sen: float = 0.45 if float(s.get("translation_shock_until", -1.0)) > float(g.game_time) else 1.0
+	return base_r * tech_sen * adm_sen * ew_foul * ew_mode_sen * scout_sen * lac_sen * shock_sen
 
 
 func effective_signature_range(s: Dictionary) -> float:
@@ -276,6 +277,10 @@ func _detect_range(base: float, t: Dictionary) -> float:
 	if bool(t_data.get("is_manned_scout", false)) or str(t_data.get("type", "")) == "SC":
 		eff_base *= float(t_data.get("stealth_mult", 0.60))
 	eff_base *= g.LacOpsType.wing_signature_mult(t)
+	# Build 411 (Packet 12): Overthrust or Burn-Through inside a nebula spikes signature 1.5x.
+	if g.scenario_rt != null and g.scenario_rt.point_in_nebula(Vector2(t["pos"])):
+		if bool(t.get("overthrust", false)) or DefenseResolverType.ew_mode(t) == "burn_through":
+			eff_base *= 1.50
 	if StealthType.active(t):
 		return StealthType.detect_range(eff_base, t, float(g.game_time))
 	eff_base *= DefenseResolverType.ew_signature_mult(t)
@@ -616,7 +621,8 @@ func _update_contacts(dt: float) -> void:
 			var is_bt: bool = DefenseResolverType.ew_mode(obs) == "burn_through"
 			var sc_sen: float = SCOUT_SENSOR_MULT if is_sc else 1.0
 			var lac_sen: float = float(g.LacOpsType.wing_sensor_mult(obs))
-			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen * sc_sen * lac_sen
+			var shock_sen: float = 0.45 if float(obs.get("translation_shock_until", -1.0)) > float(g.game_time) else 1.0
+			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen * sc_sen * lac_sen * shock_sen
 			w_mult[wi] = wm
 			w_scout[wi] = 1 if is_sc else 0
 			w_burn[wi] = 1 if is_bt else 0
@@ -697,7 +703,8 @@ func _update_contacts(dt: float) -> void:
 						if _ship_holds(watcher, target):
 							seen = true
 							break
-			g.contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), gt, dt, true, best_track_rate)
+			var tgt_powered: bool = bool(target["alive"]) and not bool(target.get("coast", false)) and not StealthType.is_dark(target)
+			g.contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), gt, dt, tgt_powered, best_track_rate)
 			if seen and bool(target["alive"]) and not spotted_side.has(sight_id):
 				spotted_side[sight_id] = true
 				for watcher_item2 in watchers:

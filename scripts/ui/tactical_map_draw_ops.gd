@@ -3051,6 +3051,8 @@ func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, p
 	var n: int = t.size()
 	if n < 2:
 		return
+	var now_t: float = float(g.game_time)
+	var trail_life: float = maxf(1.0, float(g.TRAIL_MAX) * float(g.TRAIL_STEP))
 	var inv_n: float = 0.7 / float(n - 1)
 	var prev_w: Vector2 = Vector2.INF
 	var first_raw: Variant = t[0]
@@ -3062,21 +3064,25 @@ func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, p
 	var prev_s: Vector2 = (mid_screen + (prev_w - mid_world) * px) if prev_w.is_finite() else Vector2.INF
 	for i in range(1, n):
 		var cur_w: Vector2 = Vector2.INF
+		var age_f: float = 1.0
 		var cur_raw: Variant = t[i]
 		if cur_raw is Vector2:
 			cur_w = cur_raw as Vector2
 		elif cur_raw is Dictionary:
-			var cv: Variant = (cur_raw as Dictionary).get("pos", Vector2.INF)
+			var cd: Dictionary = cur_raw as Dictionary
+			var cv: Variant = cd.get("pos", Vector2.INF)
 			cur_w = cv as Vector2 if cv is Vector2 else Vector2.INF
+			if cd.has("t"):
+				age_f = clampf(1.0 - (now_t - float(cd["t"])) / trail_life, 0.0, 1.0)
 		if not cur_w.is_finite() or not prev_w.is_finite():
 			prev_w = cur_w
 			prev_s = (mid_screen + (cur_w - mid_world) * px) if cur_w.is_finite() else Vector2.INF
 			continue
 		var cur_s: Vector2 = mid_screen + (cur_w - mid_world) * px
-		if view.has_point(prev_s) or view.has_point(cur_s):
+		if age_f > 0.01 and (view.has_point(prev_s) or view.has_point(cur_s)):
 			out_pts.append(prev_s)
 			out_pts.append(cur_s)
-			out_cols.append(Color(col.r, col.g, col.b, float(i) * inv_n))
+			out_cols.append(Color(col.r, col.g, col.b, float(i) * inv_n * age_f))
 		prev_w = cur_w
 		prev_s = cur_s
 

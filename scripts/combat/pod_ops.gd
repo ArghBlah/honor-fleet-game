@@ -1353,7 +1353,11 @@ func ai_plan_hostile_pods() -> void:
 		if avail <= 0:
 			continue
 		var wave_n: int = mini(avail, rate)
+		# Build 411 (Packet 12): Occasionally stage 1 cold-pod flank wave (delayed ignition) for staggered TOT pressure.
 		var ig_delay: float = 2.0 if dist <= 55.0 else 8.0
+		if not bool(s.get("ai_cold_pod_staged", false)) and dist >= 48.0 and dist <= 135.0 and g.damage_rng.randf() < 0.35:
+			s["ai_cold_pod_staged"] = true
+			ig_delay = 18.0
 		queue_pod_roll(s, target, wave_n, mt, 0.5, ig_delay, 0)
 
 

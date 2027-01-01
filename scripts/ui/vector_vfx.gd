@@ -2039,6 +2039,8 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 	var tr_dict: Dictionary = g.trails
 	if tr_dict.is_empty():
 		return
+	var now_t: float = float(g.game_time)
+	var trail_life: float = maxf(1.0, float(g.TRAIL_MAX) * float(g.TRAIL_STEP))
 	var core_hdr: float = minf(2.0, hdr_boost * 1.12)
 	var base_w_scale: float = clampf(px * 0.22, 1.4, 5.2)
 	for s_raw in (g.fleet as Array):
@@ -2052,27 +2054,33 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		var n: int = t_arr.size()
 		if n < 1:
 			continue
+		var is_alive_s: bool = bool(s.get("alive", false)) and not bool(s.get("withdrawn", false))
 		var pts: Array[Vector2] = []
 		var ws: PackedFloat32Array = PackedFloat32Array()
+		var ts: PackedFloat32Array = PackedFloat32Array()
 		var pstates: Array[String] = []
 		for i in range(n):
 			var raw_pt: Variant = t_arr[i]
 			var wp := Vector2.INF
 			var wm: float = 1.0
 			var ps: String = "drive"
+			var pt_t: float = -1.0
 			if raw_pt is Dictionary:
 				var pd: Dictionary = raw_pt as Dictionary
 				var pv: Variant = pd.get("pos", Vector2.INF)
 				wp = pv as Vector2 if pv is Vector2 else Vector2.INF
 				wm = float(pd.get("w", 1.0))
 				ps = str(pd.get("p", "drive"))
+				if pd.has("t"):
+					pt_t = float(pd["t"])
 			elif raw_pt is Vector2:
 				wp = raw_pt as Vector2
 			pts.append(wp)
 			ws.append(wm)
+			ts.append(pt_t)
 			pstates.append(ps)
 		# Attach live stern point flush to ship engines so ribbons never lag behind hulls
-		if bool(s.get("alive", false)) and not StealthType.is_dark(s):
+		if is_alive_s and not StealthType.is_dark(s):
 			var tons_s: float = float(g._ship_tons(s))
 			var world_hl: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
 			var live_stern: Vector2 = Vector2(s["pos"]) - Vector2.from_angle(float(s["facing"])) * world_hl
@@ -2082,6 +2090,7 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 			var wm_s: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_s else (0.58 if is_c_s else 1.0))
 			pts.append(live_stern)
 			ws.append(wm_s)
+			ts.append(now_t)
 			pstates.append(pst_s)
 		var total: int = pts.size()
 		if total < 2:
@@ -2102,18 +2111,24 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 			var seg_d: Vector2 = s1 - s0
 			if seg_d.length_squared() < 0.25:
 				continue
-			var nrm: Vector2 = Vector2(-seg_d.y, seg_d.x).normalized()
 			var t0: float = float(i) * inv_tot
 			var t1: float = float(i + 1) * inv_tot
-			var w0: float = base_w_scale * ws[i] * pow(t0, 1.15)
-			var w1: float = base_w_scale * ws[i + 1] * pow(t1, 1.15)
+			var age0: float = clampf(1.0 - (now_t - ts[i]) / trail_life, 0.0, 1.0) if ts[i] >= 0.0 else (t0 if is_alive_s else 0.0)
+			var age1: float = clampf(1.0 - (now_t - ts[i + 1]) / trail_life, 0.0, 1.0) if ts[i + 1] >= 0.0 else (t1 if is_alive_s else 0.0)
+			var f0: float = minf(t0, age0)
+			var f1: float = minf(t1, age1)
+			if f0 <= 0.005 and f1 <= 0.005:
+				continue
+			var nrm: Vector2 = Vector2(-seg_d.y, seg_d.x).normalized()
+			var w0: float = base_w_scale * ws[i] * pow(f0, 1.15)
+			var w1: float = base_w_scale * ws[i + 1] * pow(f1, 1.15)
 			var p_cur: String = pstates[i + 1]
 			var glow_rgb: Color = Color(1.0, 0.72, 0.26) if p_cur == "overthrust" else (ship_c.lerp(Color(0.32, 0.44, 0.62), 0.55) if p_cur == "coast" else ship_c)
 			var a_mult: float = 0.64 if p_cur == "overthrust" else (0.20 if p_cur == "coast" else 0.40)
-			var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * t0 * t0)
-			var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * t1 * t1)
+			var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * f0 * f0)
+			var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * f1 * f1)
 			var quad := PackedVector2Array([s0 + nrm * w0, s1 + nrm * w1, s1 - nrm * w1, s0 - nrm * w0])
 			var qcols := PackedColorArray([c0, c1, c1, c0])
 			canvas.draw_polygon(quad, qcols)
-			var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), (0.85 if p_cur == "overthrust" else (0.28 if p_cur == "coast" else 0.60)) * t1)
+			var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), (0.85 if p_cur == "overthrust" else (0.28 if p_cur == "coast" else 0.60)) * f1)
 			canvas.draw_line(s0, s1, core_c, maxf(0.8, w1 * 0.34), true)

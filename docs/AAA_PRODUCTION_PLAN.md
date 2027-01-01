@@ -288,8 +288,8 @@
 
 ## Phase 3 — Clever Battle Play, Deep 4X & Content Scaling
 
-### [ ] Packet 12 — Weaponized Surroundings & Terrain-Aware Tactical AI
-- **Target Build:** `Build 405` · **Owner:** `[Antigravity]` · **Effort:** `L`
+### [x] Done (Build 411) — Packet 12 — Weaponized Surroundings & Terrain-Aware Tactical AI
+- **Target Build:** `Build 405` (Shipped: `Build 411`) · **Owner:** `[Gemini]` · **Effort:** `L`
 - **Goal:** Turn asteroids, moons, nebulae, orbital forts, depots, jump points, and wrecks into active tactical weapons—and teach ships and AI to navigate and exploit them.
 - **Exact Tasks & Files/Line Anchors:**
   1. **Hard-Cover Missile Scraping, Terrain Ambush & Gravity-Assist Slingshot (`scripts/ui/tactical_terrain_ops.gd`, `scripts/combat/salvo_ops.gd`, `scripts/combat/ship_motion.gd`):**

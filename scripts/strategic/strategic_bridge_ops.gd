@@ -1289,6 +1289,7 @@ func _finish_strategic_battle() -> void:
 		"hostile_status": h_stat,
 		"system_sats_lost": int(g.active_strategic_encounter.get("carryover_sat_lost", 0)),
 		"remaining_minefields": rem_mfs_out,
+		"fort_outcomes": g.scenario_rt.fort_battle_outcomes() if g.scenario_rt != null else [],
 		"aar_summary": BattleAarType.build_chronicle_payload(g, won),
 	})
 	g.active_strategic_encounter.clear()
@@ -1376,7 +1377,9 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 		s["captured"] = false
 		g.SilentRunningType.reset(s)
 		g.StealthType.reset(s)
-		s["sidewalls_down"] = false
+		# Build 411 (Packet 12): Hyper-arriving reinforcements suffer 10 s Translation Shock (sidewalls down, degraded sensors).
+		s["sidewalls_down"] = true
+		s["translation_shock_until"] = float(g.game_time) + 10.0
 		var wave_fac: String = "haven"
 		if side_s == "friendly":
 			wave_fac = str(g.strategic_state.player_faction) if g.strategic_state != null else "manticore"
@@ -1406,7 +1409,7 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 	g._prewarm_fleet_3d_models(spawned_ships)
 	g._record_event("reinforcement_arrival", {"wave": str(wave.get("name", "")), "side": side_s, "count": spawned_names.size()})
 	var col_tag := "#80f0ff" if side_s == "friendly" else "#ff8060"
-	g._log("[color=%s]HYPER TRANSLATION! %s (%s) arrives: %s.[/color]" % [col_tag, str(wave.get("name", "Reinforcements")), side_s.to_upper(), ", ".join(spawned_names)])
+	g._log("[color=%s]HYPER TRANSLATION! %s (%s) arrives: %s — Translation Shock (10s: sidewalls down, degraded sensors).[/color]" % [col_tag, str(wave.get("name", "Reinforcements")), side_s.to_upper(), ", ".join(spawned_names)])
 	g._update_status()
 	g.queue_redraw()
 

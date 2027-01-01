@@ -259,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "410"
+const BUILD_LABEL := "411"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -6081,11 +6081,13 @@ func _step(dt: float) -> void:
 	trail_timer += dt
 	if trail_timer >= TRAIL_STEP:
 		trail_timer = 0.0
+		var ship_trail_life: float = float(TRAIL_MAX) * TRAIL_STEP
 		for s in fleet:
-			if bool(s["alive"]):
-				var sd_tr: Dictionary = s as Dictionary
+			var sd_tr: Dictionary = s as Dictionary
+			var sid_tr: String = str(sd_tr["id"])
+			if bool(sd_tr["alive"]) and not bool(sd_tr.get("withdrawn", false)):
 				if StealthType.is_dark(sd_tr):
-					_add_trail_sample(str(sd_tr["id"]), Vector2.INF, 0.0, "dark")
+					_add_trail_sample(sid_tr, Vector2.INF, 0.0, "dark")
 				else:
 					var tons_tr: float = float(_ship_tons(sd_tr))
 					var world_hl_tr: float = clampf(pow(maxf(1.0, tons_tr) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
@@ -6094,7 +6096,25 @@ func _step(dt: float) -> void:
 					var is_coast_tr: bool = bool(sd_tr.get("coast", false)) or float(sd_tr.get("plan_thrust", 0.0)) <= 0.04
 					var p_st: String = "overthrust" if is_ot_tr else ("coast" if is_coast_tr else "drive")
 					var w_mult: float = clampf(pow(maxf(1.0, tons_tr) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_tr else (0.58 if is_coast_tr else 1.0))
-					_add_trail_sample(str(sd_tr["id"]), stern_p, w_mult, p_st)
+					_add_trail_sample(sid_tr, stern_p, w_mult, p_st)
+			elif trails.has(sid_tr):
+				var dead_t: Array = trails[sid_tr] as Array
+				if not dead_t.is_empty():
+					var drop_tr: int = 0
+					var dt_sz: int = dead_t.size()
+					while drop_tr < dt_sz:
+						var item_tr: Variant = dead_t[drop_tr]
+						if item_tr is Dictionary and (item_tr as Dictionary).has("t"):
+							if (game_time - float((item_tr as Dictionary)["t"])) >= ship_trail_life:
+								drop_tr += 1
+							else:
+								break
+						else:
+							drop_tr += 1
+					if drop_tr >= dt_sz:
+						trails[sid_tr] = []
+					elif drop_tr > 0:
+						trails[sid_tr] = dead_t.slice(drop_tr)
 	_sample_missile_trails(dt)
 	_run_queue()
 	for s in hostiles:
@@ -6208,9 +6228,9 @@ func _add_trail_sample(who: String, pos: Vector2, width_mult: float, power_state
 			var last_v: Variant = t[t.size() - 1]
 			if last_v is Dictionary and str((last_v as Dictionary).get("p", "")) == "dark":
 				return
-			t.append({"pos": Vector2.INF, "w": 0.0, "p": "dark"})
+			t.append({"pos": Vector2.INF, "w": 0.0, "p": "dark", "t": game_time})
 		return
-	t.append({"pos": pos, "w": width_mult, "p": power_state})
+	t.append({"pos": pos, "w": width_mult, "p": power_state, "t": game_time})
 	if t.size() > TRAIL_MAX + 16:
 		trails[who] = t.slice(t.size() - TRAIL_MAX)
 
@@ -6908,21 +6928,34 @@ func _pivot_rate_rad(s: Dictionary, include_overthrust: bool = true) -> float:
 	var ot_turn: float = 1.0
 	if include_overthrust and _drive_factor(s) >= 0.99:
 		ot_turn = EngineeringOpsType.overthrust_turn_factor(s, str(_grade(s, "ENG")))
-	return ShipMotionType.pivot_rate_rad(_pivot_rating(s), cls, hboxes, helm_g, tired, ot_turn)
+	var grav_turn: float = 1.0
+	if terrain_ops != null and s.has("pos"):
+		var gw_t: Dictionary = terrain_ops.gravity_well_at(Vector2(s["pos"]))
+		if bool(gw_t.get("active", false)):
+			grav_turn = 1.0 + float(terrain_ops.GRAV_WELL_SHIP_BOOST)
+	return ShipMotionType.pivot_rate_rad(_pivot_rating(s), cls, hboxes, helm_g, tired, ot_turn * grav_turn)
 
 
 func _step_ship(s: Dictionary, dt: float) -> void:
+	# Build 411 (Packet 12): Clear hyper-arrival Translation Shock after 10 s.
+	var shock_until: float = float(s.get("translation_shock_until", -1.0))
+	if shock_until > 0.0 and game_time >= shock_until:
+		s["translation_shock_until"] = -1.0
+		s["sidewalls_down"] = false
+		_log("[color=#80f0ff]%s Translation Shock cleared — sidewalls and sensors nominal.[/color]" % _shown_name(s))
 	# Build 343: Hull yaw/pivot is vacuum rotational inertia (independent of linear speed),
 	# while linear velocity still carries Newtonian momentum via ShipMotion.next_velocity().
 	var quiet_factor := _drive_factor(s)
 	var eng_g := _grade(s, "ENG")
 	var ot_factor := EngineeringOpsType.overthrust_factor(s, eng_g) if quiet_factor >= 0.99 else 1.0
+	var gw: Dictionary = terrain_ops.gravity_well_at(Vector2(s["pos"])) if terrain_ops != null else {"active": false}
+	var in_grav_well: bool = bool(gw.get("active", false))
 	var turn_rate: float = _pivot_rate_rad(s, true)
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
 	var step_turn: float = turn_rate * dt
-	# Build 89: a dark ship has no drive to turn with; it holds its heading until the drive is lit.
+	# Build 89 + Build 411: Dark ships hold heading unless riding a moon gravity-assist slingshot.
 	if not StealthType.drive_on(s, game_time):
-		step_turn = 0.0
+		step_turn = (turn_rate * 0.65 * dt) if in_grav_well else 0.0
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	# Silent running (and going loud) holds the drive to a share of top speed and acceleration.
@@ -6930,7 +6963,52 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"]) * ot_factor
 	if not bool(s.get("coast", false)) and quiet_factor > 0.0:
 		s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
+	# Build 411 (Packet 12): Moon Gravity-Assist Slingshot (+35% free Δv & turn with zero impeller spike, works Silent/Dark).
+	if in_grav_well:
+		var gv: Vector2 = Vector2(s["vel"])
+		var boost_dir: Vector2 = Vector2.RIGHT.rotated(float(s["facing"]))
+		if gv.length() > 0.15:
+			var tang: Vector2 = Vector2(gw.get("tangent_cw", boost_dir))
+			if tang.dot(gv) < 0.0:
+				tang = -tang
+			boost_dir = (boost_dir * 0.55 + tang * 0.45).normalized()
+		var free_dv: float = maxf(0.18, float(s["max_accel"]) * float(terrain_ops.GRAV_WELL_SHIP_BOOST)) * dt
+		gv += boost_dir * free_dv
+		var max_sling: float = float(s["max_speed"]) * (1.0 + float(terrain_ops.GRAV_WELL_SHIP_BOOST))
+		if gv.length() > max_sling:
+			gv = gv.normalized() * max_sling
+		s["vel"] = gv
+		if game_time - float(s.get("last_grav_assist_log", -99.0)) >= 14.0:
+			s["last_grav_assist_log"] = game_time
+			_log("[color=#80f0ff]GRAVITY ASSIST: %s slingshots around %s (+35%% free Δv & turn, zero impeller spike).[/color]" % [_shown_name(s), str(gw.get("name", "moon"))])
 	s["pos"] += s["vel"] * dt
+	# Build 411 (Packet 12): Hard-cover safety push so zero ships ever clip through solid moons/rocks.
+	if terrain_ops != null and not terrain_ops.get_occluders().is_empty():
+		var cur_p: Vector2 = Vector2(s["pos"])
+		for occ in terrain_ops.get_occluders():
+			var oc: Vector2 = Vector2(occ["pos"])
+			var min_r: float = float(occ["radius"]) + 0.65
+			var delta_o: Vector2 = cur_p - oc
+			var dist_o: float = delta_o.length()
+			if dist_o < min_r:
+				var nrm: Vector2 = delta_o / dist_o if dist_o > 0.001 else Vector2.RIGHT
+				cur_p = oc + nrm * min_r
+				s["pos"] = cur_p
+				var sv: Vector2 = Vector2(s["vel"])
+				var vn: float = sv.dot(nrm)
+				if vn < 0.0:
+					s["vel"] = sv - nrm * vn
+	# Build 411 (Packet 12): Terrain Ambush (-2 MQL for 10s when unmasking from behind a solid LOS occluder).
+	if terrain_ops != null and not terrain_ops.get_occluders().is_empty():
+		var foe_a: Dictionary = _nearest_enemy(s)
+		if not foe_a.is_empty():
+			var occ_now: bool = bool(terrain_ops.is_los_blocked(Vector2(s["pos"]), Vector2(foe_a["pos"]))) or (scenario_rt != null and bool(scenario_rt.is_terrain_los_blocked(Vector2(s["pos"]), Vector2(foe_a["pos"]))))
+			if bool(s.get("was_terrain_occluded", false)) and not occ_now:
+				s["terrain_ambush_until"] = game_time + 10.0
+				if game_time - float(s.get("last_ambush_log", -99.0)) >= 12.0:
+					s["last_ambush_log"] = game_time
+					_log("[color=#ffd27a]TERRAIN AMBUSH: %s unmasks from hard cover (-2 MQL on next salvo for 10 s)![/color]" % _shown_name(s))
+			s["was_terrain_occluded"] = occ_now
 	_step_wedge(s, dt)
 
 
@@ -8113,7 +8191,11 @@ func _ai_steer(s: Dictionary) -> void:
 	if desired.length() > top:
 		desired = desired.normalized() * top
 	if desired.length() > 0.05:
-		s["plan_facing"] = desired.angle()
+		var esc_hdg: float = desired.angle()
+		if terrain_ops != null:
+			var av_esc: Dictionary = terrain_ops.avoid_occluders_heading(Vector2(s["pos"]), Vector2(s.get("vel", Vector2.ZERO)), esc_hdg, 20.0)
+			esc_hdg = float(av_esc.get("heading", esc_hdg))
+		s["plan_facing"] = esc_hdg
 	s["plan_thrust"] = clampf(desired.length() / maxf(0.001, top), 0.0, 1.0)
 	s["coast"] = false
 
@@ -9049,6 +9131,8 @@ func _ship_explodes(s: Dictionary) -> void:
 	if tactical_audio != null:
 		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4), 0.0, float(tons))
 	if tons >= 450000:
+		if scenario_rt != null:
+			scenario_rt.spawn_wreck_cloud(Vector2(s["pos"]), _shown_name(s))
 		_music_battle_capital_lost_sec = 75.0
 		_music_battle_capital_lost = true
 		if music_manager != null:
@@ -9090,6 +9174,7 @@ func _process_destroyed_ships() -> void:
 		if s["alive"] and lost:
 			var was_side_flag: bool = (str(s.get("id", "")) == str(_side_flagship(_is_hostile(s)).get("id", "")))
 			s["alive"] = false
+			s["overthrust"] = false
 			s["destroyed_turn"] = turn
 			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})

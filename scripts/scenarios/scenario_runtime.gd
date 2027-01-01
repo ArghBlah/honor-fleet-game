@@ -19,6 +19,17 @@ const RESCUE_TRANSFER_S := 4.0
 const FORT_AURA_RANGE := 36.0
 const FORT_PD_RANGE := 32.0
 const FORT_PD_COOLDOWN_S := 3.5
+# Build 411 (Packet 12): Weaponized surroundings constants.
+const DEPOT_REARM_RANGE := 12.0
+const DEPOT_REARM_TIME := 10.0
+const DEPOT_REARM_MAX_SPEED := 1.2
+const DEPOT_REARM_CM_FRAC := 0.25
+const JUMP_ESCAPE_TIME := 10.0
+const JUMP_ESCAPE_MAX_SPEED := 1.5
+const WRECK_CLOUD_RADIUS := 6.0
+const WRECK_CLOUD_DURATION := 45.0
+const FORT_ASSAULT_RANGE := 28.0
+const FORT_ASSAULT_COOLDOWN := 4.0
 
 var g: Control
 var active: Dictionary = {}
@@ -28,6 +39,9 @@ var crippled_ships: Array = []
 var reinforcements: Array = []
 var reinf_flashes: Array = []       # {"pos": Vector2, "age": float, "duration": float, "side": String}
 var fort_pd_flashes: Array = []     # {"from": Vector2, "to": Vector2, "side": String, "age": float, "duration": float}
+var fort_attack_flashes: Array = [] # {"from": Vector2, "to": Vector2, "side": String, "age": float, "duration": float}
+var ion_storms: Array = []          # {"pos": Vector2, "radius": float, "age": float, "duration": float, "hostile": bool}
+var wreck_clouds: Array = []        # {"pos": Vector2, "radius": float, "age": float, "duration": float, "name": String}
 var objectives: Array = []
 var guided_steps: Array = []        # Build 321: optional self-guided tactical drill checklist
 var _drill_alpha_salvo_fired := false
@@ -73,6 +87,9 @@ func clear() -> void:
 	reinforcements = []
 	reinf_flashes = []
 	fort_pd_flashes = []
+	fort_attack_flashes = []
+	ion_storms = []
+	wreck_clouds = []
 	objectives = []
 	guided_steps = []
 	_drill_alpha_salvo_fired = false
@@ -128,9 +145,14 @@ func load_scenario(sc: Dictionary) -> void:
 			"sin_rot": sin(rot_rad),
 			"infra_kind": str(t_item.get("infra_kind", "")),
 			"owner_side": str(t_item.get("owner_side", "neutral")),
+			"initial_owner_side": str(t_item.get("owner_side", "neutral")),
 			"tier": int(t_item.get("tier", 1)),
 			"sensor_range": float(t_item.get("sensor_range", 0.0)),
 			"fouled": bool(t_item.get("fouled", false)),
+			"suppressed": false,
+			"captured": false,
+			"hp_max": float(80 + clampi(int(t_item.get("tier", 1)), 1, 3) * 60),
+			"hp": float(80 + clampi(int(t_item.get("tier", 1)), 1, 3) * 60),
 			"pd_cooldown": 0.0,
 			"pd_logged": false,
 		}
@@ -594,9 +616,111 @@ func _transform_unit_ellipse(unit_pts: PackedVector2Array, center: Vector2, px: 
 	return out_pts
 
 
+func _segment_hits_circle(a: Vector2, b: Vector2, center: Vector2, rad: float) -> bool:
+	if a.distance_squared_to(center) <= rad * rad or b.distance_squared_to(center) <= rad * rad:
+		return true
+	var seg: Vector2 = b - a
+	var lsq: float = seg.length_squared()
+	if lsq <= 0.0001:
+		return false
+	var t: float = clampf((center - a).dot(seg) / lsq, 0.0, 1.0)
+	return (a + seg * t).distance_squared_to(center) <= rad * rad
+
+
+func point_in_nebula(p: Vector2) -> bool:
+	for t_item in terrain:
+		if str(t_item.get("kind", "")) != "nebula":
+			continue
+		if ScenarioDataType.point_in_terrain(p, Vector2(t_item["pos"]), Vector2(t_item["radii"]), float(t_item.get("rotation_deg", 0.0))):
+			return true
+	return false
+
+
+func spawn_ion_storm(pos: Vector2, radius: float, duration: float, hostile: bool) -> void:
+	ion_storms.append({
+		"pos": pos,
+		"radius": maxf(6.0, radius),
+		"age": 0.0,
+		"duration": maxf(5.0, duration),
+		"hostile": hostile,
+	})
+	if ion_storms.size() > 12:
+		ion_storms.pop_front()
+
+
+func spawn_wreck_cloud(pos: Vector2, ship_name: String, radius: float = WRECK_CLOUD_RADIUS, duration: float = WRECK_CLOUD_DURATION) -> void:
+	wreck_clouds.append({
+		"pos": pos,
+		"radius": maxf(3.0, radius),
+		"age": 0.0,
+		"duration": maxf(10.0, duration),
+		"name": ship_name,
+	})
+	if wreck_clouds.size() > 12:
+		wreck_clouds.pop_front()
+	if g != null:
+		g._log("[color=#ffaa66]IONIZED WRECK CLOUD: %s detonation creates a %.0f hx sensor-masking debris cloud (%.0f s, +2 ECM).[/color]" % [ship_name, radius, duration])
+
+
+func point_in_wreck_cloud(p: Vector2) -> bool:
+	for wc in wreck_clouds:
+		var rad: float = float(wc["radius"])
+		if p.distance_squared_to(Vector2(wc["pos"])) <= rad * rad:
+			return true
+	return false
+
+
+func ecm_mod_at(p: Vector2) -> int:
+	var bonus: int = 0
+	if point_in_wreck_cloud(p):
+		bonus += 2
+	for st in ion_storms:
+		var rad: float = float(st["radius"])
+		if p.distance_squared_to(Vector2(st["pos"])) <= rad * rad:
+			bonus += 1
+			break
+	return bonus
+
+
+func damage_fort(fort_id: String, dmg: float, attacker_name: String = "") -> bool:
+	for t_item in terrain:
+		var td: Dictionary = t_item
+		if str(td.get("id", "")) != fort_id or str(td.get("infra_kind", "")) != "fort":
+			continue
+		if bool(td.get("suppressed", false)):
+			return false
+		var hp: float = maxf(0.0, float(td.get("hp", 140.0)) - dmg)
+		td["hp"] = hp
+		if hp <= 0.0:
+			td["suppressed"] = true
+			td["fouled"] = true
+			if g != null:
+				var by_txt: String = (" by %s" % attacker_name) if attacker_name != "" else ""
+				g._log("[color=#ffaa44]ORBITAL FORT SUPPRESSED: %s knocked offline%s — PD and fire-control aura stripped![/color]" % [str(td.get("name", "Orbital Fort")), by_txt])
+		return true
+	return false
+
+
+func fort_battle_outcomes() -> Array:
+	var out: Array = []
+	for t_item in terrain:
+		var td: Dictionary = t_item
+		if str(td.get("kind", "")) != "station" or str(td.get("infra_kind", "")) != "fort":
+			continue
+		if bool(td.get("suppressed", false)) or bool(td.get("captured", false)):
+			out.append({
+				"id": str(td.get("id", "")),
+				"name": str(td.get("name", "Orbital Fort")),
+				"initial_owner_side": str(td.get("initial_owner_side", "neutral")),
+				"owner_side": str(td.get("owner_side", "neutral")),
+				"tier": int(td.get("tier", 1)),
+				"suppressed": bool(td.get("suppressed", false)),
+				"captured": bool(td.get("captured", false)),
+			})
+	return out
+
+
 func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
-	if terrain.is_empty():
-		return 1.0
 	var mult := 1.0
 	for t_item in terrain:
 		var kind := str(t_item["kind"])
@@ -615,11 +739,18 @@ func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
 		var eff_radii := radii * 0.90 if kind == "nebula" else radii
 		if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(observer_pos, target_pos, pos, eff_radii, rot):
 			mult = minf(mult, ScenarioDataType.terrain_sensor_mult(kind, str(t_item.get("density", "standard"))))
+	# Build 411 (Packet 12): Nebula Ion-Storm Surges and Capital Ionized Wreck Clouds degrade sensors.
+	for st in ion_storms:
+		if _segment_hits_circle(observer_pos, target_pos, Vector2(st["pos"]), float(st["radius"])):
+			mult = minf(mult, 0.45)
+	for wc in wreck_clouds:
+		if _segment_hits_circle(observer_pos, target_pos, Vector2(wc["pos"]), float(wc["radius"])):
+			mult = minf(mult, 0.35)
 	return mult
 
 
 func is_terrain_los_blocked(from_pos: Vector2, to_pos: Vector2) -> bool:
-	if terrain.is_empty() or from_pos.distance_to(to_pos) <= 16.0:
+	if from_pos.distance_to(to_pos) <= 16.0:
 		return false
 	for t_item in terrain:
 		var td: Dictionary = t_item
@@ -635,6 +766,14 @@ func is_terrain_los_blocked(from_pos: Vector2, to_pos: Vector2) -> bool:
 		if ScenarioDataType.point_in_terrain(from_pos, pos, core_r, rot) or ScenarioDataType.point_in_terrain(to_pos, pos, core_r, rot):
 			continue
 		if ScenarioDataType.segment_hits_terrain(from_pos, to_pos, pos, core_r, rot):
+			return true
+	# Build 411 (Packet 12): Capital wreck clouds break passive LOS across the cloud.
+	for wc in wreck_clouds:
+		var wpos: Vector2 = Vector2(wc["pos"])
+		var wr: float = float(wc["radius"]) * 0.85
+		if from_pos.distance_squared_to(wpos) <= wr * wr or to_pos.distance_squared_to(wpos) <= wr * wr:
+			continue
+		if _segment_hits_circle(from_pos, to_pos, wpos, wr):
 			return true
 	return false
 
@@ -658,6 +797,12 @@ func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
 			var rot: float = float(td.get("rotation_deg", 0.0))
 			if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, radii, rot):
 				worst = maxi(worst, ScenarioDataType.terrain_mql_penalty(kind, str(td.get("density", "standard"))))
+	for st in ion_storms:
+		if _segment_hits_circle(shooter_pos, target_pos, Vector2(st["pos"]), float(st["radius"])):
+			worst = maxi(worst, 1)
+	for wc in wreck_clouds:
+		if _segment_hits_circle(shooter_pos, target_pos, Vector2(wc["pos"]), float(wc["radius"])):
+			worst = maxi(worst, 1)
 	if g != null and g.terrain_ops != null and bool(g.terrain_ops.is_los_blocked(shooter_pos, target_pos)):
 		worst = mini(4, worst + 1)
 	return worst
@@ -723,7 +868,7 @@ func fort_mql_bonus(shooter_pos: Vector2, shooter_side: String) -> int:
 		var td: Dictionary = t_item
 		if str(td.get("kind", "")) != "station" or str(td.get("infra_kind", "")) != "fort":
 			continue
-		if str(td.get("owner_side", "neutral")) != shooter_side or bool(td.get("fouled", false)):
+		if str(td.get("owner_side", "neutral")) != shooter_side or bool(td.get("fouled", false)) or bool(td.get("suppressed", false)):
 			continue
 		var ftier: int = clampi(int(td.get("tier", 1)), 1, 3)
 		if Vector2(td["pos"]).distance_to(shooter_pos) <= fort_aura_range(ftier):
@@ -734,13 +879,41 @@ func fort_mql_bonus(shooter_pos: Vector2, shooter_side: String) -> int:
 func _step_orbital_infrastructure(dt: float) -> void:
 	for t_item in terrain:
 		var td: Dictionary = t_item
-		if str(td.get("kind", "")) != "station":
+		var t_kind: String = str(td.get("kind", ""))
+		# Build 411 (Packet 12): Jump-Point 10s Emergency Tactical Translation.
+		if t_kind == "jump_point":
+			var jp_pos: Vector2 = Vector2(td["pos"])
+			var jp_r: float = maxf(8.0, float(td.get("radius", 18.0)))
+			for sh_j in g.fleet:
+				var sj: Dictionary = sh_j
+				if not bool(sj.get("alive", false)) or bool(sj.get("withdrawn", false)):
+					continue
+				var in_ring: bool = Vector2(sj["pos"]).distance_to(jp_pos) <= jp_r
+				var spd_j: float = Vector2(sj.get("vel", Vector2.ZERO)).length()
+				var wants_jump: bool = in_ring and (bool(sj.get("withdraw_ordered", false)) or spd_j <= JUMP_ESCAPE_MAX_SPEED)
+				if wants_jump:
+					var jt: float = float(sj.get("jump_escape_t", 0.0)) + dt
+					sj["jump_escape_t"] = jt
+					sj["jump_escape_id"] = str(td.get("id", ""))
+					if jt >= JUMP_ESCAPE_TIME:
+						sj["withdrawn"] = true
+						sj["alive"] = false
+						sj["overthrust"] = false
+						sj["jump_escape_t"] = 0.0
+						reinf_flashes.append({"pos": Vector2(sj["pos"]), "age": 0.0, "duration": 1.6, "side": str(sj.get("side", "friendly"))})
+						var jcol: String = "#80f0ff" if str(sj.get("side", "")) == "friendly" else "#ff9966"
+						g._log("[color=%s]EMERGENCY TRANSLATION: %s jumped safely out of the battlespace via %s![/color]" % [jcol, g._shown_name(sj), str(td.get("name", "Jump Point"))])
+				elif str(sj.get("jump_escape_id", "")) == str(td.get("id", "")):
+					sj["jump_escape_t"] = 0.0
+					sj["jump_escape_id"] = ""
+			continue
+		if t_kind != "station":
 			continue
 		var o_side: String = str(td.get("owner_side", "neutral"))
 		if o_side != "friendly" and o_side != "hostile":
 			continue
 		var st_pos: Vector2 = Vector2(td["pos"])
-		var is_fouled: bool = bool(td.get("fouled", false))
+		var is_fouled: bool = bool(td.get("fouled", false)) or bool(td.get("suppressed", false))
 		var s_rng: float = float(td.get("sensor_range", 0.0))
 		if not is_fouled and s_rng > 1.0:
 			var targets: Array = g.hostiles if o_side == "friendly" else g.friendlies
@@ -750,7 +923,34 @@ func _step_orbital_infrastructure(dt: float) -> void:
 					continue
 				if Vector2(e["pos"]).distance_to(st_pos) <= g._detect_range(s_rng, e):
 					g._record_sensor_hold(o_side, str(e["id"]), st_pos, g.game_time + 1.0)
-		if str(td.get("infra_kind", "")) == "fort" and not is_fouled:
+		var ikind: String = str(td.get("infra_kind", ""))
+		# Build 411 (Packet 12): Supply Depot 12 hx / 10 s Emergency Rearm Tether (+25% CMs at low speed).
+		if ikind == "depot" and not is_fouled:
+			var allies_d: Array = g.friendlies if o_side == "friendly" else g.hostiles
+			for a_item in allies_d:
+				var ash: Dictionary = a_item
+				if not bool(ash.get("alive", false)) or bool(ash.get("depot_rearmed", false)):
+					continue
+				var d_dep: float = Vector2(ash["pos"]).distance_to(st_pos)
+				var spd_a: float = Vector2(ash.get("vel", Vector2.ZERO)).length()
+				if d_dep <= DEPOT_REARM_RANGE and spd_a <= DEPOT_REARM_MAX_SPEED:
+					var rt: float = float(ash.get("depot_rearm_t", 0.0)) + dt
+					ash["depot_rearm_t"] = rt
+					ash["depot_rearm_id"] = str(td.get("id", ""))
+					if rt >= DEPOT_REARM_TIME:
+						var cm_max: int = int(ash.get("cm_max", 0))
+						if cm_max <= 0:
+							cm_max = maxi(16, int(ash.get("cm_left", 16)))
+						var add_cm: int = maxi(4, roundi(float(cm_max) * DEPOT_REARM_CM_FRAC))
+						ash["cm_left"] = mini(cm_max, int(ash.get("cm_left", 0)) + add_cm)
+						ash["depot_rearmed"] = true
+						ash["depot_rearm_t"] = 0.0
+						ash["depot_rearm_id"] = ""
+						g._log("[color=#66ffaa]EMERGENCY REARM: %s resupplied +%d CMs via %s tether![/color]" % [g._shown_name(ash), add_cm, str(td.get("name", "Supply Depot"))])
+				elif str(ash.get("depot_rearm_id", "")) == str(td.get("id", "")):
+					ash["depot_rearm_t"] = 0.0
+					ash["depot_rearm_id"] = ""
+		if ikind == "fort" and not is_fouled:
 			var ftier: int = clampi(int(td.get("tier", 1)), 1, 3)
 			var cd: float = maxf(0.0, float(td.get("pd_cooldown", 0.0)) - dt)
 			if cd <= 0.0:
@@ -787,13 +987,44 @@ func _step_orbital_infrastructure(dt: float) -> void:
 					td["pd_cooldown"] = 0.0
 			else:
 				td["pd_cooldown"] = cd
+			# Build 411 (Packet 12): Warships within 28 hx suppress enemy Orbital Forts with beam/salvo fire.
+			var attackers: Array = g.hostiles if o_side == "friendly" else g.friendlies
+			for atk_item in attackers:
+				var atk: Dictionary = atk_item
+				if not bool(atk.get("alive", false)) or bool(atk.get("hulked", false)) or bool(atk.get("struck", false)):
+					continue
+				if Vector2(atk["pos"]).distance_to(st_pos) > FORT_ASSAULT_RANGE:
+					continue
+				var last_fa: float = float(atk.get("last_fort_assault_t", -99.0))
+				if float(g.game_time) - last_fa < FORT_ASSAULT_COOLDOWN:
+					continue
+				atk["last_fort_assault_t"] = float(g.game_time)
+				var tons_a: float = float((atk.get("data", {}) as Dictionary).get("tonnage_kt", 100.0))
+				var fdmg: float = clampf(14.0 + tons_a * 0.035, 16.0, 42.0)
+				fort_attack_flashes.append({
+					"from": Vector2(atk["pos"]),
+					"to": st_pos,
+					"side": str(atk.get("side", "friendly")),
+					"age": 0.0,
+					"duration": 0.55,
+				})
+				damage_fort(str(td.get("id", "")), fdmg, g._shown_name(atk))
+				if bool(td.get("suppressed", false)):
+					break
 
 
 # ---------- Per-Tick Step (Traders, Reinforcements, Transfers, Objectives) ----------
 
 func step(dt: float) -> void:
-	if not is_active():
-		return
+	# Build 411 (Packet 12): Step dynamic battlefield fields even in non-scenario skirmishes.
+	for st in ion_storms:
+		st["age"] = float(st["age"]) + dt
+	if not ion_storms.is_empty():
+		ion_storms = ion_storms.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	for wc in wreck_clouds:
+		wc["age"] = float(wc["age"]) + dt
+	if not wreck_clouds.is_empty():
+		wreck_clouds = wreck_clouds.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	for rf_fx in reinf_flashes:
 		rf_fx["age"] = float(rf_fx["age"]) + dt
 	if not reinf_flashes.is_empty():
@@ -802,6 +1033,12 @@ func step(dt: float) -> void:
 		pd_fx["age"] = float(pd_fx["age"]) + dt
 	if not fort_pd_flashes.is_empty():
 		fort_pd_flashes = fort_pd_flashes.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	for fa_fx in fort_attack_flashes:
+		fa_fx["age"] = float(fa_fx["age"]) + dt
+	if not fort_attack_flashes.is_empty():
+		fort_attack_flashes = fort_attack_flashes.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	if not is_active():
+		return
 	_step_orbital_infrastructure(dt)
 
 	for trader in traders:
@@ -985,10 +1222,19 @@ func available_interaction() -> Dictionary:
 			if bool(trader["alive"]) and str(trader["role"]) == "suspicious" and bool(trader["spotted"]) and not bool(trader["inspected"]) and not _transfer_pending(str(trader["id"])):
 				if fpos.distance_to(Vector2(trader["pos"])) <= INTERACT_RANGE:
 					return {"kind": "inspect", "ship_id": str(fs["id"]), "ship_name": str(fs["name"]), "target_id": str(trader["id"]), "target_name": str(trader["name"]), "label": "Board & Inspect (%s -> %s)" % [str(fs["name"]), str(trader["name"])]}
+		if int(fs.get("marines_aboard", 0)) > 0:
+			for t_item in terrain:
+				var td: Dictionary = t_item
+				if str(td.get("kind", "")) != "station" or str(td.get("infra_kind", "")) != "fort":
+					continue
+				if str(td.get("owner_side", "")) != "hostile" or bool(td.get("captured", false)) or _transfer_pending(str(td.get("id", ""))):
+					continue
+				if fpos.distance_to(Vector2(td["pos"])) <= INTERACT_RANGE:
+					return {"kind": "capture_fort", "ship_id": str(fs["id"]), "ship_name": str(fs["name"]), "target_id": str(td["id"]), "target_name": str(td["name"]), "label": "Board & Capture Fort (%s -> %s)" % [str(fs["name"]), str(td["name"])]}
 	return {}
 
 
-# Build 287: Allow standard tactical Board mode + right-click to board suspicious merchants & crippled ships.
+# Build 287: Allow standard tactical Board mode + right-click to board suspicious merchants, crippled ships & enemy forts.
 func has_boardable_scenario_targets() -> bool:
 	if not is_active():
 		return false
@@ -997,6 +1243,10 @@ func has_boardable_scenario_targets() -> bool:
 			return true
 	for trader in traders:
 		if bool(trader["alive"]) and str(trader["role"]) == "suspicious" and bool(trader["spotted"]) and not bool(trader["inspected"]) and not _transfer_pending(str(trader["id"])):
+			return true
+	for t_item in terrain:
+		var td: Dictionary = t_item
+		if str(td.get("kind", "")) == "station" and str(td.get("infra_kind", "")) == "fort" and str(td.get("owner_side", "")) == "hostile" and not bool(td.get("captured", false)) and not _transfer_pending(str(td.get("id", ""))):
 			return true
 	return false
 
@@ -1025,6 +1275,15 @@ func scenario_board_target_at(screen_pos: Vector2, pick_r: float = 28.0) -> Dict
 		if dd_t <= best_d:
 			best_d = dd_t
 			best = {"kind": "inspect", "target_id": str(trader["id"]), "target_name": str(trader["name"]), "pos": Vector2(trader["pos"])}
+	for t_item in terrain:
+		var td: Dictionary = t_item
+		if str(td.get("kind", "")) != "station" or str(td.get("infra_kind", "")) != "fort" or str(td.get("owner_side", "")) != "hostile" or bool(td.get("captured", false)) or _transfer_pending(str(td.get("id", ""))):
+			continue
+		var sp_f: Vector2 = mid_scr + (Vector2(td["pos"]) - mid_w) * px_v
+		var dd_f: float = sp_f.distance_to(screen_pos)
+		if dd_f <= best_d:
+			best_d = dd_f
+			best = {"kind": "capture_fort", "target_id": str(td["id"]), "target_name": str(td["name"]), "pos": Vector2(td["pos"])}
 	return best
 
 
@@ -1071,7 +1330,8 @@ func trigger_interaction(info: Dictionary) -> void:
 		"target_id": str(info["target_id"]),
 		"left": RESCUE_TRANSFER_S,
 	})
-	var verb := "sends rescue shuttles to evacuate" if str(info["kind"]) == "rescue" else "sends a Marine inspection party to board"
+	var k_tr: String = str(info["kind"])
+	var verb := "sends rescue shuttles to evacuate" if k_tr == "rescue" else ("launches Marine assault shuttles to capture" if k_tr == "capture_fort" else "sends a Marine inspection party to board")
 	g._log("[color=#80f0ff]%s %s %s (%.0f s transfer).[/color]" % [str(info["ship_name"]), verb, str(info["target_name"]), RESCUE_TRANSFER_S])
 
 
@@ -1095,6 +1355,16 @@ func _complete_transfer(tx: Dictionary, ship: Dictionary) -> void:
 		trader["inspected"] = true
 		trader["detained"] = true
 		_open_inspect_decision(ship, trader)
+	elif kind == "capture_fort":
+		var fort_d: Dictionary = _terrain_by_id(str(tx["target_id"]))
+		if fort_d.is_empty():
+			return
+		fort_d["owner_side"] = "friendly"
+		fort_d["captured"] = true
+		fort_d["suppressed"] = false
+		fort_d["fouled"] = false
+		fort_d["hp"] = float(fort_d.get("hp_max", 140.0)) * 0.5
+		g._log("[color=#66ffaa]ORBITAL FORT CAPTURED: Marines from %s seized %s — PD and fire-control aura now under our control![/color]" % [str(ship["name"]), str(fort_d.get("name", "Orbital Fort"))])
 
 
 func _open_inspect_decision(ship: Dictionary, trader: Dictionary) -> void:
@@ -1614,7 +1884,35 @@ func _draw_station_label(c: Vector2, half_h: float, label_txt: String, col: Colo
 	g.draw_string(font, Vector2(box_pos.x + pad_x, box_pos.y + 12.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 
+func _draw_dynamic_battlefield_fields(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	# Build 411 (Packet 12): Nebula Ion-Storm Surges and Capital Ionized Wreck Clouds.
+	for st in ion_storms:
+		var sc: Vector2 = mid_screen + (Vector2(st["pos"]) - mid_world) * px
+		var sr_px: float = maxf(10.0, float(st["radius"]) * px)
+		var fade_s: float = clampf(1.0 - float(st["age"]) / maxf(1.0, float(st["duration"])), 0.15, 1.0)
+		g.draw_circle(sc, sr_px, Color(0.55, 0.32, 0.98, 0.14 * fade_s))
+		g.draw_arc(sc, sr_px, 0.0, TAU, 48, Color(0.74, 0.52, 1.0, 0.58 * fade_s), 1.6, true)
+		var rem_s: float = maxf(0.0, float(st["duration"]) - float(st["age"]))
+		g.draw_string(font, sc + Vector2(-48.0, -sr_px - 5.0), "ION STORM SURGE (%.0fs)" % rem_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.68, 1.0, 0.90 * fade_s))
+	for wc in wreck_clouds:
+		var wc_c: Vector2 = mid_screen + (Vector2(wc["pos"]) - mid_world) * px
+		var wr_px: float = maxf(8.0, float(wc["radius"]) * px)
+		var fade_w: float = clampf(1.0 - float(wc["age"]) / maxf(1.0, float(wc["duration"])), 0.18, 1.0)
+		g.draw_circle(wc_c, wr_px, Color(0.95, 0.52, 0.24, 0.16 * fade_w))
+		g.draw_arc(wc_c, wr_px, 0.0, TAU, 36, Color(1.0, 0.68, 0.36, 0.52 * fade_w), 1.3, true)
+		var rem_w: float = maxf(0.0, float(wc["duration"]) - float(wc["age"]))
+		g.draw_string(font, wc_c + Vector2(-52.0, -wr_px - 4.0), "WRECK CLOUD · +2 ECM (%.0fs)" % rem_w, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.78, 0.48, 0.88 * fade_w))
+	for fa_fx in fort_attack_flashes:
+		var a_from: Vector2 = mid_screen + (Vector2(fa_fx["from"]) - mid_world) * px
+		var a_to: Vector2 = mid_screen + (Vector2(fa_fx["to"]) - mid_world) * px
+		var alpha_fa: float = 1.0 - clampf(float(fa_fx["age"]) / maxf(0.05, float(fa_fx["duration"])), 0.0, 1.0)
+		var acol: Color = Color(0.42, 0.96, 1.0, alpha_fa) if str(fa_fx["side"]) == "friendly" else Color(1.0, 0.45, 0.32, alpha_fa)
+		g.draw_line(a_from, a_to, acol, 2.4, true)
+		g.draw_circle(a_to, 4.5 * alpha_fa, Color(1.0, 0.86, 0.45, alpha_fa))
+
+
 func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	_draw_dynamic_battlefield_fields(mid_world, mid_screen, px, font)
 	if not is_active():
 		return
 	for t_item in terrain:
@@ -1829,6 +2127,13 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						_draw_station_label(c, lbl_half_h, "SHIPYARD: %s" % str(t_item["name"]), y_col, font)
 					elif ikind == "depot":
 						var d_col := Color(0.34, 0.94, 0.64, 0.95) if o_side != "hostile" else Color(1.0, 0.58, 0.36, 0.95)
+						if not is_f:
+							g.draw_arc(c, DEPOT_REARM_RANGE * px, 0.0, TAU, 40, Color(d_col.r, d_col.g, d_col.b, 0.22), 1.1, true)
+							for rsh in (g.friendlies if o_side == "friendly" else g.hostiles):
+								if bool(rsh.get("alive", false)) and str(rsh.get("depot_rearm_id", "")) == str(t_item.get("id", "")) and float(rsh.get("depot_rearm_t", 0.0)) > 0.05:
+									var rsp: Vector2 = mid_screen + (Vector2(rsh["pos"]) - mid_world) * px
+									g.draw_line(c, rsp, Color(0.42, 1.0, 0.72, 0.75), 1.8, true)
+									g.draw_string(font, (c + rsp) * 0.5 + Vector2(6.0, -4.0), "REARM %.1fs" % maxf(0.0, DEPOT_REARM_TIME - float(rsh["depot_rearm_t"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.55, 1.0, 0.78, 0.95))
 						var drew_d: bool = _draw_station_visual("depot", c, sr, d_col)
 						if drew_d:
 							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(d_col.r, d_col.g, d_col.b, ring_a), 1.2, true)
@@ -1836,10 +2141,14 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 							var box_r := Rect2(c - Vector2(sr * 0.78, sr * 0.78), Vector2(sr * 1.56, sr * 1.56))
 							g.draw_rect(box_r, Color(d_col.r, d_col.g, d_col.b, 0.22), true)
 							g.draw_rect(box_r, d_col, false, 1.8)
-						_draw_station_label(c, lbl_half_h, "DEPOT: %s" % str(t_item["name"]), d_col, font)
+						_draw_station_label(c, lbl_half_h, "DEPOT: %s [12hx CM REARM]" % str(t_item["name"]), d_col, font)
 					elif ikind == "fort":
+						var is_sup: bool = bool(t_item.get("suppressed", false))
+						var is_cap: bool = bool(t_item.get("captured", false))
 						var f_col := Color(0.45, 0.92, 1.0, 0.98) if o_side == "friendly" else (Color(1.0, 0.45, 0.36, 0.98) if o_side == "hostile" else Color(0.76, 0.86, 0.96, 0.92))
-						if is_f:
+						if is_sup:
+							f_col = Color(0.62, 0.64, 0.68, 0.82)
+						elif is_f:
 							f_col = Color(0.88, 0.45, 0.88, 0.92)
 						var drew_f: bool = _draw_station_visual("fort", c, sr, f_col)
 						if drew_f:
@@ -1851,8 +2160,15 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 							g.draw_colored_polygon(f_pts, Color(f_col.r, f_col.g, f_col.b, 0.34))
 							f_pts.append(f_pts[0])
 							g.draw_polyline(f_pts, f_col, 2.0, true)
+						var fhp: float = float(t_item.get("hp", 140.0))
+						var fhp_max: float = maxf(1.0, float(t_item.get("hp_max", 140.0)))
+						if fhp < fhp_max and not is_sup:
+							var bw: float = 42.0
+							var br := Rect2(c.x - bw * 0.5, c.y + lbl_half_h + 17.0, bw, 4.0)
+							g.draw_rect(br, Color(0.05, 0.08, 0.12, 0.85), true)
+							g.draw_rect(Rect2(br.position, Vector2(bw * clampf(fhp / fhp_max, 0.0, 1.0), 4.0)), f_col, true)
 						var fmql: int = fort_mql_bonus_for_tier(ftier)
-						var f_tag := "%s [FOULED]" % str(t_item["name"]) if is_f else "ORBITAL FORT: %s [T%d · PD · %d MQL]" % [str(t_item["name"]), ftier, fmql]
+						var f_tag := "%s [SUPPRESSED]" % str(t_item["name"]) if is_sup else ("%s [FOULED]" % str(t_item["name"]) if is_f else "ORBITAL FORT: %s [T%d · PD · %d MQL%s]" % [str(t_item["name"]), ftier, fmql, " · CAPTURED" if is_cap else ""])
 						_draw_station_label(c, lbl_half_h, f_tag, f_col, font)
 					elif ikind == "claim_station":
 						var c_col := Color(0.42, 0.94, 0.98, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
@@ -1881,7 +2197,13 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_circle(c, max_r_px, Color(0.25, 0.85, 1.0, 0.08))
 				g.draw_arc(c, max_r_px, 0.0, TAU, 64, Color(0.45, 0.95, 1.0, 0.72), 2.0, true)
 				g.draw_arc(c, maxf(6.0, max_r_px * 0.35), 0.0, TAU, 32, Color(1.0, 0.88, 0.42, 0.85), 1.5, true)
-				g.draw_string(font, c + Vector2(-36, -max_r_px - 6), "JUMP POINT: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.96, 1.0, 0.95))
+				g.draw_string(font, c + Vector2(-58, -max_r_px - 6), "JUMP POINT: %s [10s EXIT]" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.96, 1.0, 0.95))
+				for jsh in g.fleet:
+					if bool(jsh.get("alive", false)) and str(jsh.get("jump_escape_id", "")) == str(t_item.get("id", "")) and float(jsh.get("jump_escape_t", 0.0)) > 0.05:
+						var jsp: Vector2 = mid_screen + (Vector2(jsh["pos"]) - mid_world) * px
+						var jfrac: float = clampf(float(jsh["jump_escape_t"]) / JUMP_ESCAPE_TIME, 0.0, 1.0)
+						g.draw_arc(jsp, 16.0, -PI * 0.5, -PI * 0.5 + TAU * jfrac, 24, Color(0.45, 0.98, 1.0, 0.95), 2.4, true)
+						g.draw_string(font, jsp + Vector2(18.0, -4.0), "TRANSLATING %.1fs" % maxf(0.0, JUMP_ESCAPE_TIME - float(jsh["jump_escape_t"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.55, 0.98, 1.0, 0.98))
 	# Hyper-translation reinforcement flashes
 	for rf_fx in reinf_flashes:
 		var rc: Vector2 = mid_screen + (Vector2(rf_fx["pos"]) - mid_world) * px
