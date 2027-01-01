@@ -419,10 +419,34 @@ func _place_side_in_zones(ships: Array, zones: Array, auto_face: float, is_hosti
 			var origin := rect.get_center()
 			var face := _zone_facing(zones[zi], auto_face)
 			var offsets: Array = g.FormationPlannerType.slot_offsets(form_type, grp.size(), form_spacing)
+			var rot_offsets: Array[Vector2] = []
+			var min_ox: float = INF
+			var max_ox: float = -INF
+			var min_oy: float = INF
+			var max_oy: float = -INF
 			for k in range(mini(grp.size(), offsets.size())):
-				var raw_p: Vector2 = origin + (offsets[k] as Vector2).rotated(face)
+				var ro: Vector2 = (offsets[k] as Vector2).rotated(face)
+				rot_offsets.append(ro)
+				min_ox = minf(min_ox, ro.x)
+				max_ox = maxf(max_ox, ro.x)
+				min_oy = minf(min_oy, ro.y)
+				max_oy = maxf(max_oy, ro.y)
+			var fit_scale: float = 1.0
+			if not rot_offsets.is_empty():
+				var usable_w: float = maxf(6.0, rect.size.x - 6.0)
+				var usable_h: float = maxf(6.0, rect.size.y - 6.0)
+				var span_x: float = max_ox - min_ox
+				var span_y: float = max_oy - min_oy
+				if span_x > usable_w and span_x > 0.001:
+					fit_scale = minf(fit_scale, usable_w / span_x)
+				if span_y > usable_h and span_y > 0.001:
+					fit_scale = minf(fit_scale, usable_h / span_y)
+			var box_center := Vector2((min_ox + max_ox) * 0.5, (min_oy + max_oy) * 0.5) if not rot_offsets.is_empty() else Vector2.ZERO
+			for k in range(rot_offsets.size()):
+				var raw_p: Vector2 = origin + (rot_offsets[k] - box_center) * fit_scale
 				grp[k]["pos"] = Vector2(clampf(raw_p.x, rect.position.x + 3.0, rect.end.x - 3.0), clampf(raw_p.y, rect.position.y + 3.0, rect.end.y - 3.0))
-			g._form_up(grp, form_type, form_spacing, true)
+			var effective_spacing: float = maxf(2.0, form_spacing * fit_scale)
+			g._form_up(grp, form_type, effective_spacing, true)
 			for ms in grp:
 				ms["formation_settled"] = true
 				if is_hostile:

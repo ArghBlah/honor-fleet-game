@@ -11,8 +11,15 @@ func _pack_replay_cycle(replay_record) -> Dictionary:
 	var thinned: Array = []
 	var samples: Array = replay_record.samples
 	var export_every: int = int(g.REPLAY_EXPORT_EVERY)
+	var has_end: bool = not (replay_record.end_snapshot as Dictionary).is_empty()
+	var dur: float = float(replay_record.duration)
 	for i in range(samples.size()):
 		if i % export_every == 0 or i == samples.size() - 1:
+			# Build 408: avoid duplicating end_snapshot when CycleEventLog.finish() appended it as samples[-1].
+			if i == samples.size() - 1 and has_end:
+				var last_s: Dictionary = samples[i]
+				if absf(float(last_s.get("time", -1.0)) - dur) <= 0.001 and last_s.get("snapshot") == replay_record.end_snapshot:
+					continue
 			thinned.append(samples[i])
 	return {
 		"build": str(g.BUILD_LABEL),

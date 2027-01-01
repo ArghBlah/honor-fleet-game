@@ -604,7 +604,10 @@ func draw_map() -> void:
 		var mv_d: Dictionary = m_v
 		if not bool(mv_d["dead"]) and view.has_point(mid_screen + (Vector2(mv_d["pos"]) - mid_world) * px):
 			salvos_in_view += 1
-	var crowded: bool = salvos_in_view > int(g.map_overlay.salvo_label_limit())
+	var label_cap: int = maxi(8, int(g.map_overlay.salvo_label_limit()))
+	var crowded: bool = salvos_in_view > label_cap
+	var heavy_crowd: bool = salvos_in_view > label_cap * 2
+	var tel_paths_drawn: int = 0
 	var msl_smoke_pts := PackedVector2Array()
 	var msl_smoke_cols := PackedColorArray()
 	var msl_trail_pts := PackedVector2Array()
@@ -707,8 +710,8 @@ func draw_map() -> void:
 		var launch_age: float = maxf(0.0, now_t - float(m.get("launch_time", 0.0)))
 		if m_powered and launch_age < 2.6 and (px >= 1.2 or (bool(m.get("pod_wave", false)) and px >= 0.45)):
 			_draw_missile_launch_eruption(m, ms, missile_dir, mid_world, mid_screen, px, launch_age, col)
-		if px >= 2.2 and t_count > 0:
-			var puff_step: int = maxi(1, int(t_count / 6))
+		if px >= 2.2 and t_count > 0 and (not heavy_crowd or int(m["n"]) >= 12):
+			var puff_step: int = maxi(1, int(t_count / (4 if heavy_crowd else 6)))
 			for pi in range(0, t_count, puff_step):
 				var p_age: float = clampf(1.0 - (now_t - float(trail_times[pi])) / trail_life, 0.0, 1.0) if has_t_times else (float(pi + 1) / float(t_count + 1))
 				if not m_powered and p_age <= 0.12:
@@ -839,8 +842,9 @@ func draw_map() -> void:
 		# In Clean mode (show_salvo_tel == false), show strictly for the currently selected or hovered salvo.
 		if (show_salvo_tel or is_sel_or_hover) and not tgt.is_empty() and bool(tgt.get("alive", false)) and not bool(m.get("lost", false)):
 			var shooter_is_sel: bool = str((m["shooter"] as Dictionary).get("id", "")) == sel_ship
-			var draw_tel_path: bool = is_sel_or_hover or (show_salvo_tel and (tgt_is_sel or shooter_is_sel or (hostile_msl and d <= 64.0) or (not crowded and bool(m.get("linked", false)))))
+			var draw_tel_path: bool = is_sel_or_hover or (show_salvo_tel and (tel_paths_drawn < 24 or tgt_is_sel) and (tgt_is_sel or (not heavy_crowd and shooter_is_sel) or (hostile_msl and ((leak_n >= 1 or d <= 28.0) if heavy_crowd else d <= 64.0)) or (not crowded and bool(m.get("linked", false)))))
 			if draw_tel_path:
+				tel_paths_drawn += 1
 				var tgt_vel_w: Vector2 = Vector2(tgt.get("vel", Vector2.ZERO))
 				var lead_t: float = clampf(eta, 0.0, 25.0)
 				var intercept_w: Vector2 = Vector2(tgt["pos"]) + tgt_vel_w * lead_t
@@ -869,11 +873,13 @@ func draw_map() -> void:
 						g.draw_string(font, intercept_s + Vector2(7.0, 4.0), "T-%.0fs" % eta, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ret_c)
 		if is_sel_or_hover:
 			var pwr_tag: String = " · BURN-OUT" if bool(m.get("drive_exhausted", false)) else (" · COAST" if not m_powered else " · PWR %.0fs" % float(m.get("powered_seconds_remaining", 0.0)))
-			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0fs%s%s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta, pwr_tag, leak_tag], lbl_col])
+			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0fs%s%s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta, pwr_tag, leak_tag], lbl_col, 100000.0])
 		elif hostile_msl and (d <= 56.0 or tgt_is_sel):
-			msl_labels.append([ms + Vector2(8, -6), "%s×%d · %.0fs%s" % [ltag, int(m["n"]), eta, leak_tag], lbl_col])
+			var h_prio: float = (10000.0 if (tgt_is_sel or leak_n >= 1) else 2000.0) + float(int(m["n"])) * 5.0 - d
+			msl_labels.append([ms + Vector2(8, -6), "%s×%d · %.0fs%s" % [ltag, int(m["n"]), eta, leak_tag], lbl_col, h_prio])
 		elif not crowded or bool(m.get("linked", false)) or tgt_is_sel or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
-			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col])
+			var f_prio: float = (500.0 if bool(m.get("linked", false)) else 0.0) + float(int(m["n"])) * 2.0 - d
+			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col, f_prio])
 
 	# Build 301: Render lingering wakes of impacted, disarmed, and intercepted salvos into the same batches.
 	for fm_item in (g.fading_missile_trails as Array):
@@ -934,8 +940,14 @@ func draw_map() -> void:
 		RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
 	if not msl_outline_pts.is_empty():
 		g.draw_multiline_colors(msl_outline_pts, msl_outline_cols, 1.2)
+	if msl_labels.size() > label_cap:
+		msl_labels.sort_custom(func(a: Array, b: Array) -> bool: return float(a[3]) > float(b[3]))
+	var drawn_labels: int = 0
 	for lbl_item in msl_labels:
 		var lbl_arr: Array = lbl_item
+		if drawn_labels >= label_cap and float(lbl_arr[3]) < 99999.0:
+			break
+		drawn_labels += 1
 		g.draw_string(font, lbl_arr[0] as Vector2, str(lbl_arr[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_arr[2] as Color)
 
 	var l_groups: Dictionary = g.link_groups

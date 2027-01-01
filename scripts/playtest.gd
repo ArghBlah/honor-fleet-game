@@ -259,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "407"
+const BUILD_LABEL := "408"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -731,6 +731,7 @@ var advanced_panel: PanelContainer
 var flow_mode_btn: Button
 var commit_btn: Button
 var _continuous_periodic_accum: float = 0.0
+var _last_escort_check_gt: float = -1000.0
 const APPROACH_MAX_CYCLES := 48
 const APPROACH_SPEED := 8.0
 var to_contact_btn: Button
@@ -1188,6 +1189,7 @@ func _derive_battle_seed(explicit_seed: int = 0) -> int:
 func _new_game(explicit_seed: int = 0) -> void:
 	pause_reason = ""
 	_continuous_periodic_accum = 0.0
+	_last_escort_check_gt = -1000.0
 	if showcase_director != null:
 		showcase_director.reset()
 		if showcase_overlay != null:
@@ -3434,6 +3436,9 @@ func _run_cycle_end_periodic(elapsed: float) -> void:
 		for s in hostiles:
 			strike_ops._ai_consider_surrender(s)
 		strike_ops._ai_consider_fleet_surrender()
+		if GameSettingsType.is_continuous_mode():
+			_escort_checks()
+			_last_escort_check_gt = game_time
 		if scenario_rt != null:
 			scenario_rt.on_cycle_end()
 
@@ -3528,7 +3533,9 @@ func _on_commit(silent_auto: bool = false) -> void:
 	boarding_ops._launch_queued_boarding()
 	boarding_ops._ai_consider_boarding()
 	_command_checks()
-	_escort_checks()
+	if not GameSettingsType.is_continuous_mode() or _last_escort_check_gt < 0.0 or (game_time - _last_escort_check_gt) >= CYCLE_SECONDS - 0.001:
+		_escort_checks()
+		_last_escort_check_gt = game_time
 	_update_status()
 
 

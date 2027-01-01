@@ -14,6 +14,11 @@ const StealthType = preload("res://scripts/combat/stealth.gd")
 const SpatialGridType = preload("res://scripts/combat/spatial_grid.gd")
 
 var g: Control
+var _tick_retarget_active: bool = false
+var _tick_retarget_logs: Dictionary = {}
+var _tick_lost_logs: Dictionary = {}
+var _tick_enemies_by_side: Dictionary = {}
+
 func _init(host: Control) -> void:
 	g = host
 
@@ -138,7 +143,13 @@ func _step_linked_rendezvous(dt: float) -> void:
 			continue
 		var rv: Vector2 = grp["rv"]
 		var waiting_count: int = 0
+		var earliest_act: float = INF
+		var earliest_launch: float = INF
 		for m in members:
+			var m_act: float = float(m.get("activation_time", 0.0))
+			if m_act > 0.0:
+				earliest_act = minf(earliest_act, m_act)
+			earliest_launch = minf(earliest_launch, float(m.get("launch_time", g.game_time)))
 			if bool(m.get("rv_waiting", false)):
 				# Hold near RV on drift velocity without burning powered endurance.
 				m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
@@ -163,6 +174,9 @@ func _step_linked_rendezvous(dt: float) -> void:
 		var expected: int = int(grp.get("expected", members.size()))
 		var arrived_at: float = float(grp.get("arrived_at", -1.0))
 		var timed_out: bool = arrived_at >= 0.0 and (g.game_time - arrived_at >= g.LINK_RV_TIMEOUT)
+		# Build 408: prevent ballistic or stalled linked sub-salvos from remaining unmerged/unpowered past activation_time.
+		var activation_due: bool = bool(grp.get("ballistic", false)) and is_finite(earliest_act) and g.game_time >= earliest_act
+		var launch_timed_out: bool = is_finite(earliest_launch) and (g.game_time - earliest_launch >= float(g.LINK_RV_TIMEOUT) + 4.0)
 		var pending_queued: int = 0
 		if str(grp.get("side", "friendly")) == "hostile":
 			for h_ship in g.hostiles:
@@ -175,7 +189,7 @@ func _step_linked_rendezvous(dt: float) -> void:
 			for q in g.queue:
 				if int(q.get("link_id", 0)) == int(lid):
 					pending_queued += 1
-		var ready_to_merge: bool = (waiting_count >= expected and expected > 0) or (waiting_count >= members.size() and pending_queued == 0) or (timed_out and waiting_count > 0)
+		var ready_to_merge: bool = (waiting_count >= expected and expected > 0) or (waiting_count >= members.size() and pending_queued == 0) or (timed_out and waiting_count > 0) or activation_due or launch_timed_out
 		if not ready_to_merge:
 			continue
 		grp["merged"] = true
@@ -257,6 +271,10 @@ func _step_linked_rendezvous(dt: float) -> void:
 
 func _step_missiles(dt: float) -> void:
 	_step_linked_rendezvous(dt)
+	_tick_retarget_active = true
+	_tick_retarget_logs.clear()
+	_tick_lost_logs.clear()
+	_tick_enemies_by_side.clear()
 	var keep: Array = []
 	for m in g.missiles:
 		if bool(m["dead"]):
@@ -381,6 +399,7 @@ func _step_missiles(dt: float) -> void:
 			g._record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": g.game_time})
 			g._log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), g.game_time, float(m["activation_time"]), g._shown_name(target)])
 		if bool(step_result["exhausted"]):
+			m["exhausted_at"] = g.game_time
 			var dist: float = float(step_result["dist"])
 			g._record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
 			g._log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically on its course.[/color]" % [int(m["id"]), dist, g._shown_name(target)])
@@ -404,7 +423,8 @@ func _step_missiles(dt: float) -> void:
 			_archive_fading_trail(m)
 			_resolve_salvo(m)
 			continue
-		# Build 93: exhausted ballistic missiles keep flying along their course until they hit any ship or leave the map.
+		# Build 93 / Build 408: exhausted ballistic missiles can still strike a ship in their path, but
+		# are pruned once they leave the map, pass beyond a 6s post-burnout drift cap, or diverge past 10 hexes.
 		if bool(m.get("drive_exhausted", false)):
 			var hit_any: Dictionary = g._ballistic_hit_ship(m, prev_pos, Vector2(m["pos"]))
 			if not hit_any.is_empty():
@@ -413,7 +433,17 @@ func _step_missiles(dt: float) -> void:
 					g._log("[color=yellow]Exhausted ballistic salvo #%d strikes %s along its course![/color]" % [int(m["id"]), g._shown_name(hit_any)])
 				_resolve_salvo(m)
 				continue
-			if g.withdraw_ops.edge_margin(Vector2(m["pos"])) < 0.0:
+			if not m.has("exhausted_at"):
+				m["exhausted_at"] = g.game_time
+			var ex_age: float = float(g.game_time) - float(m.get("exhausted_at", g.game_time))
+			var m_pos_ex: Vector2 = Vector2(m["pos"])
+			var m_vel_ex: Vector2 = Vector2(m.get("vel", Vector2.ZERO))
+			var diverging: bool = false
+			if not target.is_empty() and bool(target.get("alive", false)):
+				var to_t_ex: Vector2 = Vector2(target["pos"]) - m_pos_ex
+				diverging = to_t_ex.length_squared() > 100.0 and m_vel_ex.dot(to_t_ex) <= 0.0
+			if g.withdraw_ops.edge_margin(m_pos_ex) < 0.0 or ex_age >= 6.0 or (diverging and ex_age >= 1.5):
+				_archive_fading_trail(m)
 				continue
 		if outcome == "drop":
 			_archive_fading_trail(m)
@@ -425,6 +455,9 @@ func _step_missiles(dt: float) -> void:
 				_archive_fading_trail(m)
 				continue
 		keep.append(m)
+	_flush_tick_retarget_logs()
+	_tick_retarget_active = false
+	_tick_enemies_by_side.clear()
 	g.missiles = keep
 	g.salvo_index.clear()
 	for km in keep:
@@ -466,12 +499,23 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 	var drift_v: Vector2 = Vector2(m.get("drift_velocity", Vector2.ZERO))
 	var m_pos: Vector2 = Vector2(m["pos"])
 	if available > 0.0:
-		for e in g._enemies_of(shooter):
-			if not bool(e["alive"]) or bool(e.get("destroyed", false)) or bool(e.get("hulked", false)) or bool(e.get("going_critical", false)):
-				continue
+		var s_side: String = "hostile" if g._is_hostile_salvo(m) else "friendly"
+		var candidates: Array = []
+		if _tick_retarget_active and _tick_enemies_by_side.has(s_side):
+			candidates = _tick_enemies_by_side[s_side] as Array
+		else:
+			for e_raw in g._enemies_of(shooter):
+				var ed: Dictionary = e_raw
+				if bool(ed["alive"]) and not bool(ed.get("destroyed", false)) and not bool(ed.get("hulked", false)) and not bool(ed.get("going_critical", false)):
+					candidates.append(ed)
+			if _tick_retarget_active:
+				_tick_enemies_by_side[s_side] = candidates
+		var m_powered_rt: bool = bool(m.get("powered", true))
+		for e_item in candidates:
+			var e: Dictionary = e_item
 			var e_pos: Vector2 = Vector2(e["pos"])
 			var d: float = m_pos.distance_to(e_pos)
-			var turn_t: float = MissileControllerType.retarget_turn_time(cur_vel, m_pos, e_pos, g.MISSILE_SPEED, drift_v) if bool(m.get("powered", true)) else 0.0
+			var turn_t: float = MissileControllerType.retarget_turn_time(cur_vel, m_pos, e_pos, g.MISSILE_SPEED, drift_v) if m_powered_rt else 0.0
 			var total_t: float = turn_t + MissileControllerType.estimated_powered_time(d, g.MISSILE_SPEED)
 			if total_t <= available and total_t < best_total_t:
 				best_total_t = total_t
@@ -485,26 +529,77 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 		m["retargeted"] = int(m.get("retargeted", 0)) + 1
 		g._record_event("missile_retarget", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", "")), "target_id": str(best["id"]), "distance": best_d, "turn_time": best_turn_t})
 		var arc_txt: String = ", ~%.1f s turn arc" % best_turn_t if best_turn_t >= 0.8 else ""
-		if g._is_hostile_salvo(m):
-			g._log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), arc_txt, int(m["mql"])])
+		var is_h_rt: bool = g._is_hostile_salvo(m)
+		if _tick_retarget_active:
+			var rk: String = "%s|%s|%s" % ["h" if is_h_rt else "f", str(old.get("id", "")), str(best.get("id", ""))]
+			if not _tick_retarget_logs.has(rk):
+				_tick_retarget_logs[rk] = {
+					"count": 0, "missiles": 0, "hostile": is_h_rt,
+					"old_name": g._shown_name(old), "new_name": g._shown_name(best),
+					"sample_id": int(m["id"]), "sample_d": best_d,
+					"sample_mql": int(m["mql"]), "sample_pen": penalty, "sample_arc": arc_txt,
+				}
+			var rb: Dictionary = _tick_retarget_logs[rk]
+			rb["count"] = int(rb["count"]) + 1
+			rb["missiles"] = int(rb["missiles"]) + int(m["n"])
 		else:
-			g._log("Salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), arc_txt, int(m["mql"]), penalty])
+			if is_h_rt:
+				g._log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), arc_txt, int(m["mql"])])
+			else:
+				g._log("Salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), g._shown_name(old), g._shown_name(best), int(round(best_d)), arc_txt, int(m["mql"]), penalty])
 		return best
 	m["lost"] = true
 	m["lost_at"] = g.game_time
 	if bool(m.get("powered", true)):
 		m["powered"] = false
 		m["drive_exhausted"] = true
+		m["exhausted_at"] = g.game_time
 		m["powered_seconds_remaining"] = 0.0
 	g._record_event("missile_lost", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", ""))})
 	if not g._is_hostile_salvo(m):
-		g._log("[color=gray]Salvo #%d loses %s with nothing else in reach; it cuts its drive and drifts on ballistically.[/color]" % [int(m["id"]), g._shown_name(old)])
+		if _tick_retarget_active:
+			var lk: String = str(old.get("id", ""))
+			if not _tick_lost_logs.has(lk):
+				_tick_lost_logs[lk] = {"count": 0, "missiles": 0, "old_name": g._shown_name(old), "sample_id": int(m["id"])}
+			var lb: Dictionary = _tick_lost_logs[lk]
+			lb["count"] = int(lb["count"]) + 1
+			lb["missiles"] = int(lb["missiles"]) + int(m["n"])
+		else:
+			g._log("[color=gray]Salvo #%d loses %s with nothing else in reach; it cuts its drive and drifts on ballistically.[/color]" % [int(m["id"]), g._shown_name(old)])
 	return {}
 
 
-# Build 93: a lost or exhausted ballistic salvo coasts along its course until it hits a ship or leaves the map.
+func _flush_tick_retarget_logs() -> void:
+	for rk in _tick_retarget_logs.keys():
+		var rb: Dictionary = _tick_retarget_logs[rk]
+		var cnt: int = int(rb["count"])
+		var msls: int = int(rb["missiles"])
+		if cnt == 1:
+			if bool(rb["hostile"]):
+				g._log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d).[/color]" % [int(rb["sample_id"]), msls, str(rb["old_name"]), str(rb["new_name"]), int(round(float(rb["sample_d"]))), str(rb["sample_arc"]), int(rb["sample_mql"])])
+			else:
+				g._log("Salvo #%d (%d missiles) loses %s and swings onto %s, %d hexes away%s (MQL %d, +%d for the new target)." % [int(rb["sample_id"]), msls, str(rb["old_name"]), str(rb["new_name"]), int(round(float(rb["sample_d"]))), str(rb["sample_arc"]), int(rb["sample_mql"]), int(rb["sample_pen"])])
+		else:
+			if bool(rb["hostile"]):
+				g._log("[color=yellow]%d enemy salvos (%d missiles) lose %s and swing onto %s (~%d hexes away).[/color]" % [cnt, msls, str(rb["old_name"]), str(rb["new_name"]), int(round(float(rb["sample_d"])))])
+			else:
+				g._log("%d salvos (%d missiles) lose %s and swing onto %s (~%d hexes away)." % [cnt, msls, str(rb["old_name"]), str(rb["new_name"]), int(round(float(rb["sample_d"])))])
+	_tick_retarget_logs.clear()
+	for lk in _tick_lost_logs.keys():
+		var lb: Dictionary = _tick_lost_logs[lk]
+		var cnt_l: int = int(lb["count"])
+		if cnt_l == 1:
+			g._log("[color=gray]Salvo #%d loses %s with nothing else in reach; it cuts its drive and drifts on ballistically.[/color]" % [int(lb["sample_id"]), str(lb["old_name"])])
+		else:
+			g._log("[color=gray]%d salvos (%d missiles) lose %s with nothing else in reach and drift off ballistically.[/color]" % [cnt_l, int(lb["missiles"]), str(lb["old_name"])])
+	_tick_lost_logs.clear()
+
+
+# Build 93 / Build 408: a lost or exhausted ballistic salvo coasts along its course until it hits a ship, leaves the map, or exceeds the 6s drift cap.
 func _drift_lost_salvo(m: Dictionary, dt: float) -> bool:
 	m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
+	if m.has("lost_at") and (float(g.game_time) - float(m["lost_at"])) >= 6.0:
+		return false
 	return g.withdraw_ops.edge_margin(Vector2(m["pos"])) >= 0.0
 
 
@@ -751,50 +846,90 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	if aim_mode_s in ["drive", "weapons"]:
 		mql += 1
 	var powered_endurance: float = MissileControllerType.powered_endurance_for_size(missile_size) * MissileTypesType.endurance_mult(missile_type) * float((shooter.get("strategic_tech", {}) as Dictionary).get("endurance_mult", 1.0))
-	var salvo: Dictionary = {
-		"id": g.next_id,
-		"pos": shooter["pos"],
-		"vel": Vector2(shooter["vel"]) + dir * (g.BALLISTIC_LAUNCH_SPEED if ballistic else g.MISSILE_SPEED),
-		"drift_velocity": Vector2(shooter["vel"]),
-		"powered": not ballistic,
-		"launch_time": g.game_time,
-		"launch_out_dir": out_dir.normalized() if out_dir.length() > 0.01 else dir,
-		"launch_origin": Vector2(shooter["pos"]),
-		"activation_time": g.game_time + maxf(0.0, activation_delay),
-		"ballistic": ballistic,
-		"off_bore": off_bore,
-		"retarget_mql": off_bore and ballistic,
-		"launch_extra_mql": extra_mql,
-		"shooter_intel": int(shooter.get("intel", 0)),
-		"aim_mode": aim_mode_s,
-		"n": n,
-		"n_initial": n,
-		"cm_kills": 0,
-		"screen_pd_kills": 0,
-		"mql": mql,
-		"size": missile_size,
-		"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
-		"mounts": used_mounts,
-		"powered_seconds_max": powered_endurance,
-		"powered_seconds_remaining": powered_endurance,
-		"drive_exhausted": false,
-		"target": target,
-		"shooter": shooter,
-		"owner": shooter["name"],
-		"side": str(shooter.get("side", "friendly")),
-		"launch_r": r,
-		"probe": probe,
-		"missile_type": missile_type,
-		"dead": false,
-		"link_id": link_id,
-		"link_merged": link_id == 0,
-		"rv_waiting": false,
-		"linked": false,
-	}
-	g.next_id += 1
-	g.missiles.append(salvo)
-	g.salvo_index[int(salvo["id"])] = salvo
-	g._record_event("salvo_launch", {"ship_id": str(shooter.get("id", "")), "side": str(shooter.get("side", "friendly")), "count": n, "missile_type": missile_type, "pod_wave": false})
+	var act_time: float = g.game_time + maxf(0.0, activation_delay)
+	var spawn_pos: Vector2 = Vector2(shooter["pos"])
+	var side_s: String = str(shooter.get("side", "friendly"))
+	var tgt_id_s: String = str(target.get("id", ""))
+	var salvo: Dictionary = {}
+	var coalesced: bool = false
+	# Build 408: In large battles (16+ ships or 20+ active salvos), coalesce nearby unlinked salvos
+	# sharing target, propulsion state, and launch window so 24v24 does not fragment into 300+ tiny salvos.
+	if not probe and missile_type != "ew" and link_id == 0 and tgt_id_s != "" and not g._is_blind_point(target) and ((g.fleet as Array).size() >= 16 or (g.missiles as Array).size() >= 20):
+		for existing_raw in g.missiles:
+			var ex: Dictionary = existing_raw
+			if bool(ex["dead"]) or bool(ex.get("lost", false)) or bool(ex.get("drive_exhausted", false)) or bool(ex.get("probe", false)) or bool(ex.get("pod_wave", false)):
+				continue
+			if int(ex.get("link_id", 0)) != 0 or ex.has("stand_down_t") or ex.has("recall_t"):
+				continue
+			if str(ex.get("side", "")) != side_s or bool(ex.get("powered", true)) != (not ballistic) or bool(ex.get("ballistic", false)) != ballistic:
+				continue
+			if str(ex.get("missile_type", "standard")) != missile_type or str(ex.get("aim_mode", "")) != aim_mode_s:
+				continue
+			if str((ex["target"] as Dictionary).get("id", "")) != tgt_id_s:
+				continue
+			var ex_n: int = int(ex["n"])
+			if ex_n + n > 120:
+				continue
+			if absf(float(ex.get("launch_time", -99.0)) - float(g.game_time)) > 1.5 or absf(float(ex.get("activation_time", 0.0)) - act_time) > 1.5:
+				continue
+			if Vector2(ex["pos"]).distance_squared_to(spawn_pos) > 42.25:
+				continue
+			var tot_n: int = ex_n + n
+			ex["pos"] = (Vector2(ex["pos"]) * float(ex_n) + spawn_pos * float(n)) / float(tot_n)
+			ex["n"] = tot_n
+			ex["n_initial"] = int(ex.get("n_initial", ex_n)) + n
+			ex["mql"] = maxi(1, roundi((float(int(ex["mql"])) * float(ex_n) + float(mql) * float(n)) / float(tot_n)))
+			ex["size"] = maxi(1, roundi((float(int(ex["size"])) * float(ex_n) + float(missile_size) * float(n)) / float(tot_n)))
+			ex["powered_seconds_remaining"] = minf(float(ex.get("powered_seconds_remaining", powered_endurance)), powered_endurance)
+			ex["powered_seconds_max"] = minf(float(ex.get("powered_seconds_max", powered_endurance)), powered_endurance)
+			salvo = ex
+			coalesced = true
+			break
+	if not coalesced:
+		salvo = {
+			"id": g.next_id,
+			"pos": spawn_pos,
+			"vel": Vector2(shooter["vel"]) + dir * (g.BALLISTIC_LAUNCH_SPEED if ballistic else g.MISSILE_SPEED),
+			"drift_velocity": Vector2(shooter["vel"]),
+			"powered": not ballistic,
+			"launch_time": g.game_time,
+			"launch_out_dir": out_dir.normalized() if out_dir.length() > 0.01 else dir,
+			"launch_origin": spawn_pos,
+			"activation_time": act_time,
+			"ballistic": ballistic,
+			"off_bore": off_bore,
+			"retarget_mql": off_bore and ballistic,
+			"launch_extra_mql": extra_mql,
+			"shooter_intel": int(shooter.get("intel", 0)),
+			"aim_mode": aim_mode_s,
+			"n": n,
+			"n_initial": n,
+			"cm_kills": 0,
+			"screen_pd_kills": 0,
+			"mql": mql,
+			"size": missile_size,
+			"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
+			"mounts": used_mounts,
+			"powered_seconds_max": powered_endurance,
+			"powered_seconds_remaining": powered_endurance,
+			"drive_exhausted": false,
+			"target": target,
+			"shooter": shooter,
+			"owner": shooter["name"],
+			"side": side_s,
+			"launch_r": r,
+			"probe": probe,
+			"missile_type": missile_type,
+			"dead": false,
+			"link_id": link_id,
+			"link_merged": link_id == 0,
+			"rv_waiting": false,
+			"linked": false,
+		}
+		g.next_id += 1
+		g.missiles.append(salvo)
+		g.salvo_index[int(salvo["id"])] = salvo
+	g._record_event("salvo_launch", {"ship_id": str(shooter.get("id", "")), "side": side_s, "count": n, "missile_type": missile_type, "pod_wave": false, "coalesced": coalesced})
 	if g.tactical_audio != null and (not g._is_hostile(shooter) or g._detected(salvo)):
 		var launch_sfx: String = "missile_ripple" if n >= 6 else "missile_launch"
 		g.tactical_audio.play(launch_sfx, Vector2(shooter["pos"]), clampf(0.75 + float(n) * 0.03, 0.75, 1.25), 0.0, float(g._ship_tons(shooter)))
