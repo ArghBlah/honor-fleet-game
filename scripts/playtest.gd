@@ -9899,6 +9899,8 @@ func _refresh_tactical_header() -> void:
 		if estimate_strip != null:
 			estimate_strip.visible = false
 		return
+	if estimate_strip != null:
+		estimate_strip.visible = not GameSettingsType.is_compact_hud()
 	var incoming_n := 0
 	for m in missiles:
 		if not m["dead"] and not bool(m.get("lost", false)) and _is_hostile_salvo(m) and _detected(m):

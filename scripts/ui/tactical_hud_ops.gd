@@ -47,6 +47,8 @@ var _active_drawer: String = ""
 var _pause_auto_opened: bool = false
 var _drawer_tween: Tween = null
 var _last_drawer_layout_sig: String = ""
+var _slim_util_panel: PanelContainer = null
+var _compact_saved_min: Dictionary = {}
 
 
 func _init(host: Control) -> void:
@@ -1842,6 +1844,7 @@ func _layout_tactical_hud() -> void:
 	if view.x <= 0.0 or view.y <= 0.0:
 		return
 	var is_compact_hud: bool = GameSettingsType.is_compact_hud()
+	var hide_tac: bool = (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible))
 	var footer_h: float = 26.0 if is_compact_hud else 32.0
 	var msg_w: float = 120.0
 	var copy_w: float = 104.0
@@ -1869,6 +1872,7 @@ func _layout_tactical_hud() -> void:
 		g.copy_btn.offset_bottom = -6.0 if is_compact_hud else -8.0
 		g.copy_btn.offset_top = (-6.0 if is_compact_hud else -8.0) - footer_h
 	if g.last_log_label != null:
+		g.last_log_label.visible = (not is_compact_hud) and (not hide_tac)
 		var right_reserve: float = 10.0 + msg_w + (copy_w + 16.0 if (g.copy_btn != null and g.copy_btn.visible) else 12.0)
 		g.last_log_label.anchor_left = 0.0
 		g.last_log_label.anchor_right = 1.0
@@ -1889,14 +1893,16 @@ func _layout_tactical_hud() -> void:
 		g.log_box.offset_left = -10.0 - log_w
 		g.log_box.offset_bottom = -(footer_h + 16.0)
 		g.log_box.offset_top = -(footer_h + 16.0 + log_h)
-	var cmd_bottom_pad: float = footer_h + (8.0 if is_compact_hud else 14.0)
+	var cmd_bottom_pad: float = 4.0 if is_compact_hud else (footer_h + 14.0)
+	if _slim_util_panel != null:
+		_slim_util_panel.visible = not is_compact_hud
 	if g.cmd_panel != null:
 		g.cmd_panel.anchor_left = 0.0
 		g.cmd_panel.anchor_right = 1.0
 		g.cmd_panel.anchor_top = 1.0
 		g.cmd_panel.anchor_bottom = 1.0
 		g.cmd_panel.offset_left = 8.0
-		g.cmd_panel.offset_right = -8.0
+		g.cmd_panel.offset_right = -(msg_w + 18.0) if is_compact_hud else -8.0
 		g.cmd_panel.offset_bottom = -cmd_bottom_pad
 		g.cmd_panel.offset_top = -(cmd_bottom_pad + maxf(float(g.PANEL_H), view.y * (0.36 if is_compact_hud else 0.45)))
 	var cmd_h: float = float(g._cmd_panel_h())
@@ -1921,6 +1927,7 @@ func _layout_tactical_hud() -> void:
 		g.tactical_header.offset_top = 0.0
 		g.tactical_header.offset_bottom = 30.0
 	if g.estimate_strip != null:
+		g.estimate_strip.visible = (not is_compact_hud) and (not hide_tac)
 		var side_pad: float = (420.0 if is_compact_hud else 360.0) if view.x >= 1280.0 else 140.0
 		g.estimate_strip.anchor_left = 0.0
 		g.estimate_strip.anchor_right = 1.0
@@ -1933,7 +1940,7 @@ func _layout_tactical_hud() -> void:
 	# Build 133/407: TimelineStrip is docked bottom-center inside cmd_panel.
 	if g.timeline_strip != null:
 		var tl_w: float = clampf(view.x * (0.40 if is_compact_hud else 0.46), 340.0 if is_compact_hud else 400.0, 540.0 if is_compact_hud else 620.0)
-		g.timeline_strip.custom_minimum_size = Vector2(tl_w, 46.0 if is_compact_hud else 62.0)
+		g.timeline_strip.custom_minimum_size = Vector2(tl_w, 42.0 if is_compact_hud else 62.0)
 	if g.strategic_return_btn != null:
 		var s_min: Vector2 = g.strategic_return_btn.get_combined_minimum_size()
 		var btn_w: float = clampf(maxf(190.0, s_min.x + 16.0), 190.0, 310.0)
@@ -1948,7 +1955,7 @@ func _layout_tactical_hud() -> void:
 		g.strategic_return_btn.offset_bottom = 76.0 + btn_h
 	var free_h: float = maxf(200.0, view.y - cmd_h - 68.0)
 	var roster_w_def: float = 204.0 if is_compact_hud else 264.0
-	var card_w_def: float = 276.0 if is_compact_hud else 344.0
+	var card_w_def: float = 344.0
 	if g.roster_frame != null:
 		g.roster_frame.default_w = roster_w_def
 		g.roster_frame.max_auto_h = free_h * (0.40 if is_compact_hud else 0.65)
@@ -1963,7 +1970,7 @@ func _layout_tactical_hud() -> void:
 		g.roster_toggle_btn.position = Vector2(2.0, 38.0)
 	if g.card_frame != null:
 		g.card_frame.default_w = card_w_def
-		g.card_frame.max_auto_h = free_h * (0.72 if is_compact_hud else 1.0)
+		g.card_frame.max_auto_h = free_h
 		g.card_frame.default_pos = Vector2(maxf(10.0, view.x - card_w_def - 10.0), 36.0 if is_compact_hud else 38.0)
 		if not g.card_frame.user_sized:
 			g.card_frame.size.x = card_w_def
@@ -2012,6 +2019,7 @@ func _layout_tactical_hud() -> void:
 	# Build 324/352/407: Place radar neatly BESIDE Bridge Comms
 	var aux_x: float = (g.comms_frame.position.x + g.comms_frame.size.x + 10.0) if (g.comms_frame != null and g.comms_frame.visible) else 12.0
 	if g.tactical_radar != null:
+		g.tactical_radar.visible = (not is_compact_hud) and (not hide_tac)
 		g.tactical_radar.custom_minimum_size = Vector2(96.0, 74.0) if is_compact_hud else Vector2(124.0, 96.0)
 		var radar_h: float = maxf(74.0, g.tactical_radar.custom_minimum_size.y)
 		var radar_top: float = maxf(60.0, view.y - bottom_bar_h - radar_h - 10.0)
@@ -2319,6 +2327,8 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	_reparent_to(g.time_label, util_row)
 	var util_panel := _section_panel(util_row, Color(0.04, 0.07, 0.10, 0.90))
 	util_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slim_util_panel = util_panel
+	_slim_util_panel.visible = not GameSettingsType.is_compact_hud()
 	panel.add_child(util_panel)
 	panel.move_child(util_panel, g.timeline_holder.get_index())
 
@@ -2328,6 +2338,8 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	if old_helm_panel != null:
 		old_helm_panel.visible = false
 	call_deferred("_layout_tactical_hud")
+	if GameSettingsType.is_compact_hud():
+		call_deferred("apply_compact_hud")
 
 
 func _on_order_tile_pressed(key: String) -> void:
@@ -2657,11 +2669,36 @@ func refresh_intel_briefing() -> void:
 
 func apply_compact_hud() -> void:
 	var compact_on: bool = GameSettingsType.is_compact_hud()
+	var hide_tac: bool = (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible))
 	if g.comms_panel != null:
 		g.comms_panel.compact_mode = compact_on
 		if g.comms_panel.has_method("set_compact_mode"):
 			g.comms_panel.call("set_compact_mode", compact_on)
+	if compact_on:
+		if not _compact_saved_min.has("roster") and g.roster_frame != null:
+			_compact_saved_min["roster"] = bool(g.roster_frame.minimized)
+		if not _compact_saved_min.has("comms") and g.comms_frame != null:
+			_compact_saved_min["comms"] = bool(g.comms_frame.minimized)
+		if g.roster_frame != null:
+			g.roster_frame.set_minimized(true)
+		if g.comms_frame != null:
+			g.comms_frame.set_minimized(true)
+	else:
+		if g.roster_frame != null and _compact_saved_min.has("roster"):
+			g.roster_frame.set_minimized(bool(_compact_saved_min.get("roster", false)))
+		if g.comms_frame != null and _compact_saved_min.has("comms"):
+			g.comms_frame.set_minimized(bool(_compact_saved_min.get("comms", false)))
+		_compact_saved_min.clear()
+	if _slim_util_panel != null:
+		_slim_util_panel.visible = not compact_on
+	if g.last_log_label != null:
+		g.last_log_label.visible = (not compact_on) and (not hide_tac)
+	if g.estimate_strip != null:
+		g.estimate_strip.visible = (not compact_on) and (not hide_tac)
+	if g.tactical_radar != null:
+		g.tactical_radar.visible = (not compact_on) and (not hide_tac)
 	_layout_tactical_hud()
+	_position_alert_stack()
 
 
 func _position_alert_stack() -> void:
@@ -2677,7 +2714,7 @@ func _position_alert_stack() -> void:
 	if g.card_frame != null and bool(g.card_frame.visible) and not bool(g.card_frame.minimized):
 		if float(g.card_frame.position.x) > stack_w + 24.0:
 			right_x = float(g.card_frame.position.x) - 10.0
-	var top_y: float = 38.0
+	var top_y: float = 76.0 if (g.estimate_strip != null and bool(g.estimate_strip.visible)) else 38.0
 	g.alert_stack_box.position = Vector2(maxf(12.0, right_x - stack_w), top_y)
 	g.alert_stack_box.custom_minimum_size = Vector2(stack_w, 0.0)
 
