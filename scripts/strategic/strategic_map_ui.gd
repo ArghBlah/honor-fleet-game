@@ -57,6 +57,10 @@ const GalaxyMapGeometryType = preload("res://scripts/strategic/galaxy_map_geomet
 const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
 const GunboatDiplomacyType = preload("res://scripts/strategic/gunboat_diplomacy.gd")
 const FleetShipRowType = preload("res://scripts/strategic/ui/fleet_ship_row.gd")
+const RichTooltipPanelType = preload("res://scripts/ui/rich_tooltip_panel.gd")
+const AdmiraltyOutlinerType = preload("res://scripts/strategic/ui/admiralty_outliner.gd")
+const CommissionOrdersModalType = preload("res://scripts/strategic/ui/commission_orders_modal.gd")
+const FirstCommandAdvisorType = preload("res://scripts/strategic/ui/first_command_advisor.gd")
 const GALAXY_BACKDROP_SHADER = preload("res://shaders/galaxy_backdrop.gdshader")
 
 const FAST_HEAVY_INTERVAL := 0.28
@@ -234,6 +238,14 @@ var _fleet_mgr_sort: String = "power"
 var _fleet_mgr_filter_btns: Dictionary = {}
 var _fleet_mgr_sort_btn: Button
 var dispatch_bubble_bar: DispatchBubbleBarType
+var admiralty_outliner: AdmiraltyOutlinerType
+var commission_orders_modal: CommissionOrdersModalType
+var first_command_advisor: FirstCommandAdvisorType
+var _advisor_active: bool = false
+var _advisor_inspected: bool = false
+var _advisor_bures_opened: bool = false
+var _advisor_cycle_started: bool = false
+var _advisor_init_rd_pct: float = -1.0
 var left_fleet_panel: MilspecPanelType
 var _left_fleet_banner: PanelContainer
 var fleet_panel_title: Label
@@ -607,6 +619,16 @@ func bind_state(st: StrategicStateType) -> void:
 	_auto_slow_timer = 0.0
 	if auto_slow_panel != null:
 		auto_slow_panel.visible = false
+	RichTooltipPanelType.close_all_locked()
+	_advisor_active = false
+	_advisor_inspected = false
+	_advisor_bures_opened = false
+	_advisor_cycle_started = false
+	_advisor_init_rd_pct = -1.0
+	if commission_orders_modal != null:
+		commission_orders_modal.visible = false
+	if first_command_advisor != null:
+		first_command_advisor.visible = false
 	_zoom_in_star_notches = 0
 	_zoom_anchor_active = false
 	_auto_enter_sys_id = ""
@@ -2322,6 +2344,62 @@ func _build_hud() -> void:
 	)
 	add_child(cycle_briefing_modal)
 
+	# Build 410 (Packet 11): Collapsible Right-Edge 4X Admiralty Outliner
+	admiralty_outliner = AdmiraltyOutlinerType.new(self)
+	admiralty_outliner.anchor_left = 1.0
+	admiralty_outliner.anchor_right = 1.0
+	admiralty_outliner.anchor_top = 0.0
+	admiralty_outliner.anchor_bottom = 0.0
+	admiralty_outliner.offset_left = -12.0 - AdmiraltyOutlinerType.EXPANDED_WIDTH
+	admiralty_outliner.offset_right = -12.0
+	admiralty_outliner.offset_top = 110.0
+	admiralty_outliner.fleet_clicked.connect(func(fid: String) -> void:
+		_focus_system_or_fleet("", fid)
+	)
+	admiralty_outliner.system_clicked.connect(func(sid: String) -> void:
+		_focus_system_or_fleet(sid, "")
+	)
+	admiralty_outliner.bureau_requested.connect(func(tab_id: String) -> void:
+		_open_bureau(tab_id)
+	)
+	admiralty_outliner.collapsed_changed.connect(func(_c: bool) -> void:
+		_sync_panel_visibility()
+	)
+	add_child(admiralty_outliner)
+
+	# Build 410 (Packet 11): Dismissible 4-Step First Command Advisor Card
+	first_command_advisor = FirstCommandAdvisorType.new()
+	first_command_advisor.anchor_left = 0.0
+	first_command_advisor.anchor_right = 0.0
+	first_command_advisor.anchor_top = 0.0
+	first_command_advisor.anchor_bottom = 0.0
+	first_command_advisor.offset_left = 12.0
+	first_command_advisor.offset_right = 312.0
+	first_command_advisor.offset_top = 116.0
+	first_command_advisor.visible = false
+	first_command_advisor.step_action_requested.connect(_on_advisor_step_action)
+	first_command_advisor.dismissed.connect(func() -> void:
+		_advisor_active = false
+		_sync_panel_visibility()
+	)
+	add_child(first_command_advisor)
+
+	# Build 410 (Packet 11): 1-Screen Commission Orders Modal (new_campaign only)
+	commission_orders_modal = CommissionOrdersModalType.new()
+	commission_orders_modal.inspect_home_fleet_requested.connect(func() -> void:
+		_sync_modal_backdrop()
+		_focus_home_fleet_and_orrery()
+	)
+	commission_orders_modal.open_buships_requested.connect(func() -> void:
+		_sync_modal_backdrop()
+		_open_bureau("buships")
+	)
+	commission_orders_modal.dismissed.connect(func() -> void:
+		_sync_modal_backdrop()
+		_update_speed_buttons()
+	)
+	add_child(commission_orders_modal)
+
 	_enforce_modal_z_order()
 	_apply_responsive_layout(true)
 
@@ -2359,7 +2437,8 @@ func _sync_modal_backdrop() -> void:
 		or (flashpoint_panel != null and flashpoint_panel.visible) \
 		or (galactic_event_panel != null and galactic_event_panel.visible) \
 		or (neutral_supply_panel != null and neutral_supply_panel.visible) \
-		or (cycle_briefing_modal != null and cycle_briefing_modal.visible)
+		or (cycle_briefing_modal != null and cycle_briefing_modal.visible) \
+		or (commission_orders_modal != null and commission_orders_modal.visible)
 
 
 func _enforce_modal_z_order() -> void:
@@ -2393,6 +2472,8 @@ func _enforce_modal_z_order() -> void:
 		move_child(victory_modal, n - 1)
 	if cycle_briefing_modal != null and cycle_briefing_modal.get_parent() == self:
 		move_child(cycle_briefing_modal, n - 1)
+	if commission_orders_modal != null and commission_orders_modal.get_parent() == self:
+		move_child(commission_orders_modal, n - 1)
 
 
 func _is_modal_blocking() -> bool:
@@ -2401,6 +2482,7 @@ func _is_modal_blocking() -> bool:
 		or (galactic_event_panel != null and galactic_event_panel.visible) \
 		or (neutral_supply_panel != null and neutral_supply_panel.visible) \
 		or (cycle_briefing_modal != null and cycle_briefing_modal.visible) \
+		or (commission_orders_modal != null and commission_orders_modal.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (quick_convoy_modal != null and quick_convoy_modal.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
@@ -2618,6 +2700,16 @@ func _sync_panel_visibility() -> void:
 	if right_command_panel != null:
 		right_command_panel.visible = has_flt
 		right_command_panel.offset_top = cue_top + (44.0 if system_view_active else 38.0)
+	if admiralty_outliner != null:
+		var show_outliner: bool = (not system_view_active) and (not has_flt)
+		admiralty_outliner.visible = show_outliner
+		var ow: float = admiralty_outliner.get_desired_width()
+		admiralty_outliner.offset_top = cue_top + 38.0
+		admiralty_outliner.offset_right = -12.0
+		admiralty_outliner.offset_left = -12.0 - ow
+	if first_command_advisor != null:
+		first_command_advisor.visible = _advisor_active and (not first_command_advisor.is_dismissed) and (not show_left) and (not system_view_active)
+		first_command_advisor.offset_top = bubble_top + 40.0
 	if fleet_detail_box != null:
 		fleet_detail_box.visible = has_flt
 	if star_system_view != null:
@@ -2635,6 +2727,8 @@ func _sync_panel_visibility() -> void:
 			bottom_system_panel.offset_left = 12.0
 		if right_command_panel != null and has_flt:
 			bottom_system_panel.offset_right = right_command_panel.offset_left - 10.0
+		elif admiralty_outliner != null and admiralty_outliner.visible:
+			bottom_system_panel.offset_right = admiralty_outliner.offset_left - 10.0
 		else:
 			bottom_system_panel.offset_right = -12.0
 	if map_hint_panel != null:
@@ -3514,6 +3608,10 @@ func refresh_cic_theme() -> void:
 	for mp in [top_bar, map_tools_panel, map_hint_panel, left_fleet_panel, right_command_panel, bottom_system_panel, fleet_officer_card, fleet_stats_card, encounter_panel, missing_prospector_banner]:
 		if mp != null:
 			(mp as MilspecPanelType).refresh_cic_theme()
+	if admiralty_outliner != null:
+		admiralty_outliner.refresh_cic_theme()
+	if first_command_advisor != null:
+		first_command_advisor.refresh_cic_theme()
 	var banner_col: Color = Color(0.32, 0.58, 0.55, 0.92) if CicThemeType.active_palette() == "frontier" else Color(prim.r * 0.62, prim.g * 0.62, prim.b * 0.62, 0.90)
 	if _left_fleet_banner != null:
 		CicWidgetsType.style_console_banner(_left_fleet_banner, fleet_panel_title, banner_col)
@@ -3688,11 +3786,14 @@ func _open_bureau(tab_id: String) -> void:
 		bureau_drawer.close_drawer()
 		_refresh_top_bar()
 		return
+	if tab_id == "bures":
+		_advisor_bures_opened = true
 	sim_paused = true
 	_update_speed_buttons()
 	bureau_drawer.open_tab(tab_id, state)
 	_enforce_modal_z_order()
 	_refresh_top_bar()
+	_refresh_advisor_progress()
 
 
 func _open_oni_dossiers() -> void:
@@ -3758,10 +3859,12 @@ func _start_command_cycle(days: float) -> void:
 		cycle_briefing_modal.visible = false
 	if dispatch_bubble_bar != null:
 		dispatch_bubble_bar.close_popovers()
+	_advisor_cycle_started = true
 	CommandCycleType.start_cycle(state, days)
 	_play_sfx("ui_commit", 0.85)
 	sim_paused = false
 	_sync_orrery_clock()
+	_refresh_advisor_progress()
 
 
 func _toggle_cycle_pause_or_start() -> void:
@@ -4482,6 +4585,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kev: InputEventKey = event
 		if kev.keycode == KEY_ESCAPE:
+			if RichTooltipPanelType.has_locked_cards():
+				RichTooltipPanelType.close_all_locked()
+				get_viewport().set_input_as_handled()
+				return
+			if commission_orders_modal != null and commission_orders_modal.visible:
+				commission_orders_modal.close_modal(true)
+				get_viewport().set_input_as_handled()
+				return
 			if cycle_briefing_modal != null and cycle_briefing_modal.visible:
 				cycle_briefing_modal.close_briefing()
 				get_viewport().set_input_as_handled()
@@ -5361,11 +5472,122 @@ func _refresh_all(force_heavy: bool = true) -> void:
 		_refresh_fleet_list()
 		_refresh_inspector()
 		_refresh_log()
+		if admiralty_outliner != null:
+			admiralty_outliner.refresh_from_state(state, selected_fleet_id)
 		if bureau_drawer != null and bureau_drawer.visible:
 			bureau_drawer.refresh(state)
+	_refresh_advisor_progress()
 	if system_view_active and star_system_view != null:
 		star_system_view.selected_fleet_id = selected_fleet_id
 		star_system_view.refresh_from_state()
+
+
+func show_new_campaign_onboarding() -> void:
+	if state == null:
+		return
+	_advisor_active = true
+	_advisor_inspected = false
+	_advisor_bures_opened = false
+	_advisor_cycle_started = false
+	var emp: Dictionary = state.empires.get(state.player_faction, {}) as Dictionary
+	var bures: Dictionary = emp.get("bures", {}) as Dictionary
+	_advisor_init_rd_pct = float(bures.get("rd_budget_pct", 0.0))
+	if first_command_advisor != null:
+		first_command_advisor.reset_advisor()
+	if commission_orders_modal != null:
+		var f_disp: String = str(emp.get("name", str(state.player_faction).capitalize()))
+		commission_orders_modal.open_for_faction(str(state.player_faction), f_disp)
+	sim_paused = true
+	_enforce_modal_z_order()
+	_sync_panel_visibility()
+	_refresh_advisor_progress()
+
+
+func _focus_system_or_fleet(sys_id: String, fleet_id: String = "") -> void:
+	if state == null:
+		return
+	var target_sid: String = sys_id
+	if fleet_id != "" and state.fleets.has(fleet_id):
+		selected_fleet_id = fleet_id
+		_advisor_inspected = true
+		var flt: Dictionary = state.fleets[fleet_id] as Dictionary
+		target_sid = str(flt.get("system_id", ""))
+		var t_to: String = str(flt.get("transit_to", ""))
+		if t_to != "" and state.systems.has(target_sid) and state.systems.has(t_to):
+			var a_pos: Vector2 = Vector2((state.systems[target_sid] as Dictionary)["pos"])
+			var b_pos: Vector2 = Vector2((state.systems[t_to] as Dictionary)["pos"])
+			_cam_target_world = a_pos.lerp(b_pos, clampf(float(flt.get("transit_progress", 0.0)), 0.0, 1.0))
+			_cam_pan_lerping = true
+			_cam_pan_vel = Vector2.ZERO
+		elif state.systems.has(target_sid):
+			selected_sys_id = target_sid
+			_cam_target_world = Vector2((state.systems[target_sid] as Dictionary)["pos"])
+			_cam_pan_lerping = true
+			_cam_pan_vel = Vector2.ZERO
+	elif target_sid != "" and state.systems.has(target_sid):
+		selected_sys_id = target_sid
+		selected_fleet_id = ""
+		_cam_target_world = Vector2((state.systems[target_sid] as Dictionary)["pos"])
+		_cam_pan_lerping = true
+		_cam_pan_vel = Vector2.ZERO
+	_refresh_all(true)
+	_sync_panel_visibility()
+	queue_redraw()
+
+
+func _focus_home_fleet_and_orrery() -> void:
+	if state == null:
+		return
+	var home_fid: String = ""
+	var home_sid: String = ""
+	for fid_raw in state.fleets.keys():
+		var flt: Dictionary = state.fleets[fid_raw] as Dictionary
+		if str(flt.get("faction", "")) == str(state.player_faction):
+			home_fid = str(fid_raw)
+			home_sid = str(flt.get("system_id", ""))
+			break
+	if home_fid != "":
+		selected_fleet_id = home_fid
+		_advisor_inspected = true
+	if home_sid != "" and state.systems.has(home_sid):
+		selected_sys_id = home_sid
+		open_system_view(home_sid)
+	else:
+		_refresh_all(true)
+		_sync_panel_visibility()
+
+
+func _on_advisor_step_action(step_id: String) -> void:
+	if state == null:
+		return
+	match step_id:
+		"inspect":
+			_focus_home_fleet_and_orrery()
+		"buships":
+			_open_bureau("buships")
+		"bures":
+			_open_bureau("bures")
+		"cycle":
+			_start_command_cycle(CommandCycleType.CYCLE_SHORT_DAYS)
+
+
+func _refresh_advisor_progress() -> void:
+	if state == null or first_command_advisor == null or not _advisor_active:
+		return
+	if selected_fleet_id != "" or system_view_active:
+		_advisor_inspected = true
+	var done_buships: bool = false
+	for sid_raw in state.systems.keys():
+		var sd: Dictionary = state.systems[sid_raw] as Dictionary
+		if str(sd.get("owner", "")) == str(state.player_faction) and not (sd.get("build_queue", []) as Array).is_empty():
+			done_buships = true
+			break
+	var emp: Dictionary = state.empires.get(state.player_faction, {}) as Dictionary
+	var bures: Dictionary = emp.get("bures", {}) as Dictionary
+	var cur_rd: float = float(bures.get("rd_budget_pct", 0.0))
+	var done_bures: bool = _advisor_bures_opened or (_advisor_init_rd_pct >= 0.0 and absf(cur_rd - _advisor_init_rd_pct) > 0.05)
+	var done_cycle: bool = _advisor_cycle_started or float(state.day_float) >= 1.0
+	first_command_advisor.update_progress(_advisor_inspected, done_buships, done_bures, done_cycle)
 
 
 func _refresh_fleet_list() -> void:

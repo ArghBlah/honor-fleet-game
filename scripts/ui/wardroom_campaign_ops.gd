@@ -1,7 +1,13 @@
 extends RefCounted
 # Campaign persistence (officers, XP, drydock) and Wardroom UI (extracted from playtest.gd, Build 146).
 
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+
 var g: Control
+var _wardroom_paged: CicPagedListType
+var _wardroom_hdr_row: HBoxContainer
+var _wardroom_page_idx: int = 0
+
 func _init(host: Control) -> void:
 	g = host
 
@@ -377,18 +383,15 @@ func _on_wardroom_pressed() -> void:
 		backing.set_corner_radius_all(6)
 		backing.set_content_margin_all(14.0)
 		g.wardroom_popup.add_theme_stylebox_override("panel", backing)
-		var scroll := ScrollContainer.new()
-		scroll.custom_minimum_size = Vector2(820, 480)
-		# No sideways scrolling: the roster is laid out to the popup's width, so wrapped text has room.
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		g.wardroom_popup.add_child(scroll)
+		# Build 410: Zero-scrollbar CicPagedList layout (1 ship roster or Named Commanders roster per page).
 		g.wardroom_box = VBoxContainer.new()
 		g.wardroom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		g.wardroom_box.custom_minimum_size = Vector2(800, 0)
+		g.wardroom_box.custom_minimum_size = Vector2(820, 480)
 		g.wardroom_box.add_theme_constant_override("separation", 8)
-		scroll.add_child(g.wardroom_box)
+		g.wardroom_popup.add_child(g.wardroom_box)
 		g.add_child(g.wardroom_popup)
 	g.wardroom_changed = false
+	_wardroom_page_idx = 0
 	_refresh_wardroom()
 	g.wardroom_popup.popup_centered()
 
@@ -410,39 +413,55 @@ func _wardroom_cell(text: String, color: Color = Color(0.85, 0.88, 0.92)) -> Lab
 
 
 func _refresh_wardroom() -> void:
+	if _wardroom_paged != null and is_instance_valid(_wardroom_paged):
+		_wardroom_page_idx = _wardroom_paged.page_idx
+	_wardroom_paged = null
+	_wardroom_hdr_row = null
 	for child in g.wardroom_box.get_children():
 		g.wardroom_box.remove_child(child)
 		child.queue_free()
 	var editable := _wardroom_can_edit()
 	var req = int(g.campaign.data.get("requisition", 0))
+	_wardroom_hdr_row = HBoxContainer.new()
+	_wardroom_hdr_row.add_theme_constant_override("separation", 8)
+	g.wardroom_box.add_child(_wardroom_hdr_row)
 	var title = _wardroom_label("WARDROOM  ·  Requisition points: %d  ·  Battles fought: %d" % [req, int(g.campaign.data.get("battles", 0))], Color(1.0, 0.85, 0.4))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 18)
-	g.wardroom_box.add_child(title)
+	_wardroom_hdr_row.add_child(title)
 	g.wardroom_box.add_child(_wardroom_label("Transfer to BuPers: the officer leaves and BuPers sends a replacement whose grade is rolled the usual way (%d free transfer per ship between battles). Requisition: spend points on a replacement of a guaranteed grade. For the crew, a requisition is a training draft that raises the whole ship's company." % FREE_TRANSFERS_PER_BATTLE, Color(0.65, 0.7, 0.78)))
 	if not editable:
 		g.wardroom_box.add_child(_wardroom_label("View only: the roster can change before the first cycle of a battle or after it ends.", Color(1.0, 0.6, 0.3)))
+	_wardroom_paged = CicPagedListType.new(1, 1, 6)
+	_wardroom_paged.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_wardroom_paged.attach_pager_to(_wardroom_hdr_row)
+	g.wardroom_box.add_child(_wardroom_paged)
 	for s in g.friendlies:
 		var key := _campaign_key(s)
 		var record: Dictionary = g.campaign.ship(key)
 		var transfers_left := FREE_TRANSFERS_PER_BATTLE - int(record.get("transfers_used", 0))
-		g.wardroom_box.add_child(HSeparator.new())
+		var ship_card := VBoxContainer.new()
+		ship_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ship_card.add_theme_constant_override("separation", 6)
+		_wardroom_paged.content_box.add_child(ship_card)
+		ship_card.add_child(HSeparator.new())
 		var head := _wardroom_label("%s  ·  ship XP %d  ·  %d battles  ·  transfers left %d" % [s["name"], int(record.get("xp", 0)), int(record.get("battles", 0)), maxi(0, transfers_left)], Color(0.55, 0.85, 1.0))
 		head.add_theme_font_size_override("font_size", 16)
-		g.wardroom_box.add_child(head)
+		ship_card.add_child(head)
 		var cap: Dictionary = record.get("captain", {})
 		if not cap.is_empty():
 			var personality := str(cap.get("personality", "steady"))
 			var co_cid := str(cap.get("character_id", ""))
 			var co_rc: Dictionary = g.OfficerTraitsType.character_info(co_cid)
 			var co_extra := "" if co_rc.is_empty() else "  |  [%s] Perk: %s · Drawback: %s" % [str(co_rc["rarity"]), str(co_rc["perk"]), str(co_rc["drawback"])]
-			g.wardroom_box.add_child(_wardroom_label("Commanding officer: %s %s  ·  %s: %s%s" % [g._captain_rank(s, g.friendlies), str(cap.get("name", "")), g.OfficerPersonalityType.display_name(personality), str(g.OfficerPersonalityType.field(personality, "blurb")), co_extra], Color(1.0, 0.92, 0.7)))
+			ship_card.add_child(_wardroom_label("Commanding officer: %s %s  ·  %s: %s%s" % [g._captain_rank(s, g.friendlies), str(cap.get("name", "")), g.OfficerPersonalityType.display_name(personality), str(g.OfficerPersonalityType.field(personality, "blurb")), co_extra], Color(1.0, 0.92, 0.7)))
 		var trait_label := RichTextLabel.new()
 		trait_label.bbcode_enabled = true
 		trait_label.fit_content = true
 		trait_label.scroll_active = false
 		trait_label.custom_minimum_size = Vector2(780, 0)
 		trait_label.text = "Traits:  " + g._traits_text(record.get("traits", []))
-		g.wardroom_box.add_child(trait_label)
+		ship_card.add_child(trait_label)
 		var grid := GridContainer.new()
 		grid.columns = 6
 		grid.add_theme_constant_override("h_separation", 14)
@@ -496,12 +515,16 @@ func _refresh_wardroom() -> void:
 				buy.pressed.connect(_on_wardroom_requisition.bind(key, role, target))
 				actions.add_child(buy)
 			grid.add_child(actions)
-		g.wardroom_box.add_child(grid)
-	# Build 97: Named Rare / Legendary Commanders available for Requisition & appointment.
-	g.wardroom_box.add_child(HSeparator.new())
+		ship_card.add_child(grid)
+	# Build 97 / Build 410: Named Rare / Legendary Commanders on their own paged card.
+	var rare_card := VBoxContainer.new()
+	rare_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rare_card.add_theme_constant_override("separation", 6)
+	_wardroom_paged.content_box.add_child(rare_card)
+	rare_card.add_child(HSeparator.new())
 	var rare_head := _wardroom_label("NAMED COMMANDERS (RARE / LEGENDARY)  ·  Each brings a signature perk and a drawback", Color(1.0, 0.84, 0.35))
 	rare_head.add_theme_font_size_override("font_size", 15)
-	g.wardroom_box.add_child(rare_head)
+	rare_card.add_child(rare_head)
 	var appointed_cids := {}
 	for s_chk in g.friendlies:
 		var rec_chk: Dictionary = g.campaign.ship(_campaign_key(s_chk))
@@ -534,7 +557,9 @@ func _refresh_wardroom() -> void:
 				_on_wardroom_appoint_character(_campaign_key(g.friendlies[s_idx]), str(cid_opt))
 			)
 			row_c.add_child(hire_btn)
-		g.wardroom_box.add_child(row_c)
+		rare_card.add_child(row_c)
+	_wardroom_paged.page_idx = _wardroom_page_idx
+	_wardroom_paged.sync_pages()
 	g.wardroom_box.add_child(HSeparator.new())
 	var close := Button.new()
 	close.text = "Close"

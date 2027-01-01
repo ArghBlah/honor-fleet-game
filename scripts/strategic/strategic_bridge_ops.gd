@@ -45,6 +45,7 @@ func _on_menu_new_strategic_campaign(faction_id: String, galaxy_opts: Dictionary
 	g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)
 	g.strategic_ui.visible = true
+	g.strategic_ui.show_new_campaign_onboarding()
 	g.move_child(g.strategic_ui, g.get_child_count() - 1)
 
 

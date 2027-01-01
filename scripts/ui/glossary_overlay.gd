@@ -196,7 +196,120 @@ const CATEGORIES := [
 			},
 		],
 	},
+	{
+		"id": "lore",
+		"label": "Star Nations & Lore",
+		"entries": [
+			{
+				"term": "Star Kingdom of Manticore & Junction",
+				"tag": "RMN · 1905 PD",
+				"body": "Wealthy constitutional monarchy anchored on the six-terminus Manticore Wormhole Junction. Small hull count offset by superior tech, training, and rapid force projection.",
+			},
+			{
+				"term": "People's Republic of Haven & the Dole",
+				"tag": "PRH · EXPANSIONIST",
+				"body": "Massive industrial superpower trapped by a bankrupting welfare Dole. Its Legislaturalist elite must conquer rich neighbors like Manticore to stave off economic collapse.",
+			},
+			{
+				"term": "Andermani Empire",
+				"tag": "IAN · PRUSSIAN-SINO",
+				"body": "Disciplined imperial power bordering the Silesian Confederacy. Pragmatic, well-drilled battlecruiser and superdreadnought fleets that respect strength and clear treaties.",
+			},
+			{
+				"term": "Silesian Confederacy & Corsairs",
+				"tag": "TRADE · FRONTIER",
+				"body": "Fractious, corruption-plagued merchant federation swarming with Q-ship corsairs and rival governors. Vital trade corridor contested by Manticore and the Andermani.",
+			},
+			{
+				"term": "Protectorate of Grayson",
+				"tag": "GSN · KEY ALLY",
+				"body": "Hard-forged heavy-metal world near the Yeltsin terminus. Once insular, Grayson's fusion industry and fierce naval discipline make it Manticore's staunchest strategic ally.",
+			},
+			{
+				"term": "Solarian League & OFS",
+				"tag": "SLN · SUPERPOWER",
+				"body": "Humanity's colossal core federation — thousands of systems strong, yet bloated by bureaucratic inertia and Office of Frontier Security (OFS) corporate exploitation.",
+			},
+			{
+				"term": "Mesan Alignment & Torch",
+				"tag": "SHADOWS · GENETICS",
+				"body": "Genetic-slaver cartel on Mesa opposed by the liberated Kingdom of Torch and Ballroom resistance. Operates covertly behind regional wars and mercenary fronts.",
+			},
+			{
+				"term": "Treecats & 1900–1921 PD Era",
+				"tag": "TIMELINE · CANON",
+				"body": "Empathic six-limbed Sphinx treecats bond for life with select humans. The 1900–1921 PD era spans the First Havenite War, Pod-Laying revolution, and Apollo fire-control leap.",
+			},
+		],
+	},
 ]
+
+const TERM_ALIASES := {
+	"wedge": "Impeller Wedge",
+	"impeller": "Impeller Wedge",
+	"sidewall": "Sidewalls",
+	"sidewalls": "Sidewalls",
+	"throat": "Throat & Stern",
+	"stern": "Throat & Stern",
+	"roll": "Roll Maneuver",
+	"graser": "Grasers & Lasers",
+	"laser": "Grasers & Lasers",
+	"cm": "Counter-Missiles (CM)",
+	"pd": "Point Defense (PD)",
+	"sdp": "SD(P) Pod Superdreadnought",
+	"sd": "SD / DN Superdreadnought",
+	"bc": "BC Battlecruiser",
+	"clac": "CLAC & LAC Wings",
+	"lac": "CLAC & LAC Wings",
+	"apollo": "Apollo & Ghost Rider",
+	"ghost_rider": "Apollo & Ghost Rider",
+	"ew": "ECM & Jamming",
+	"ecm": "ECM & Jamming",
+	"junction": "Wormhole Junctions",
+	"wormhole": "Wormhole Junctions",
+	"buships": "BuShips & Slipways",
+	"bupers": "BuPers & Admirals",
+	"bures": "BuRes & Tech Eras",
+	"bulog": "BuLog & Convoys",
+	"oni": "ONI Intelligence",
+	"diplomacy": "Diplomatic Standing",
+	"manticore": "Star Kingdom of Manticore & Junction",
+	"rmn": "Star Kingdom of Manticore & Junction",
+	"haven": "People's Republic of Haven & the Dole",
+	"prh": "People's Republic of Haven & the Dole",
+	"dole": "People's Republic of Haven & the Dole",
+	"andermani": "Andermani Empire",
+	"silesia": "Silesian Confederacy & Corsairs",
+	"grayson": "Protectorate of Grayson",
+	"solarian": "Solarian League & OFS",
+	"mesa": "Mesan Alignment & Torch",
+	"torch": "Mesan Alignment & Torch",
+	"treecat": "Treecats & 1900–1921 PD Era",
+	"timeline": "Treecats & 1900–1921 PD Era",
+}
+
+
+static func lookup_term(key: String) -> Dictionary:
+	var norm: String = key.strip_edges().to_lower().replace(" ", "_")
+	if norm == "":
+		return {}
+	var target_term: String = str(TERM_ALIASES.get(norm, "")).to_lower()
+	for cat_raw in CATEGORIES:
+		var cat: Dictionary = cat_raw as Dictionary
+		var cat_id: String = str(cat.get("id", ""))
+		var cat_lbl: String = str(cat.get("label", ""))
+		for item_raw in (cat.get("entries", []) as Array):
+			var item: Dictionary = item_raw as Dictionary
+			var t_low: String = str(item.get("term", "")).to_lower()
+			if (target_term != "" and t_low == target_term) or t_low == norm or t_low.find(norm.replace("_", " ")) >= 0:
+				return {
+					"term": str(item.get("term", "")),
+					"tag": str(item.get("tag", "")),
+					"body": str(item.get("body", "")),
+					"category_id": cat_id,
+					"category_label": cat_lbl,
+				}
+	return {}
 
 var _counted_open := false
 var _active_cat := "combat"

@@ -266,7 +266,7 @@
 
 ---
 
-### [ ] Packet 11 — 4X UX & First-10-Minute Polish: Outliner, Day-1 Advisor, Lockable Tooltips & Lore Tab
+### [x] Done (Build 410) — Packet 11 — 4X UX & First-10-Minute Polish: Outliner, Day-1 Advisor, Lockable Tooltips & Lore Tab
 - **Target Build:** `Build 404` · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Eliminate the steep Day-1 4X cliff, give players an at-a-glance empire status outliner, add nested glossary tooltips, onboard non-readers to Honorverse lore, and remove the last stray `ScrollContainer`s outside battle mode.
 - **Exact Tasks & Files/Line Anchors:**

@@ -4,6 +4,7 @@ extends RefCounted
 const ShipPlatePreviewType = preload("res://scripts/ui/ship_plate_preview.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 var g: Control
 var _deploy_previews: Dictionary = {}
@@ -331,42 +332,46 @@ func _build_deploy_popup() -> void:
 	box.add_child(g.deploy_override_fleets_check)
 	g.deploy_side_tools = {}
 	_refresh_scenario_picker()
-	# One column per side, each a scrolling list of slots, so a dozen ships a side still fits.
+	# Build 410: One column per side, zero-scrollbar CicPagedList pagination for all fleet slots.
 	var sides_row := HBoxContainer.new()
 	sides_row.add_theme_constant_override("separation", 18)
 	box.add_child(sides_row)
 	g.deploy_options = {}
 	_deploy_previews = {}
 	_deploy_preview_slot = {"friendly": 0, "hostile": 0}
+	var slots_per_page: int = 6 if is_compact_vp else 8
 	for side_entry in DEPLOY_SIDES:
 		var side := str(side_entry[0])
 		var side_color: Color = CicThemeType.token("alert") if side == "hostile" else CicThemeType.token("accent_primary")
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 4)
 		sides_row.add_child(column)
+		var hdr_row := HBoxContainer.new()
+		hdr_row.add_theme_constant_override("separation", 6)
+		column.add_child(hdr_row)
 		var heading := Label.new()
 		heading.text = "%s (up to %d)" % [str(side_entry[1]).to_upper(), g.MAX_SHIPS_PER_SIDE]
+		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		heading.add_theme_color_override("font_color", side_color)
 		CicThemeType.apply_bold(heading)
-		column.add_child(heading)
-		var scroll := ScrollContainer.new()
-		scroll.custom_minimum_size = Vector2(col_w, list_h)
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		column.add_child(scroll)
-		var list := GridContainer.new()
-		list.columns = 2
-		list.add_theme_constant_override("h_separation", 8)
-		list.add_theme_constant_override("v_separation", 4)
-		scroll.add_child(list)
+		hdr_row.add_child(heading)
+		var paged := CicPagedListType.new(slots_per_page, 1, 4)
+		paged.custom_minimum_size = Vector2(col_w, list_h)
+		paged.attach_pager_to(hdr_row)
+		column.add_child(paged)
 		var options: Array = []
 		for i in range(g.MAX_SHIPS_PER_SIDE):
+			var row_hb := HBoxContainer.new()
+			row_hb.add_theme_constant_override("separation", 8)
+			paged.content_box.add_child(row_hb)
 			var label := Label.new()
 			label.text = "%d%s" % [i + 1, " flag" if side == "friendly" and i == 0 else ""]
-			label.custom_minimum_size = Vector2(34, 0)
+			label.custom_minimum_size = Vector2(36, 0)
 			label.add_theme_color_override("font_color", side_color)
-			list.add_child(label)
+			row_hb.add_child(label)
 			var option := OptionButton.new()
-			option.custom_minimum_size = Vector2(col_w - 60.0, 0.0)
+			option.custom_minimum_size = Vector2(col_w - 50.0, 0.0)
+			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			option.fit_to_longest_item = false
 			option.clip_text = true
 			option.add_item("— none —")
@@ -381,8 +386,9 @@ func _build_deploy_popup() -> void:
 					_deploy_preview_slot[side_key] = slot_idx
 				_refresh_deploy_info()
 			)
-			list.add_child(option)
+			row_hb.add_child(option)
 			options.append(option)
+		paged.sync_pages()
 		g.deploy_options[side] = options
 		# Quick fill: copy slot 1 into every empty slot, or clear the side.
 		var tools := HBoxContainer.new()
