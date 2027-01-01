@@ -26,7 +26,7 @@ func _init(host: Control) -> void:
 func _waypoint_at(screen_pos: Vector2) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d: float = 15.0
-	var mid_w: Vector2 = Vector2(g.last_mid)
+	var mid_w: Vector2 = Vector2(g.last_mid_world)
 	var mid_s: Vector2 = Vector2(g.last_mid_screen)
 	var px: float = maxf(0.0001, float(g.last_px))
 	for entry_m in (g._friendly_move_orders() as Array):
