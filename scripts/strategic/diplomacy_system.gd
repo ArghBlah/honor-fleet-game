@@ -36,6 +36,7 @@ const TREATY_LABELS := {
 	"peace": "Peace",
 	"trade": "Trade Pact",
 	"nap": "Non-Aggression",
+	"alliance": "Defensive Alliance",
 	"truce": "Truce",
 	"war": "AT WAR",
 }
@@ -44,6 +45,7 @@ const ENVOY_DAYS := {
 	"threat": 10.0,
 	"sensor_pact": 14.0,
 	"nap": 18.0,
+	"alliance": 24.0,
 	"trade": 28.0,
 	"peace": 35.0,
 }
@@ -52,6 +54,7 @@ const ENVOY_LABELS := {
 	"threat": "Border Ultimatum",
 	"sensor_pact": "Sensor & Traffic Sharing Talks",
 	"nap": "Non-Aggression Talks",
+	"alliance": "Defensive Alliance Treaty",
 	"trade": "Trade Pact Negotiations",
 	"peace": "Peace Summit",
 }
@@ -437,8 +440,10 @@ static func trade_pact_count(state, faction_id: String) -> int:
 	var cnt := 0
 	for other in state.PLAYABLE_FACTIONS:
 		var o_str := str(other)
-		if o_str != faction_id and get_treaty(state, faction_id, o_str) == "trade":
-			cnt += 1
+		if o_str != faction_id:
+			var tr_o: String = get_treaty(state, faction_id, o_str)
+			if tr_o == "trade" or tr_o == "alliance":
+				cnt += 1
 	return cnt
 
 
@@ -567,6 +572,16 @@ static func declare_war(state, attacker: String, target: String, defensive_overr
 		state.add_log("WAR DECLARED: %s declared war on %s!" % [a_name, t_name], "alert")
 	if attacker == state.player_faction or target == state.player_faction:
 		state.queue_stinger("war_declared")
+	# Build 415 (Packet 16): True Defensive Alliance — allies of target automatically join defensive wars.
+	if not defensive_override:
+		for ally_v in state.PLAYABLE_FACTIONS:
+			var ally: String = str(ally_v)
+			if ally == attacker or ally == target or not state.empires.has(ally):
+				continue
+			if get_treaty(state, ally, target) == "alliance" and get_treaty(state, ally, attacker) != "war":
+				var ally_name: String = str((state.FACTION_DEFS.get(ally, {}) as Dictionary).get("name", ally.capitalize()))
+				state.add_log("DEFENSIVE ALLIANCE HONORED: %s declared war on %s in defense of its ally %s!" % [ally_name, a_name, t_name], "alert")
+				declare_war(state, ally, attacker, true)
 	return {"ok": true, "msg": "War declared against %s!" % t_name}
 
 
@@ -659,7 +674,7 @@ static func evaluate_government_approval(state, proposer: String, target: String
 	return {"approved": approved, "score": score, "threshold": threshold, "reasons": reasons, "summary": sum_s}
 
 
-static func _queue_envoy(state, proposer: String, target: String, kind: String) -> Dictionary:
+static func _queue_envoy(state, proposer: String, target: String, kind: String, extra_payload: Dictionary = {}) -> Dictionary:
 	var existing := pending_envoy_for(state, proposer, target)
 	if not existing.is_empty():
 		return {"ok": false, "msg": "An envoy (%s) is already negotiating with %s (%dd left)." % [
@@ -683,6 +698,8 @@ static func _queue_envoy(state, proposer: String, target: String, kind: String) 
 		"days_left": dur,
 		"days_total": dur,
 	}
+	for ek in extra_payload.keys():
+		rec[ek] = extra_payload[ek]
 	(state.pending_diplomacy as Array).append(rec)
 	var t_name := str((state.FACTION_DEFS[target] as Dictionary)["name"])
 	if proposer == str(state.player_faction):
@@ -721,6 +738,64 @@ static func propose_sensor_pact(state, proposer: String, target: String) -> Dict
 	if has_sensor_pact(state, proposer, target):
 		return {"ok": false, "msg": "Sensor & Traffic Sharing Pact is already active."}
 	return _queue_envoy(state, proposer, target, "sensor_pact")
+
+
+# Build 415 (Packet 16): True Defensive Alliance (requires Rel >= +45 and existing NAP or Trade Pact).
+static func propose_alliance(state, proposer: String, target: String) -> Dictionary:
+	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
+		return {"ok": false, "msg": "Invalid empire."}
+	var tr_now := get_treaty(state, proposer, target)
+	if tr_now == "war":
+		return {"ok": false, "msg": "Cannot form a Defensive Alliance while at war."}
+	if tr_now == "alliance":
+		return {"ok": false, "msg": "Defensive Alliance is already active."}
+	if tr_now != "nap" and tr_now != "trade":
+		return {"ok": false, "msg": "Requires an active Trade Pact or Non-Aggression Pact first."}
+	if get_relation(state, proposer, target) < 45:
+		return {"ok": false, "msg": "Requires Relations >= +45 to propose a Defensive Alliance."}
+	return _queue_envoy(state, proposer, target, "alliance")
+
+
+# Build 415 (Packet 16): Bilateral Lend-Lease & Technical Exchange (200 Cr + 15 Spares -> +14 Rel + 15 RP).
+static func send_lend_lease(state, sender: String, target: String) -> Dictionary:
+	if sender == target or not _is_major_empire(state, sender) or not _is_major_empire(state, target):
+		return {"ok": false, "msg": "Invalid empire."}
+	if get_treaty(state, sender, target) == "war":
+		return {"ok": false, "msg": "Cannot send Lend-Lease aid to an enemy at war."}
+	if get_relation(state, sender, target) < 0:
+		return {"ok": false, "msg": "Requires neutral or positive Relations (>= 0) for Lend-Lease aid."}
+	var cd_key := "lendlease|%s|%s" % [sender, target]
+	var cd_until: float = float(state.threat_cooldowns.get(cd_key, 0.0))
+	if cd_until > float(state.day_float) + 0.1:
+		return {"ok": false, "msg": "Lend-Lease convoy on cooldown (%dd remaining)." % ceili(cd_until - float(state.day_float))}
+	var s_emp: Dictionary = state.empires[sender]
+	var t_emp: Dictionary = state.empires[target]
+	if float(s_emp.get("treasury", 0.0)) < 200.0 or int(s_emp.get("spares", 0)) < 15:
+		return {"ok": false, "msg": "Need 200 Cr and 15 Spares for a Lend-Lease & Tech Exchange package."}
+	s_emp["treasury"] = maxf(0.0, float(s_emp.get("treasury", 0.0)) - 200.0)
+	s_emp["spares"] = maxi(0, int(s_emp.get("spares", 0)) - 15)
+	t_emp["treasury"] = float(t_emp.get("treasury", 0.0)) + 200.0
+	t_emp["spares"] = int(t_emp.get("spares", 0)) + 15
+	state.threat_cooldowns[cd_key] = float(state.day_float) + 90.0
+	adjust_relation(state, sender, target, 14)
+	cool_grievances(state, sender, target, 20.0)
+	# Mutual technical liaison grants +15 RP to sender's lowest BuRes discipline
+	if s_emp.has("bures") and typeof(s_emp["bures"]) == TYPE_DICTIONARY:
+		var br: Dictionary = s_emp["bures"] as Dictionary
+		var lvs: Dictionary = br.get("levels", {}) as Dictionary
+		var inv: Dictionary = br.get("invested", {}) as Dictionary
+		var low_f := "logistics"
+		var low_v := 99
+		for fk in lvs.keys():
+			var lv_i := int(lvs[fk])
+			if lv_i < low_v:
+				low_v = lv_i
+				low_f = str(fk)
+		inv[low_f] = float(inv.get(low_f, 0.0)) + 15.0
+	var t_name := str((state.FACTION_DEFS[target] as Dictionary)["name"])
+	if sender == str(state.player_faction):
+		state.add_log("LEND-LEASE & TECH EXCHANGE: Dispatched 200 Cr & 15 Spares to %s (+14 Relations, +15 BuRes liaison RP)." % t_name, "econ")
+	return {"ok": true, "msg": "Lend-Lease dispatched to %s (+14 Relations, +15 BuRes RP)." % t_name}
 
 
 # Build 245 & 260: War Exhaustion, Battle Casualty Impact, Coalition Tension & Peace-Table Leverage
@@ -909,12 +984,104 @@ static func war_leverage(state, fa: String, fb: String) -> Dictionary:
 	}
 
 
-static func propose_peace(state, proposer: String, target: String) -> Dictionary:
+static func _find_border_cede_candidate(state, winner: String, loser: String) -> String:
+	var best_sid := ""
+	var best_score := -1e9
+	for sid_v in state.systems.keys():
+		var sid: String = str(sid_v)
+		var sys: Dictionary = state.systems[sid] as Dictionary
+		if str(sys.get("owner", "")) != loser:
+			continue
+		if ConquestSystemType.is_capital(sid):
+			continue
+		var adj_winner := false
+		for nb in state.neighbors_of(sid):
+			var n_sys: Dictionary = state.systems.get(str(nb["to"]), {}) as Dictionary
+			if str(n_sys.get("owner", "")) == winner:
+				adj_winner = true
+				break
+		var blk_by_winner := (str(sys.get("blockaded_by", "")) == winner)
+		if not adj_winner and not blk_by_winner:
+			continue
+		var sc := (50.0 if blk_by_winner else 0.0) + float(sys.get("econ", 0)) * 0.5 + (20.0 if adj_winner else 0.0)
+		if sc > best_score:
+			best_score = sc
+			best_sid = sid
+	return best_sid
+
+
+static func _find_liberate_polity_candidate(state, loser: String) -> String:
+	for sid_v in state.systems.keys():
+		var sid: String = str(sid_v)
+		var sys: Dictionary = state.systems[sid] as Dictionary
+		if str(sys.get("owner", "")) == loser and str(sys.get("polity", "")) != "" and not ConquestSystemType.is_capital(sid):
+			return sid
+	return ""
+
+
+# Build 415 (Packet 16): War-leverage gated Peace Table options.
+static func peace_term_options(state, proposer: String, target: String) -> Array:
+	var lev: Dictionary = war_leverage(state, proposer, target)
+	var sc: float = float(lev.get("score", 0.0))
+	var cede_sid: String = _find_border_cede_candidate(state, proposer, target)
+	var cede_nm: String = str((state.systems.get(cede_sid, {}) as Dictionary).get("name", "")) if cede_sid != "" else ""
+	var lib_sid: String = _find_liberate_polity_candidate(state, target)
+	var lib_nm: String = str((state.systems.get(lib_sid, {}) as Dictionary).get("name", "")) if lib_sid != "" else ""
+	return [
+		{
+			"id": "reparations",
+			"short": "Repar",
+			"label": "War Reparations",
+			"min_lev": 20,
+			"available": sc >= 20.0,
+			"detail": "Extract 25–40%% enemy treasury (up to 450 Cr) as armistice indemnity (needs Leverage >= +20).",
+		},
+		{
+			"id": "force_access",
+			"short": "Access",
+			"label": "Force Trade & Sensors",
+			"min_lev": 30,
+			"available": sc >= 30.0,
+			"detail": "Compel immediate Sensor Sharing & Trade Pact upon armistice (needs Leverage >= +30).",
+		},
+		{
+			"id": "liberate_polity",
+			"short": "Liberate",
+			"label": "Liberate Polity",
+			"min_lev": 35,
+			"available": sc >= 35.0 and lib_sid != "",
+			"target_sys": lib_sid,
+			"detail": ("Liberate %s back to independence (+35 Minor Polity Influence; needs Leverage >= +35)." % lib_nm) if lib_sid != "" else "No conquered Minor Polity held by enemy.",
+		},
+		{
+			"id": "demand_system",
+			"short": "Cede Sys",
+			"label": "Demand Border System",
+			"min_lev": 45,
+			"available": sc >= 45.0 and cede_sid != "",
+			"target_sys": cede_sid,
+			"detail": ("Demand cession of %s at the peace table (needs Leverage >= +45)." % cede_nm) if cede_sid != "" else "No eligible non-capital border/blockaded system.",
+		},
+	]
+
+
+static func propose_peace(state, proposer: String, target: String, term_id: String = "status_quo") -> Dictionary:
 	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
 	if get_treaty(state, proposer, target) != "war":
 		return {"ok": false, "msg": "Not currently at war with this empire."}
-	return _queue_envoy(state, proposer, target, "peace")
+	var lev_sc: float = float(war_leverage(state, proposer, target).get("score", 0.0))
+	if term_id == "reparations" and lev_sc < 20.0:
+		return {"ok": false, "msg": "Requires War Leverage >= +20 to demand War Reparations."}
+	elif term_id == "force_access" and lev_sc < 30.0:
+		return {"ok": false, "msg": "Requires War Leverage >= +30 to force Trade & Sensor Access."}
+	elif term_id == "liberate_polity":
+		if lev_sc < 35.0 or _find_liberate_polity_candidate(state, target) == "":
+			return {"ok": false, "msg": "Requires War Leverage >= +35 and a conquered Minor Polity to liberate."}
+	elif term_id == "demand_system":
+		if lev_sc < 45.0 or _find_border_cede_candidate(state, proposer, target) == "":
+			return {"ok": false, "msg": "Requires War Leverage >= +45 and an eligible border/blockaded system."}
+	return _queue_envoy(state, proposer, target, "peace", {"peace_term": term_id})
 
 
 static func _enact_peace_truce(state, f1: String, f2: String) -> void:
@@ -1018,10 +1185,25 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 		set_escalation_stage(state, proposer, target, 0)
 		adjust_relation(state, proposer, target, 15)
 		state.add_log("DIPLOMACY: Signed Non-Aggression Pact with %s (+15 Relations)!" % t_name, "info")
+	elif kind == "alliance":
+		if tr_now == "war" or tr_now == "alliance":
+			return
+		if rel < 45:
+			state.add_log("DIPLOMACY: %s declined Defensive Alliance (Relations %+d; need +45)." % [t_name, rel], "alert")
+			return
+		set_treaty(state, proposer, target, "alliance")
+		set_sensor_pact(state, proposer, target, true)
+		var tk_al: String = str(state.diplo_key(proposer, target))
+		if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+			state.tariff_squeezes.erase(tk_al)
+		cool_grievances(state, proposer, target, 40.0)
+		set_escalation_stage(state, proposer, target, 0)
+		adjust_relation(state, proposer, target, 15)
+		state.add_log("DEFENSIVE ALLIANCE SIGNED: Mutual defense treaty with %s (auto-joins defensive wars, shared sensors & trade, +15 Relations)!" % t_name, "info")
 	elif kind == "sensor_pact":
 		if tr_now == "war" or has_sensor_pact(state, proposer, target):
 			return
-		var min_rel := 5 if (tr_now == "trade" or tr_now == "nap") else 15
+		var min_rel := 5 if (tr_now == "trade" or tr_now == "nap" or tr_now == "alliance") else 15
 		if rel < min_rel:
 			state.add_log("DIPLOMACY: %s declined Sensor & Traffic Sharing Pact (Relations %+d; need %+d)." % [t_name, rel, min_rel], "alert")
 			return
@@ -1035,6 +1217,7 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 		var l_score := float(lev.get("score", 0.0))
 		var we_t := float(lev.get("we_b", 0.0))
 		var we_p := float(lev.get("we_a", 0.0))
+		var p_term: String = str(d.get("peace_term", "status_quo"))
 		var accept_peace := false
 		if l_score >= 10.0 or we_t >= 65.0 or (we_p >= 70.0 and l_score >= -15.0):
 			accept_peace = true
@@ -1048,7 +1231,16 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 			state.add_log("DIPLOMACY: %s rejected our Peace Summit overture (Leverage %+d, Enemy Exhaustion %d%%) — %s!" % [t_name, roundi(l_score), roundi(we_t), reason], "alert")
 			return
 		var rep_cr := int(lev.get("reparations_cr", 0))
-		if l_score >= 22.0 and rep_cr >= 40 and state.empires.has(target) and state.empires.has(proposer):
+		if p_term == "reparations" and l_score >= 20.0 and state.empires.has(target) and state.empires.has(proposer):
+			var t_emp_r: Dictionary = state.empires[target]
+			var p_emp_r: Dictionary = state.empires[proposer]
+			var avail_r := maxi(0, floori(float(t_emp_r.get("treasury", 0.0))))
+			var paid_r := mini(avail_r, mini(450, maxi(rep_cr, roundi(float(avail_r) * 0.32))))
+			if paid_r > 0:
+				t_emp_r["treasury"] = maxf(0.0, float(t_emp_r["treasury"]) - float(paid_r))
+				p_emp_r["treasury"] = float(p_emp_r["treasury"]) + float(paid_r)
+				state.add_log("PEACE TERMS (REPARATIONS): %s paid %d Cr war indemnity!" % [t_name, paid_r], "econ")
+		elif l_score >= 22.0 and rep_cr >= 40 and state.empires.has(target) and state.empires.has(proposer):
 			var t_emp_p: Dictionary = state.empires[target]
 			var p_emp_p: Dictionary = state.empires[proposer]
 			var paid_rep := mini(rep_cr, maxi(0, floori(float(t_emp_p.get("treasury", 0.0)))))
@@ -1057,6 +1249,34 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 				p_emp_p["treasury"] = float(p_emp_p["treasury"]) + float(paid_rep)
 				state.add_log("PEACE REPARATIONS: %s agreed to pay %d Cr war indemnity as part of the armistice!" % [t_name, paid_rep], "econ")
 		_enact_peace_truce(state, proposer, target)
+		# Build 415 (Packet 16): Apply leverage-gated peace concessions after truce enacted.
+		if p_term == "force_access" and l_score >= 30.0:
+			set_sensor_pact(state, proposer, target, true)
+			set_treaty(state, proposer, target, "trade")
+			state.add_log("PEACE TERMS (FORCED ACCESS): %s conceded open Trade & Sensor Sharing access!" % t_name, "econ")
+		elif p_term == "liberate_polity" and l_score >= 35.0:
+			var lib_sid: String = _find_liberate_polity_candidate(state, target)
+			if lib_sid != "" and state.systems.has(lib_sid):
+				var l_sys: Dictionary = state.systems[lib_sid] as Dictionary
+				l_sys["owner"] = "neutral"
+				l_sys["occupied_months"] = 0
+				l_sys["blockaded_by"] = ""
+				l_sys["siege"] = {}
+				if state.minor_polities is Dictionary and state.minor_polities.has(lib_sid):
+					var mp: Dictionary = state.minor_polities[lib_sid] as Dictionary
+					var infl: Dictionary = mp.get("influence", {}) as Dictionary
+					infl[proposer] = clampf(float(infl.get(proposer, 0.0)) + 35.0, 0.0, 100.0)
+					mp["influence"] = infl
+				state.add_log("PEACE TERMS (LIBERATION): %s freed %s back to independent neutrality (+35 Influence)!" % [t_name, str(l_sys["name"])], "info")
+		elif p_term == "demand_system" and l_score >= 45.0:
+			var cede_sid: String = _find_border_cede_candidate(state, proposer, target)
+			if cede_sid != "" and state.systems.has(cede_sid):
+				var c_sys: Dictionary = state.systems[cede_sid] as Dictionary
+				c_sys["owner"] = proposer
+				c_sys["occupied_months"] = 3
+				c_sys["blockaded_by"] = ""
+				c_sys["siege"] = {}
+				state.add_log("PEACE TERMS (TERRITORIAL CESSION): %s ceded the %s star system at the peace table!" % [t_name, str(c_sys["name"])], "battle")
 	elif kind == "threat":
 		if tr_now == "war" or tr_now == "truce" or truce_remaining_days(state, proposer, target) > 0.5:
 			return

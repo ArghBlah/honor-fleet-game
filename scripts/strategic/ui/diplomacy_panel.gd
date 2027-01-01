@@ -895,11 +895,29 @@ func refresh(st: StrategicStateType) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			act_hb.add_child(pbtn)
+			for pt_v in DiplomacyType.peace_term_options(state, pf, fid):
+				var pt: Dictionary = pt_v as Dictionary
+				var pt_id: String = str(pt["id"])
+				var pt_ok: bool = bool(pt.get("available", false))
+				var pt_btn := Button.new()
+				pt_btn.text = str(pt["short"])
+				pt_btn.disabled = env_busy or not pt_ok
+				pt_btn.custom_minimum_size = Vector2(0.0, 26.0)
+				pt_btn.add_theme_font_size_override("font_size", 10)
+				CicThemeType.apply_bold(pt_btn)
+				pt_btn.modulate = Color(0.55, 0.96, 0.78) if pt_ok else Color(0.65, 0.72, 0.78)
+				pt_btn.tooltip_text = "%s — %s" % [str(pt["label"]), str(pt["detail"])]
+				pt_btn.pressed.connect(func() -> void:
+					var res := DiplomacyType.propose_peace(state, state.player_faction, cap_fid, pt_id)
+					UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
+					changed.emit(str(res.get("msg", "")))
+				)
+				act_hb.add_child(pt_btn)
 			var w_spacer := Control.new()
 			w_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			act_hb.add_child(w_spacer)
 		else:
-			if tr_s != "trade":
+			if tr_s != "trade" and tr_s != "alliance":
 				var tbtn := Button.new()
 				tbtn.disabled = env_busy
 				tbtn.custom_minimum_size = Vector2(0.0, 26.0)
@@ -912,7 +930,7 @@ func refresh(st: StrategicStateType) -> void:
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(tbtn)
-			if tr_s != "nap" and tr_s != "trade":
+			if tr_s != "nap" and tr_s != "trade" and tr_s != "alliance":
 				var nbtn := Button.new()
 				nbtn.disabled = env_busy
 				nbtn.custom_minimum_size = Vector2(0.0, 26.0)
@@ -925,6 +943,34 @@ func refresh(st: StrategicStateType) -> void:
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(nbtn)
+			if tr_s == "nap" or tr_s == "trade":
+				var abtn := Button.new()
+				abtn.disabled = env_busy or rel < 45
+				abtn.custom_minimum_size = Vector2(0.0, 26.0)
+				abtn.add_theme_font_size_override("font_size", 11)
+				CicThemeType.apply_bold(abtn)
+				abtn.modulate = Color(0.45, 0.96, 0.84) if rel >= 45 else Color(0.70, 0.78, 0.84)
+				_apply_gov_rec_style(abtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "alliance"), "Alliance", "Propose a Defensive Alliance (~24 days; requires Relations >= +45 & NAP/Trade). Allies automatically join defensive wars and share sensors.")
+				abtn.pressed.connect(func() -> void:
+					var res := DiplomacyType.propose_alliance(state, state.player_faction, cap_fid)
+					UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
+					changed.emit(str(res.get("msg", "")))
+				)
+				act_hb.add_child(abtn)
+			if rel >= 0:
+				var llbtn := Button.new()
+				llbtn.text = "Aid"
+				llbtn.custom_minimum_size = Vector2(0.0, 26.0)
+				llbtn.add_theme_font_size_override("font_size", 11)
+				CicThemeType.apply_bold(llbtn)
+				llbtn.modulate = Color(0.68, 0.92, 1.0)
+				llbtn.tooltip_text = "Lend-Lease & Tech Exchange: Send 200 Cr + 15 Spares to %s for +14 Relations, -20 Grievances, and +15 BuRes liaison RP (90d cooldown)." % emp_name
+				llbtn.pressed.connect(func() -> void:
+					var res := DiplomacyType.send_lend_lease(state, state.player_faction, cap_fid)
+					UiAudioType.play_cue("diplomacy_seal" if bool(res.get("ok", false)) else "reject_thud")
+					changed.emit(str(res.get("msg", "")))
+				)
+				act_hb.add_child(llbtn)
 			if not sp_active:
 				var sbtn := Button.new()
 				sbtn.disabled = env_busy

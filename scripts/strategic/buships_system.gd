@@ -1647,6 +1647,8 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 				dest_flt = state._create_fleet(faction_id, "%s Reserve Fleet" % sys_name, sys_id, "guard", [])
 				dest_flt["is_reserve_fleet"] = true
 			(dest_flt["ships"] as Array).append(new_ship)
+			if faction_id == state.player_faction and is_auto_shakedown_enabled(state, faction_id) and str(dest_flt.get("transit_to", "")) == "" and state.is_system_friendly_port(faction_id, sys_id):
+				state.start_shakedown_cruise(str(dest_flt["id"]), sys_id)
 			if faction_id == state.player_faction:
 				state.add_log("BuShips RESERVE FALLBACK: %s (%s) launched from %s — assigned fleet no longer exists; joined %s." % [
 					str(new_ship["name"]), state.class_label_for(cid), yname, str(dest_flt["name"])], "info")
@@ -1677,6 +1679,8 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 				dest_flt = state._create_fleet(faction_id, "%s Reserve Fleet" % sys_name, sys_id, "guard", [])
 				dest_flt["is_reserve_fleet"] = true
 	(dest_flt["ships"] as Array).append(new_ship)
+	if faction_id == state.player_faction and is_auto_shakedown_enabled(state, faction_id) and str(dest_flt.get("transit_to", "")) == "" and state.is_system_friendly_port(faction_id, sys_id):
+		state.start_shakedown_cruise(str(dest_flt["id"]), sys_id)
 	if faction_id == state.player_faction:
 		var clbl_c: String = str(state.class_label_for(cid)).to_upper()
 		var is_cap_c: bool = float(state.CLASS_POWER.get(cid, 0.0)) >= 55.0 or clbl_c.contains(" BC") or clbl_c.contains(" BB") or clbl_c.contains(" SD") or clbl_c.contains(" CLAC") or clbl_c.contains(" DN")
@@ -1714,6 +1718,8 @@ static func process_fleet_deliveries(state) -> void:
 					(tflt["ships"] as Array).append(sh_d)
 				state.fleets.erase(fid)
 				state.invalidate_fleet_cache()
+				if fac == state.player_faction and is_auto_shakedown_enabled(state, fac) and state.is_system_friendly_port(fac, cur_sid):
+					state.start_shakedown_cruise(tfid, cur_sid)
 				if fac == state.player_faction:
 					var sname_a: String = str((state.systems.get(cur_sid, {}) as Dictionary).get("name", cur_sid))
 					state.add_log("BuShips DELIVERY COMPLETE: %s joined %s at %s!" % [lead_name, str(tflt.get("name", "Fleet")), sname_a], "info")
@@ -1904,7 +1910,7 @@ static func monthly_ai_production(state) -> void:
 				at_war = true
 				break
 
-		var cap_ships: int = clampi(12 + owned_sys_cnt * 2, 16, 32)
+		var cap_ships: int = clampi(12 + owned_sys_cnt * 3, 18, 56)
 		var counts: Dictionary = {"escort": 0, "cruiser": 0, "capital": 0, "clac": 0, "lac": 0, "qship": 0}
 		var ship_total: int = 0
 		for flt_id in state.fleets.keys():
@@ -2296,3 +2302,81 @@ static func hire_privateer_squadron(state, faction_id: String, sys_id: String = 
 	if faction_id == str(state.player_faction):
 		state.add_log("PRIVATEER MARQUE: Hired Privateer Squadron (CL + DD) at %s for %d Cr (%d-day cooldown)." % [sname, cost_cr, roundi(cd_days)], "econ")
 	return {"ok": true, "fleet_id": str(flt.get("id", "")), "msg": "Privateer Squadron mustered at %s!" % sname}
+
+
+# Packet 16 (Build 415): Late-game Anti-Tedium QOL — Auto-Shakedown on Commission & 1-Click Fleet Reinforce.
+static func is_auto_shakedown_enabled(state, faction_id: String) -> bool:
+	if not state.empires.has(faction_id):
+		return false
+	return bool((state.empires[faction_id] as Dictionary).get("auto_shakedown", false))
+
+
+static func toggle_auto_shakedown(state, faction_id: String) -> Dictionary:
+	if not state.empires.has(faction_id):
+		return {"ok": false, "enabled": false, "msg": "Invalid empire."}
+	var emp: Dictionary = state.empires[faction_id]
+	var nxt: bool = not bool(emp.get("auto_shakedown", false))
+	emp["auto_shakedown"] = nxt
+	var msg := "Auto-Shakedown on Commission ENABLED — newly launched & delivered hulls will start 90d shakedown automatically at friendly ports." if nxt else "Auto-Shakedown on Commission DISABLED."
+	if faction_id == state.player_faction:
+		state.add_log("BuShips: %s" % msg, "info")
+	return {"ok": true, "enabled": nxt, "msg": msg}
+
+
+static func reinforce_fleet_lost_hulls(state, faction_id: String, fleet_id: String) -> Dictionary:
+	if not state.empires.has(faction_id) or not state.fleets.has(fleet_id):
+		return {"ok": false, "queued": 0, "remaining": 0, "msg": "Invalid fleet or empire."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id:
+		return {"ok": false, "queued": 0, "remaining": 0, "msg": "Fleet does not belong to your empire."}
+	var lost_arr: Array = flt.get("lost_hulls", []) as Array
+	if lost_arr.is_empty():
+		return {"ok": false, "queued": 0, "remaining": 0, "msg": "No recorded lost hulls to replace for %s." % str(flt.get("name", "Fleet"))}
+	# Gather owned shipyards sorted by yard tier desc, then queue depth asc.
+	var yards: Array = []
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) == faction_id and bool(s.get("shipyard", false)):
+			yards.append(sid)
+	if yards.is_empty():
+		return {"ok": false, "queued": 0, "remaining": lost_arr.size(), "msg": "No owned shipyards available to queue replacement hulls."}
+	var queued := 0
+	var remaining: Array = []
+	var last_err := ""
+	for cid_raw in lost_arr:
+		var cid: String = str(cid_raw)
+		var spec: Dictionary = SHIP_CATALOG.get(cid, {}) as Dictionary
+		var min_t: int = int(spec.get("min_yard_tier", 1))
+		var best_sid := ""
+		var best_score := 999999
+		for ysid_raw in yards:
+			var ysid: String = str(ysid_raw)
+			var ys: Dictionary = state.systems[ysid]
+			var ytier: int = int(ys.get("yard_tier", 1))
+			if ytier < min_t:
+				continue
+			var qlen: int = (ys.get("build_queue", []) as Array).size()
+			var sc: int = qlen * 10 - ytier
+			if sc < best_score:
+				best_score = sc
+				best_sid = ysid
+		if best_sid == "":
+			remaining.append(cid)
+			last_err = "No Tier %d+ shipyard for %s." % [min_t, state.class_label_for(cid)]
+			continue
+		var qres: Dictionary = queue_ship(state, faction_id, best_sid, cid, fleet_id)
+		if bool(qres.get("ok", false)):
+			queued += 1
+		else:
+			remaining.append(cid)
+			last_err = str(qres.get("msg", "Unable to queue hull."))
+	flt["lost_hulls"] = remaining
+	if queued <= 0:
+		return {"ok": false, "queued": 0, "remaining": remaining.size(), "msg": "Could not queue replacements: %s" % last_err}
+	var msg := "Queued %d replacement hull(s) for %s across owned shipyards%s." % [
+		queued, str(flt.get("name", "Fleet")),
+		(" (%d deferred: %s)" % [remaining.size(), last_err]) if not remaining.is_empty() else ""]
+	if faction_id == state.player_faction:
+		state.add_log("BuShips REINFORCE: %s" % msg, "info")
+	return {"ok": true, "queued": queued, "remaining": remaining.size(), "msg": msg}

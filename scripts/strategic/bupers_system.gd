@@ -2178,3 +2178,94 @@ static func preview_crew_drill(crew_grade: String) -> String:
 	var crew_cost := 20 if next_g == "AVG" else 35
 	return "Ship's Company Work-Up Drills (%s -> %s)\nBefore (%s): %s\nAfter (%s): %s\nCost: %d Cr · %d ratings from Crew Pool (requires friendly system)." % [
 		cur_g, next_g, cur_g, cur_eff, next_g, next_eff, cr_cost, crew_cost]
+
+
+# Packet 16 (Build 415): Late-game Anti-Tedium QOL — Auto-Staff Reserve Officers.
+# Prioritizes frontline/border stationary ships (then hull CLASS_POWER desc), filling vacant/acting/KIA
+# billets first and then upgrading POOR billets with VETERAN/ELITE reserves.
+static func auto_staff_reserve_officers(state, faction_id: String) -> Dictionary:
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool: Array = bp.get("officer_pool", []) as Array
+	if pool.is_empty():
+		return {"ok": false, "assigned": 0, "upgraded": 0, "msg": "No officers available in BuPers reserve."}
+	# Collect stationary ships with frontline + tonnage priority.
+	var ship_entries: Array = []
+	for fid_raw in state.fleets.keys():
+		var flt: Dictionary = state.fleets[str(fid_raw)]
+		if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "":
+			continue
+		var sid: String = str(flt.get("system_id", ""))
+		var frontline := false
+		for nb_raw in state.neighbors_of(sid):
+			var nb_to: String = str((nb_raw as Dictionary).get("to", ""))
+			if state.systems.has(nb_to):
+				var nown: String = str((state.systems[nb_to] as Dictionary).get("owner", ""))
+				if nown != "" and nown != faction_id and bool(state.is_hostile(faction_id, nown)):
+					frontline = true
+					break
+		for sh_raw in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_raw
+			var uid: String = str(sh.get("uid", ""))
+			if uid == "":
+				continue
+			var pwr: float = float(state.CLASS_POWER.get(str(sh.get("class_id", "")), 10.0))
+			ship_entries.append({"ship": sh, "uid": uid, "prio": (1000.0 if frontline else 0.0) + pwr})
+	if ship_entries.is_empty():
+		return {"ok": false, "assigned": 0, "upgraded": 0, "msg": "No stationary fleets available for officer transfers."}
+	ship_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["prio"]) > float(b["prio"]))
+	var assigned := 0
+	var upgraded := 0
+	# Pass 1: Fill vacant, acting, or KIA billets.
+	for entry in ship_entries:
+		var sh: Dictionary = entry["ship"]
+		var uid: String = str(entry["uid"])
+		for role_raw in ALL_ROLES:
+			var role: String = str(role_raw)
+			var cur_o: Dictionary = (sh.get("captain", {}) as Dictionary) if role == "CO" else ((sh.get("officers", {}) as Dictionary).get(role, {}) as Dictionary)
+			var needs_fill: bool = cur_o.is_empty() or bool(cur_o.get("acting", false)) or str(cur_o.get("casualty", "")) != ""
+			if not needs_fill:
+				continue
+			var best_id := ""
+			var best_g := -1
+			for off_raw in (bp.get("officer_pool", []) as Array):
+				var off: Dictionary = off_raw
+				if str(off.get("role", "")) != role or str(off.get("casualty", "")) != "":
+					continue
+				var gi: int = GRADE_ORDER.find(str(off.get("grade", "AVG")))
+				if gi > best_g:
+					best_g = gi
+					best_id = str(off.get("id", ""))
+			if best_id != "":
+				var res := assign_officer_to_ship(state, faction_id, best_id, uid)
+				if bool(res.get("ok", false)):
+					assigned += 1
+	# Pass 2: Upgrade POOR billets with VETERAN or ELITE reserves.
+	for entry in ship_entries:
+		var sh: Dictionary = entry["ship"]
+		var uid: String = str(entry["uid"])
+		for role_raw in ALL_ROLES:
+			var role: String = str(role_raw)
+			var cur_o: Dictionary = (sh.get("captain", {}) as Dictionary) if role == "CO" else ((sh.get("officers", {}) as Dictionary).get(role, {}) as Dictionary)
+			if cur_o.is_empty() or bool(cur_o.get("entourage", false)) or str(cur_o.get("grade", "AVG")) != "POOR":
+				continue
+			var best_id := ""
+			var best_g := 1
+			for off_raw in (bp.get("officer_pool", []) as Array):
+				var off: Dictionary = off_raw
+				if str(off.get("role", "")) != role or str(off.get("casualty", "")) != "":
+					continue
+				var gi: int = GRADE_ORDER.find(str(off.get("grade", "AVG")))
+				if gi > best_g:
+					best_g = gi
+					best_id = str(off.get("id", ""))
+			if best_id != "":
+				var res := assign_officer_to_ship(state, faction_id, best_id, uid)
+				if bool(res.get("ok", false)):
+					assigned += 1
+					upgraded += 1
+	if assigned <= 0:
+		return {"ok": false, "assigned": 0, "upgraded": 0, "msg": "All stationary billets are already staffed with matching or higher-grade officers."}
+	var msg := "Auto-Staffed %d reserve officer(s) across stationary warships (%d POOR billets upgraded)." % [assigned, upgraded]
+	if faction_id == state.player_faction:
+		state.add_log("BuPers AUTO-STAFF: %s" % msg, "info")
+	return {"ok": true, "assigned": assigned, "upgraded": upgraded, "msg": msg}

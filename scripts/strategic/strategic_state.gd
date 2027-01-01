@@ -2158,6 +2158,7 @@ func _run_monthly_tick() -> void:
 	OniSystemType.monthly_tick(self)
 	MinorPolitiesType.monthly_tick(self)
 	ConquestSystemType.monthly_tick(self)
+	EmpireAiType.monthly_infrastructure_tick(self)
 	replenish_posture_minefields_monthly()
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
 		BuPersType.semi_annual_accelerated_tick(self, start_year + int(last_month_tick / 12))
@@ -2557,7 +2558,14 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 		sh["cm_pct"] = maxf(10.0, float(sh["cm_pct"]) - rng.randf_range(15.0, 45.0))
 		if new_hp <= 0.0 and allow_losses:
 			lost_names.append(str(sh["name"]))
-			lost_classes.append(str(sh.get("class_id", "")))
+			var lcid_a: String = str(sh.get("class_id", ""))
+			lost_classes.append(lcid_a)
+			if str(flt.get("faction", "")) == player_faction and lcid_a != "":
+				var lh_a: Array = flt.get("lost_hulls", []) as Array
+				lh_a.append(lcid_a)
+				if lh_a.size() > 24:
+					lh_a = lh_a.slice(lh_a.size() - 24, lh_a.size())
+				flt["lost_hulls"] = lh_a
 			lost_templates.append((sh as Dictionary).duplicate(true))
 			HighCommandType.handle_flagship_destroyed(self, flt, str(sh.get("uid", "")), str(sh["name"]))
 		else:
@@ -3137,7 +3145,14 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				var mutiny_recovered: bool = m_retaken or (m_state != "" and p_won_chk and (bool(st.get("alive", false)) or bool(st.get("struck", false))))
 				if m_escaped:
 					p_lost += 1
-					p_lost_classes.append(str(sh.get("class_id", "")))
+					var lcid_m: String = str(sh.get("class_id", ""))
+					p_lost_classes.append(lcid_m)
+					if lcid_m != "":
+						var lh_m: Array = pf.get("lost_hulls", []) as Array
+						lh_m.append(lcid_m)
+						if lh_m.size() > 24:
+							lh_m = lh_m.slice(lh_m.size() - 24, lh_m.size())
+						pf["lost_hulls"] = lh_m
 					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 65.0)), 15.0, 100.0)
 					OfficerMoraleType.handle_escaped_mutineer(self, sh, str(enc_d.get("system_id", "")))
@@ -3160,7 +3175,14 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					updated_p.append(sh)
 				else:
 					p_lost += 1
-					p_lost_classes.append(str(sh.get("class_id", "")))
+					var lcid_p: String = str(sh.get("class_id", ""))
+					p_lost_classes.append(lcid_p)
+					if lcid_p != "":
+						var lh_p: Array = pf.get("lost_hulls", []) as Array
+						lh_p.append(lcid_p)
+						if lh_p.size() > 24:
+							lh_p = lh_p.slice(lh_p.size() - 24, lh_p.size())
+						pf["lost_hulls"] = lh_p
 					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
 					var hf_captor: String = str(enc_d.get("hostile_faction", ""))
 					if not p_won_chk and PLAYABLE_FACTIONS.has(hf_captor) and rng.randf() < 0.45:

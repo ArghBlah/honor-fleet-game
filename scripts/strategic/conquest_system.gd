@@ -543,7 +543,7 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 			surviving_rivals += 1
 			var dk: String = str(state.diplo_key(fid, o_str))
 			var tr_s := str(state.treaties.get(dk, "peace"))
-			if str(state.diplomacy.get(dk, "peace")) != "war" and (tr_s == "trade" or tr_s == "nap"):
+			if str(state.diplomacy.get(dk, "peace")) != "war" and (tr_s == "trade" or tr_s == "nap" or tr_s == "alliance"):
 				allied_rivals += 1
 	var proj := BuLogType.projected_monthly_output(state, fid)
 	var est_annual_gross := float(emp.get("annual_budget", 0.0)) + float(proj.get("econ_cr", 0.0)) * 12.0

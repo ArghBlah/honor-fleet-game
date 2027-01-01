@@ -187,6 +187,30 @@ func _build_ui() -> void:
 	sl.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
 	CicThemeType.apply_bold(sl)
 	sh.add_child(sl)
+	var war_preset_btn := Button.new()
+	war_preset_btn.text = "Wartime Focus"
+	war_preset_btn.modulate = Color(1.0, 0.72, 0.45)
+	war_preset_btn.tooltip_text = "Switch all shipyards to Hull Foundry, munition hubs to Munitions, and other worlds to Spares."
+	war_preset_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var res := BuLogType.apply_empire_focus_preset(state, state.player_faction, "wartime")
+		changed.emit(str(res.get("msg", "")))
+		refresh(state)
+	)
+	sh.add_child(war_preset_btn)
+	var peace_preset_btn := Button.new()
+	peace_preset_btn.text = "Peacetime Focus"
+	peace_preset_btn.modulate = Color(0.55, 0.95, 0.75)
+	peace_preset_btn.tooltip_text = "Switch shipyards to Balanced and non-shipyard worlds to Commerce."
+	peace_preset_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var res := BuLogType.apply_empire_focus_preset(state, state.player_faction, "peacetime")
+		changed.emit(str(res.get("msg", "")))
+		refresh(state)
+	)
+	sh.add_child(peace_preset_btn)
 	sys_pager = CicPagedListType.new(5, 1, 5)
 	sys_pager.attach_pager_to(sh)
 	sv.add_child(sys_pager)

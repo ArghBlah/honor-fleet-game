@@ -1120,3 +1120,89 @@ static func empire_supply_summary(state, faction_id: String) -> Dictionary:
 		"cut_off": cut_off,
 		"notes": notes,
 	}
+
+
+# Packet 16 (Build 415): Late-game Anti-Tedium QOL — Empire Focus Presets & Fleet Ordnance Presets.
+const FLEET_ORDNANCE_PRESETS := {
+	"standard": {"label": "Standard Mix", "weights": {"standard": 0.65, "extended": 0.15, "stealth": 0.10, "ew": 0.06, "probe": 0.04}},
+	"anti_missile": {"label": "Screen / EW", "weights": {"standard": 0.50, "extended": 0.10, "stealth": 0.10, "ew": 0.22, "probe": 0.08}},
+	"heavy_strike": {"label": "Heavy Strike", "weights": {"standard": 0.45, "extended": 0.30, "stealth": 0.18, "ew": 0.05, "probe": 0.02}},
+}
+
+
+static func apply_empire_focus_preset(state, faction_id: String, preset_id: String) -> Dictionary:
+	if not state.empires.has(faction_id):
+		return {"ok": false, "changed": 0, "msg": "Invalid empire."}
+	var changed := 0
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) != faction_id:
+			continue
+		var target_focus := "commerce"
+		if preset_id == "wartime":
+			if bool(s.get("shipyard", false)):
+				target_focus = "hull_parts"
+			elif int(s.get("msl_prod", 0)) >= 90 or int(s.get("depot_level", 0)) >= 1:
+				target_focus = "munitions"
+			else:
+				target_focus = "spares"
+		else:
+			if bool(s.get("shipyard", false)):
+				target_focus = "balanced"
+			else:
+				target_focus = "commerce"
+		if str(s.get("prod_focus", "balanced")) != target_focus:
+			var r := set_system_focus(state, faction_id, sid, target_focus)
+			if bool(r.get("ok", false)):
+				changed += 1
+	var plbl := "Wartime Mobilization" if preset_id == "wartime" else "Peacetime Commerce"
+	var msg := "%s focus preset applied (%d system(s) updated)." % [plbl, changed]
+	if faction_id == state.player_faction:
+		state.add_log("BuLog PRESET: %s" % msg, "info")
+	return {"ok": true, "changed": changed, "msg": msg}
+
+
+static func apply_fleet_ordnance_preset(state, faction_id: String, fleet_id: String, preset_id: String) -> Dictionary:
+	if not FLEET_ORDNANCE_PRESETS.has(preset_id):
+		return {"ok": false, "updated": 0, "msg": "Unknown ordnance preset."}
+	if not state.empires.has(faction_id) or not state.fleets.has(fleet_id):
+		return {"ok": false, "updated": 0, "msg": "Invalid fleet or empire."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "updated": 0, "msg": "Fleet must be stationary at a friendly port to apply ordnance presets."}
+	if not state.is_system_friendly_port(faction_id, str(flt.get("system_id", ""))):
+		return {"ok": false, "updated": 0, "msg": "Fleet must orbit a friendly or allied star system to reload magazines."}
+	var emp: Dictionary = state.empires[faction_id]
+	var emp_stocks := ensure_missile_stocks(emp)
+	var preset: Dictionary = FLEET_ORDNANCE_PRESETS[preset_id]
+	var weights: Dictionary = preset["weights"]
+	var updated := 0
+	for sh_raw in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_raw
+		var cap := ship_magazine_capacity(state, sh)
+		if cap <= 0:
+			continue
+		var cur_ord := ensure_ship_ordnance(state, sh, faction_id)
+		# Compute available pool (empire + currently loaded on this hull) per type.
+		var desired := MissileTypesType.empty_stocks()
+		var assigned_tot := 0
+		for mt in MissileTypesType.ORDER:
+			if mt == "standard":
+				continue
+			var want: int = roundi(float(cap) * float(weights.get(mt, 0.0)))
+			var avail: int = int(emp_stocks.get(mt, 0)) + int(cur_ord.get(mt, 0))
+			var take: int = mini(want, avail)
+			desired[mt] = take
+			assigned_tot += take
+		var std_avail: int = int(emp_stocks.get("standard", 0)) + int(cur_ord.get("standard", 0))
+		desired["standard"] = mini(maxi(0, cap - assigned_tot), std_avail)
+		var res := load_ship_ordnance(state, faction_id, fleet_id, str(sh.get("uid", "")), desired)
+		if bool(res.get("ok", false)):
+			updated += 1
+	if updated <= 0:
+		return {"ok": false, "updated": 0, "msg": "No warships in %s could be reloaded." % str(flt.get("name", "Fleet"))}
+	var msg := "Applied '%s' ordnance preset across %d warship(s) in %s." % [str(preset["label"]), updated, str(flt.get("name", "Fleet"))]
+	if faction_id == state.player_faction:
+		state.add_log("BuLog ORDNANCE: %s" % msg, "info")
+	return {"ok": true, "updated": updated, "msg": msg}

@@ -421,6 +421,14 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 			if (is_frontier_edge or is_wh_hub) and _friendly_committed_power(state, fid, sec_sid, flt_id) <= 0.01:
 				sec_sc = maxf(sec_sc, 24.0 - float(hops_s) * 5.0)
 
+		# Packet 16 (Build 415): Contest unclaimed Gravitic Monopole seams.
+		if state.monopoles is Dictionary:
+			var mono_deps: Dictionary = (state.monopoles as Dictionary).get("deposits", {}) as Dictionary
+			if mono_deps.has(sec_sid):
+				var dep_d: Dictionary = mono_deps[sec_sid] as Dictionary
+				if str(dep_d.get("claimed_by", "")) == "" and (sec_own == "" or sec_own == fid):
+					sec_sc = maxf(sec_sc, 58.0 - float(hops_s) * 6.0)
+
 		if sec_sc > -9000.0:
 			sec_sc += float(state.rng.randf_range(0.0, 5.0))
 			if sec_sc > best_sec_score:
@@ -473,3 +481,91 @@ static func _borders_hostile(state, sid: String, fid: String) -> bool:
 		if nb_own != "" and nb_own != fid and bool(state.is_hostile(fid, nb_own)):
 			return true
 	return false
+
+
+# Packet 16 (Build 415): Monthly AI infrastructure management —
+# tunes wartime/peacetime production focus, upgrades border/wormhole/shipyard
+# orbital forts (up to T2), and expands naval depots when near storage caps or command span.
+static func monthly_infrastructure_tick(state) -> void:
+	for fid_raw in state.PLAYABLE_FACTIONS:
+		var fid: String = str(fid_raw)
+		if fid == state.player_faction or not state.empires.has(fid):
+			continue
+		var emp: Dictionary = state.empires[fid]
+		if float(emp.get("debt_cr", 0.0)) > 0.01:
+			continue
+		var at_war := false
+		for ofid_raw in state.PLAYABLE_FACTIONS:
+			var ofid: String = str(ofid_raw)
+			if ofid != fid and bool(state.is_hostile(fid, ofid)):
+				at_war = true
+				break
+		var owned_sids: Array = []
+		for sid_raw in state.systems.keys():
+			var sid: String = str(sid_raw)
+			var s: Dictionary = state.systems[sid]
+			if str(s.get("owner", "")) == fid:
+				owned_sids.append(sid)
+		# 1) Tune production focus for wartime vs peacetime.
+		for sid_o in owned_sids:
+			var sid: String = str(sid_o)
+			var s: Dictionary = state.systems[sid]
+			var target_focus := "commerce"
+			if at_war:
+				if bool(s.get("shipyard", false)):
+					target_focus = "hull_parts"
+				elif int(s.get("msl_prod", 0)) >= 90 or int(s.get("depot_level", 0)) >= 1:
+					target_focus = "munitions"
+				else:
+					target_focus = "spares"
+			else:
+				if bool(s.get("shipyard", false)):
+					target_focus = "balanced"
+				else:
+					target_focus = "commerce"
+			if str(s.get("prod_focus", "balanced")) != target_focus:
+				BuLogType.set_system_focus(state, fid, sid, target_focus)
+		# 2) Upgrade up to 1 Orbital Fort (T1/T2) per month on strategic borders/hubs/shipyards.
+		if float(emp.get("treasury", 0.0)) >= 500.0 and int(emp.get("spares", 0)) >= 100:
+			var best_fort_sid := ""
+			var best_fort_score := -1.0
+			for sid_o in owned_sids:
+				var sid: String = str(sid_o)
+				var s: Dictionary = state.systems[sid]
+				var ftier: int = int(state.get_system_fort_tier(s))
+				if ftier >= 2:
+					continue
+				var is_border: bool = _borders_hostile(state, sid, fid)
+				var is_wh: bool = _is_wormhole_hub(state, sid)
+				var is_sy: bool = bool(s.get("shipyard", false))
+				if not (is_border or is_wh or is_sy):
+					continue
+				var sc: float = (40.0 if is_border else 0.0) + (25.0 if is_wh else 0.0) + (20.0 if is_sy else 0.0) - float(ftier) * 12.0
+				if sc > best_fort_score:
+					best_fort_score = sc
+					best_fort_sid = sid
+			if best_fort_sid != "":
+				state.upgrade_system_fort(fid, best_fort_sid)
+		# 3) Upgrade up to 1 Naval Depot per month when near storage caps or over command span.
+		var caps: Dictionary = BuLogType.storage_caps(state, fid)
+		var near_msl: bool = float(emp.get("missiles", 0)) >= 0.85 * float(caps.get("missiles_cap", 1000))
+		var near_spr: bool = float(emp.get("spares", 0)) >= 0.85 * float(caps.get("spares_cap", 500))
+		var over_span: bool = int(state.command_span_info(fid).get("excess", 0)) > 0
+		if (near_msl or near_spr or over_span) and float(emp.get("treasury", 0.0)) >= 480.0 and int(emp.get("spares", 0)) >= 90:
+			var best_dep_sid := ""
+			var best_dep_score := -1.0
+			for sid_o in owned_sids:
+				var sid: String = str(sid_o)
+				var s: Dictionary = state.systems[sid]
+				var dlvl: int = int(s.get("depot_level", 0))
+				if dlvl >= BuLogType.MAX_DEPOT_LEVEL:
+					continue
+				var djob: Dictionary = s.get("depot_build_job", {}) as Dictionary
+				if not djob.is_empty():
+					continue
+				var sc: float = (28.0 if _is_wormhole_hub(state, sid) else 0.0) + (20.0 if bool(s.get("shipyard", false)) else 0.0) + (15.0 if _borders_hostile(state, sid, fid) else 0.0) - float(dlvl) * 8.0
+				if sc > best_dep_score:
+					best_dep_score = sc
+					best_dep_sid = sid
+			if best_dep_sid != "":
+				BuLogType.upgrade_depot(state, fid, best_dep_sid)

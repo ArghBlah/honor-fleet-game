@@ -374,7 +374,7 @@
 
 ---
 
-### [ ] Packet 16 — 4X Diplomacy Depth, Scaled Endgame Crisis, AI Infrastructure & Late-Game Anti-Tedium QOL
+### [x] Done (Build 415) — Packet 16 — 4X Diplomacy Depth, Scaled Endgame Crisis, AI Infrastructure & Late-Game Anti-Tedium QOL
 - **Target Build:** `Build 409` · **Owner:** `[Gemini]` · **Effort:** `L`
 - **Goal:** Give wars real territorial endings, make coalitions/alliances real, give the Solarian Crisis genuine endgame teeth, teach AI to manage infrastructure, and remove 30+ system micromanagement chores.
 - **Exact Tasks & Files/Line Anchors:**

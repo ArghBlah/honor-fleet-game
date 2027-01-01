@@ -300,6 +300,18 @@ static func on_sln_fleet_defeated(state) -> void:
 	DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 	DomesticFactionsType.sync_empire_approval(state, pf)
 	state.add_log("SLN EXPEDITION REPELLED: Shattered a Solarian Frontier Fleet (-12%% OFS Pressure, +5%% Admiralty, +4%% Public)!", "combat")
+	# Build 415 (Packet 16): Crisis Victory milestone after repelling 4 SLN invasion waves.
+	var sc: Dictionary = ensure_crisis(state)
+	var repelled: int = int(sc.get("incursions_repelled", 0))
+	if repelled >= 4 and not bool(sc.get("crisis_victory_awarded", false)):
+		sc["crisis_victory_awarded"] = true
+		sc["pressure"] = 0.0
+		sc["alert_tier"] = 0
+		if state.empires.has(pf):
+			var p_emp: Dictionary = state.empires[pf] as Dictionary
+			p_emp["treasury"] = float(p_emp.get("treasury", 0.0)) + 600.0
+			p_emp["approval"] = clampf(float(p_emp.get("approval", 60.0)) + 20.0, 5.0, 100.0)
+		state.add_log("SOLARIAN CRISIS VICTORY: After shattering %d SLN invasion waves, Old Chicago's OFS backed down from the Rim (+600 Cr War Dividend, +20%% Approval)!" % repelled, "battle")
 
 
 static func trade_tariff_mult(state, faction_id: String) -> float:
@@ -594,18 +606,39 @@ static func _spawn_sln_invasion_fleet(state, sc: Dictionary) -> void:
 		if keys.is_empty():
 			return
 		entry_sys = str(keys[state.rng.randi_range(0, keys.size() - 1)])
-	var seq: int = int(sc.get("sln_expedition_seq", 1))
-	sc["sln_expedition_seq"] = seq + 1
-	var fleet_names: Array = ["SLN Battle Fleet XI", "SLN Task Force 496", "SLN Frontier Battlecruiser Div", "SLN Eleventh Fleet Detachment"]
-	var fname: String = str(fleet_names[(seq - 1) % fleet_names.size()])
-	if seq > fleet_names.size():
-		fname = "%s (%d)" % [fname, seq]
-	var hulls: Array = ["conqueror", "prince_consort", "prince_consort", "apollo", "courageous", "falcon"]
-	if seq >= 2:
-		hulls = ["medusa_sdp", "conqueror", "prince_consort", "prince_consort", "apollo", "courageous", "falcon"]
-	state.spawn_crisis_fleet("solarian", fname, entry_sys, "attack", hulls)
+	if bool(sc.get("crisis_victory_awarded", false)):
+		return
+	# Build 415 (Packet 16): Scale Tier 3 SLN invasion task forces to player fleet power (2-4 waves, Wall-of-Battle hulls).
+	var pf: String = str(state.player_faction)
+	var p_pwr: float = 0.0
+	for flt_v in state.fleets.values():
+		var fd: Dictionary = flt_v as Dictionary
+		if str(fd.get("faction", "")) == pf:
+			p_pwr += float(state.fleet_power(fd))
+	var tf_count: int = clampi(maxi(2, roundi(p_pwr / 450.0)), 2, 4)
+	var entry_candidates: Array = []
+	for sid_v in rim_prefs:
+		var sid: String = str(sid_v)
+		if state.systems.has(sid):
+			entry_candidates.append(sid)
+	if entry_candidates.is_empty():
+		entry_candidates.append(entry_sys)
+	var fleet_names: Array = ["SLN Battle Fleet XI", "SLN Task Force 496", "SLN Frontier Wall-of-Battle", "SLN Eleventh Fleet Detachment"]
+	var total_spawned_ships: int = 0
+	for wi in range(tf_count):
+		var seq: int = int(sc.get("sln_expedition_seq", 1))
+		sc["sln_expedition_seq"] = seq + 1
+		var fname: String = str(fleet_names[(seq - 1) % fleet_names.size()])
+		if seq > fleet_names.size():
+			fname = "%s (%d)" % [fname, seq]
+		var hulls: Array = ["medusa_sdp", "conqueror", "prince_consort", "prince_consort", "apollo", "courageous", "falcon"]
+		if seq >= 3 or p_pwr >= 900.0:
+			hulls = ["medusa_sdp", "medusa_sdp", "conqueror", "gryphon", "prince_consort", "prince_consort", "apollo", "courageous", "falcon"]
+		var spawn_sid: String = str(entry_candidates[wi % entry_candidates.size()])
+		state.spawn_crisis_fleet("solarian", fname, spawn_sid, "attack", hulls)
+		total_spawned_ships += hulls.size()
 	var sname: String = str((state.systems[entry_sys] as Dictionary).get("name", entry_sys))
-	state.add_log("SLN FLEET SPOTTED: %s (%d warships) entered %s — hunting all empires that refused to kow-tow!" % [fname, hulls.size(), sname], "alert")
+	state.add_log("SLN INVASION ARMADA: %d Solarian task forces (%d warships) breached the Rim near %s — hunting all defiant empires!" % [tf_count, total_spawned_ships, sname], "alert")
 
 
 static func pick_sln_invasion_target(state, flt: Dictionary) -> String:

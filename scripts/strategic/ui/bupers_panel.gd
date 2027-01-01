@@ -370,6 +370,18 @@ func _build_ui() -> void:
 	r_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72))
 	CicThemeType.apply_bold(r_lbl)
 	r_hdr.add_child(r_lbl)
+	var auto_staff_btn := Button.new()
+	auto_staff_btn.text = "Auto-Staff"
+	auto_staff_btn.modulate = Color(0.55, 1.0, 0.72)
+	auto_staff_btn.tooltip_text = "Fill vacant/acting billets and upgrade POOR billets on stationary frontline & capital warships from reserve."
+	auto_staff_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var res := BuPersType.auto_staff_reserve_officers(state, state.player_faction)
+		changed.emit(str(res.get("msg", "")))
+		refresh(state)
+	)
+	r_hdr.add_child(auto_staff_btn)
 	reserve_pager = CicPagedListType.new(3, 1, 3)
 	reserve_pager.attach_pager_to(r_hdr)
 	rv.add_child(reserve_pager)

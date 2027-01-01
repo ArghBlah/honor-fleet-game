@@ -4,6 +4,8 @@ extends Control
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const FleetOpsType = preload("res://scripts/strategic/fleet_ops.gd")
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
@@ -30,6 +32,10 @@ var transfer_opt: OptionButton
 var transfer_btn: Button
 var merge_opt: OptionButton
 var merge_btn: Button
+var reinforce_btn: Button
+var auto_shakedown_btn: Button
+var ordnance_preset_opt: OptionButton
+var ordnance_apply_btn: Button
 var feedback_lbl: Label
 
 
@@ -203,6 +209,35 @@ func _build_ui() -> void:
 	merge_btn.modulate = Color(1.0, 0.86, 0.42)
 	merge_btn.pressed.connect(_on_merge_pressed)
 	mg_row.add_child(merge_btn)
+
+	# Packet 16 (Build 415): Late-Game QOL Row — Reinforce Lost Hulls, Auto-Shakedown & Fleet Ordnance Preset
+	var qol_row := HBoxContainer.new()
+	qol_row.add_theme_constant_override("separation", 8)
+	root.add_child(qol_row)
+	reinforce_btn = Button.new()
+	reinforce_btn.text = "Reinforce Lost Hulls (0)"
+	reinforce_btn.modulate = Color(0.55, 1.0, 0.72)
+	reinforce_btn.tooltip_text = "Queue replacement hulls for this fleet's combat losses across owned shipyards."
+	reinforce_btn.pressed.connect(_on_reinforce_pressed)
+	qol_row.add_child(reinforce_btn)
+	auto_shakedown_btn = Button.new()
+	auto_shakedown_btn.text = "Auto-Shakedown: OFF"
+	auto_shakedown_btn.modulate = Color(0.76, 0.88, 1.0)
+	auto_shakedown_btn.tooltip_text = "Automatically begin 90d shakedown cruises when new hulls launch or arrive at friendly ports."
+	auto_shakedown_btn.pressed.connect(_on_toggle_auto_shakedown)
+	qol_row.add_child(auto_shakedown_btn)
+	ordnance_preset_opt = OptionButton.new()
+	ordnance_preset_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ordnance_preset_opt.add_item("Standard Mix", 0)
+	ordnance_preset_opt.add_item("Screen / EW", 1)
+	ordnance_preset_opt.add_item("Heavy Strike", 2)
+	qol_row.add_child(ordnance_preset_opt)
+	ordnance_apply_btn = Button.new()
+	ordnance_apply_btn.text = "Apply Loadout"
+	ordnance_apply_btn.modulate = Color(1.0, 0.86, 0.45)
+	ordnance_apply_btn.tooltip_text = "Reload every warship in this stationary fleet to the selected missile mix."
+	ordnance_apply_btn.pressed.connect(_on_apply_ordnance_preset)
+	qol_row.add_child(ordnance_apply_btn)
 
 	# Feedback Label
 	feedback_lbl = Label.new()
@@ -388,6 +423,17 @@ func _update_action_buttons() -> void:
 	else:
 		merge_btn.text = "Merge Into This Fleet (%d/%d)" % [ships_cnt, FleetOpsType.MAX_FLEET_SHIPS]
 		merge_btn.disabled = true
+	if reinforce_btn != null:
+		var lost_cnt: int = (flt.get("lost_hulls", []) as Array).size()
+		reinforce_btn.text = "Reinforce Lost Hulls (%d)" % lost_cnt
+		reinforce_btn.disabled = lost_cnt <= 0
+	if auto_shakedown_btn != null:
+		var as_on: bool = BuShipsType.is_auto_shakedown_enabled(state, state.player_faction)
+		auto_shakedown_btn.text = "Auto-Shakedown: ON" if as_on else "Auto-Shakedown: OFF"
+		auto_shakedown_btn.modulate = Color(0.55, 1.0, 0.72) if as_on else Color(0.76, 0.88, 1.0)
+	if ordnance_apply_btn != null:
+		var at_port: bool = (not in_transit) and state.is_system_friendly_port(state.player_faction, str(flt.get("system_id", "")))
+		ordnance_apply_btn.disabled = not at_port
 
 
 func _on_rename_pressed() -> void:
@@ -496,3 +542,35 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey:
 		get_viewport().set_input_as_handled()
+
+
+func _on_reinforce_pressed() -> void:
+	if state == null or fleet_id == "":
+		return
+	var res := BuShipsType.reinforce_fleet_lost_hulls(state, state.player_faction, fleet_id)
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+	refresh()
+	if bool(res.get("ok", false)):
+		changed.emit(str(res.get("msg", "")))
+
+
+func _on_toggle_auto_shakedown() -> void:
+	if state == null:
+		return
+	var res := BuShipsType.toggle_auto_shakedown(state, state.player_faction)
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+	_update_action_buttons()
+	if bool(res.get("ok", false)):
+		changed.emit(str(res.get("msg", "")))
+
+
+func _on_apply_ordnance_preset() -> void:
+	if state == null or fleet_id == "" or ordnance_preset_opt == null:
+		return
+	var keys := ["standard", "anti_missile", "heavy_strike"]
+	var pid: String = keys[clampi(ordnance_preset_opt.selected, 0, keys.size() - 1)]
+	var res := BuLogType.apply_fleet_ordnance_preset(state, state.player_faction, fleet_id, pid)
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+	refresh()
+	if bool(res.get("ok", false)):
+		changed.emit(str(res.get("msg", "")))
