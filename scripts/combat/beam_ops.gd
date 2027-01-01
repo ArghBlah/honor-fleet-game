@@ -80,7 +80,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 	var gl_fired: int = 0
 	var et_fired: int = 0
 	var mounts: Dictionary = shooter["data"].get("mounts", {})
-	var tech_beam_bonus := int((shooter.get("strategic_tech", {}) as Dictionary).get("beam_bonus", 0))
+	var tech_beam_bonus: int = int((shooter.get("strategic_tech", {}) as Dictionary).get("beam_bonus", 0)) + g.EngineeringOpsType.eng_shunt_beam_bonus(shooter, float(g.game_time))
 	for mname in mounts.keys():
 		var m: Dictionary = mounts[mname]
 		if not bool(g._mount_bears(shooter, str(mname), target)):
@@ -89,10 +89,11 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 		if r <= 1:
 			var gl_cnt: int = DamageResolverType.beams_left(shooter, str(mname), "grav_lance")
 			for _gi in range(gl_cnt):
-				hits.append({"damage": 6 + tech_beam_bonus, "span": 1, "grav_lance": true, "strip_boxes": 2})
+				var gl_dmg: int = maxi(1, 6 + tech_beam_bonus)
+				hits.append({"damage": gl_dmg, "span": 1, "grav_lance": true, "strip_boxes": 2})
 				gl_fired += 1
 				has_graser = true
-				total += 6
+				total += gl_dmg
 		for key in ["laser", "graser"]:
 			if not m.has(key + "_damage"):
 				continue
@@ -104,7 +105,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 			if key == "graser" and count > 0:
 				has_graser = true
 			for _i in range(count):
-				var dmg: int = int(vals[idx]) + tech_beam_bonus
+				var dmg: int = maxi(1, int(vals[idx]) + tech_beam_bonus)
 				# C6.33: lasers span 1 column, grasers 3.
 				hits.append({"damage": dmg, "span": 3 if key == "graser" else 1})
 				total += dmg
@@ -114,7 +115,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 			var et_vals: Array = beam_values(str(m.get("energy_torpedo_damage", "8/6/4ET")))
 			var et_idx: int = 0 if r <= 1 else r - 1
 			if not et_vals.is_empty() and et_idx < et_vals.size():
-				var et_dmg: int = int(et_vals[et_idx]) + tech_beam_bonus
+				var et_dmg: int = maxi(1, int(et_vals[et_idx]) + tech_beam_bonus)
 				for _ei in range(et_cnt):
 					var r1: int = g.damage_rng.randi_range(1, 10)
 					var r2: int = g.damage_rng.randi_range(1, 10)

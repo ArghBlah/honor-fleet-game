@@ -2041,6 +2041,7 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		return
 	var now_t: float = float(g.game_time)
 	var trail_life: float = maxf(1.0, float(g.TRAIL_MAX) * float(g.TRAIL_STEP))
+	var vis_life: float = maxf(1.0, trail_life * 0.62)
 	var core_hdr: float = minf(2.0, hdr_boost * 1.12)
 	var base_w_scale: float = clampf(px * 0.22, 1.4, 5.2)
 	for s_raw in (g.fleet as Array):
@@ -2113,22 +2114,24 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 				continue
 			var t0: float = float(i) * inv_tot
 			var t1: float = float(i + 1) * inv_tot
-			var age0: float = clampf(1.0 - (now_t - ts[i]) / trail_life, 0.0, 1.0) if ts[i] >= 0.0 else (t0 if is_alive_s else 0.0)
-			var age1: float = clampf(1.0 - (now_t - ts[i + 1]) / trail_life, 0.0, 1.0) if ts[i + 1] >= 0.0 else (t1 if is_alive_s else 0.0)
+			var age0: float = clampf(1.0 - (now_t - ts[i]) / vis_life, 0.0, 1.0) if ts[i] >= 0.0 else (t0 if is_alive_s else 0.0)
+			var age1: float = clampf(1.0 - (now_t - ts[i + 1]) / vis_life, 0.0, 1.0) if ts[i + 1] >= 0.0 else (t1 if is_alive_s else 0.0)
 			var f0: float = minf(t0, age0)
 			var f1: float = minf(t1, age1)
 			if f0 <= 0.005 and f1 <= 0.005:
 				continue
 			var nrm: Vector2 = Vector2(-seg_d.y, seg_d.x).normalized()
-			var w0: float = base_w_scale * ws[i] * pow(f0, 1.15)
-			var w1: float = base_w_scale * ws[i + 1] * pow(f1, 1.15)
+			var w0: float = base_w_scale * ws[i] * pow(f0, 2.35)
+			var w1: float = base_w_scale * ws[i + 1] * pow(f1, 2.35)
 			var p_cur: String = pstates[i + 1]
 			var glow_rgb: Color = Color(1.0, 0.72, 0.26) if p_cur == "overthrust" else (ship_c.lerp(Color(0.32, 0.44, 0.62), 0.55) if p_cur == "coast" else ship_c)
-			var a_mult: float = 0.64 if p_cur == "overthrust" else (0.20 if p_cur == "coast" else 0.40)
-			var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * f0 * f0)
-			var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * f1 * f1)
+			var a_mult: float = 0.54 if p_cur == "overthrust" else (0.16 if p_cur == "coast" else 0.34)
+			var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * pow(f0, 2.6))
+			var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * pow(f1, 2.6))
 			var quad := PackedVector2Array([s0 + nrm * w0, s1 + nrm * w1, s1 - nrm * w1, s0 - nrm * w0])
 			var qcols := PackedColorArray([c0, c1, c1, c0])
 			canvas.draw_polygon(quad, qcols)
-			var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), (0.85 if p_cur == "overthrust" else (0.28 if p_cur == "coast" else 0.60)) * f1)
-			canvas.draw_line(s0, s1, core_c, maxf(0.8, w1 * 0.34), true)
+			if f1 > 0.05:
+				var core_a: float = (0.78 if p_cur == "overthrust" else (0.22 if p_cur == "coast" else 0.52)) * pow(f1, 3.2)
+				var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), core_a)
+				canvas.draw_line(s0, s1, core_c, clampf(w1 * 0.24, 0.35, 2.2), true)

@@ -234,7 +234,9 @@ static func sidewall_value(ship: Dictionary, side: String) -> int:
 	if sidewalls_down(ship):
 		return int(track[track.size() - 1])
 	var lost := int(ship.get("sidewall_lost", {}).get(wall_side(ship, side), 0))
-	return int(track[mini(lost, track.size() - 1)])
+	var base_sw: int = int(track[mini(lost, track.size() - 1)])
+	var shunt_sw: int = int(ship.get("eng_shunt_sw_shift", 0))
+	return maxi(-2, base_sw - shunt_sw) if shunt_sw != 0 else base_sw
 
 
 # Build 89: set by playtest.gd while a ship is dark or waking up from stealth.

@@ -259,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "412"
+const BUILD_LABEL := "413"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -683,6 +683,8 @@ var demand_queued := false      # a demand to surrender goes out at the next com
 var pending_demand := {}        # a demand on its way (see _step_demand)
 var last_demand_t := -1000.0
 var enemy_refusals := 0         # demands the enemy has refused this battle
+var flagship_calls_used: Dictionary = {} # Build 413 (Packet 14): 1/battle player flagship signals
+var hostile_morale_shock: float = 0.0    # Build 413 (Packet 14): enemy morale-shock accumulator
 var class_masses := {}          # class id -> tons (data/class_mass.tsv), loaded on first use
 var probe_btn: Button
 var pulse_btn: Button
@@ -1193,6 +1195,8 @@ func _derive_battle_seed(explicit_seed: int = 0) -> int:
 
 func _new_game(explicit_seed: int = 0) -> void:
 	pause_reason = ""
+	flagship_calls_used = {}
+	hostile_morale_shock = 0.0
 	_continuous_periodic_accum = 0.0
 	_last_escort_check_gt = -1000.0
 	if showcase_director != null:
@@ -1991,6 +1995,8 @@ func _trigger_command_moment(s: Dictionary, moment_id: String, ctx: Dictionary =
 
 func _on_flagship_lost(lost_ship: Dictionary) -> void:
 	var is_h: bool = _is_hostile(lost_ship)
+	if is_h:
+		hostile_morale_shock += 22.0
 	var new_flag: Dictionary = _side_flagship(is_h)
 	if new_flag.is_empty():
 		return
@@ -2009,7 +2015,58 @@ func _on_flagship_lost(lost_ship: Dictionary) -> void:
 		_log("[color=#ff9e44]FLAGSHIP LOST · %s assumes command! New Flagship Aura: %s (%s). Surviving crews shaken.[/color]" % [_shown_name(new_flag), str(nf_aura.get("name", "")), str(nf_aura.get("short", ""))])
 		_chatter_emit("command_flagship_lost", new_flag, {"target_name": _shown_name(lost_ship), "force": true})
 	elif _detected_ship(lost_ship):
-		_log("[color=#9fd8ff]Enemy flagship %s is out of action — hostile command cohesion shaken![/color]" % _shown_name(lost_ship))
+		_log("[color=#9fd8ff]Enemy flagship %s is out of action — hostile command cohesion shaken (+22 morale shock)![/color]" % _shown_name(lost_ship))
+
+
+# Build 413 (Packet 14): Player-triggered 1/battle Flagship Command Calls.
+func trigger_manual_flagship_call(call_id: String) -> bool:
+	if replay_mode:
+		return false
+	var key: String = call_id.to_lower()
+	if bool(flagship_calls_used.get(key, false)):
+		return false
+	var flag: Dictionary = _side_flagship(false)
+	if flag.is_empty() or not bool(flag.get("alive", false)):
+		_log("[color=gray]No living flagship available to broadcast fleet signal.[/color]")
+		return false
+	flagship_calls_used[key] = true
+	var flag_n: String = _shown_name(flag)
+	var affected: int = 0
+	for s_raw in friendlies:
+		var sh: Dictionary = s_raw as Dictionary
+		if not bool(sh.get("alive", false)) or bool(sh.get("struck", false)):
+			continue
+		affected += 1
+		match key:
+			"rally":
+				sh["stamina"] = clampf(_stamina(sh) + 18.0, 0.0, 100.0)
+				sh["cmd_moment"] = {"id": "flag_rally", "label": "Rally to the Flag", "tag": "RALLY", "until_turn": turn + 2, "dc_mod": 1, "mql_mod": 0, "pd_mod": 0.25}
+			"press_advantage":
+				sh["cmd_moment"] = {"id": "flag_press", "label": "Press the Advantage", "tag": "PRESS", "until_turn": turn + 2, "dc_mod": 0, "mql_mod": -1, "pd_mod": 0.20}
+			"second_wind":
+				sh["stamina"] = clampf(_stamina(sh) + 28.0, 0.0, 100.0)
+				var cd_u: float = float(sh.get("overclock_cd_until", 0.0))
+				if cd_u > game_time:
+					sh["overclock_cd_until"] = game_time + (cd_u - game_time) * 0.5
+			_:
+				flagship_calls_used.erase(key)
+				return false
+	var call_msg: String = ""
+	match key:
+		"rally":
+			call_msg = "[color=#ffd666][b]FLAGSHIP SIGNAL · RALLY[/b] (%s -> %d ships): +18%% stamina, +1 DC, +0.25 PD for 2 cycles![/color]" % [flag_n, affected]
+		"press_advantage":
+			call_msg = "[color=#7ee8ff][b]FLAGSHIP SIGNAL · PRESS ADVANTAGE[/b] (%s -> %d ships): -1 MQL, +0.20 PD for 2 cycles![/color]" % [flag_n, affected]
+		"second_wind":
+			call_msg = "[color=#9ef0b8][b]FLAGSHIP SIGNAL · SECOND WIND[/b] (%s -> %d ships): +28%% stamina & overclock cooldowns halved![/color]" % [flag_n, affected]
+	_log(call_msg)
+	_record_event("flagship_call", {"ship_id": str(flag.get("id", "")), "call_id": key, "affected": affected})
+	_chatter_emit("command_rally", flag, {"force": true})
+	if tactical_audio != null:
+		tactical_audio.play("ui_click")
+	_update_status()
+	queue_redraw()
+	return true
 
 
 # Nearest living enemy of a ship. With only_known, friendlies only consider enemies their sensors hold.
@@ -6938,7 +6995,8 @@ func _pivot_rate_rad(s: Dictionary, include_overthrust: bool = true) -> float:
 		var gw_t: Dictionary = terrain_ops.gravity_well_at(Vector2(s["pos"]))
 		if bool(gw_t.get("active", false)):
 			grav_turn = 1.0 + float(terrain_ops.GRAV_WELL_SHIP_BOOST)
-	return ShipMotionType.pivot_rate_rad(_pivot_rating(s), cls, hboxes, helm_g, tired, ot_turn * grav_turn)
+	var helm_oc_turn: float = EngineeringOpsType.helm_overclock_turn_mult(s, game_time)
+	return ShipMotionType.pivot_rate_rad(_pivot_rating(s), cls, hboxes, helm_g, tired, ot_turn * grav_turn * helm_oc_turn)
 
 
 func _step_ship(s: Dictionary, dt: float) -> void:
@@ -6962,10 +7020,13 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	if not StealthType.drive_on(s, game_time):
 		step_turn = (turn_rate * 0.65 * dt) if in_grav_well else 0.0
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
+	# Build 413 (Packet 14): Sync ENG Power Shunt sidewall shift & drive accel multiplier.
+	s["eng_shunt_sw_shift"] = EngineeringOpsType.eng_shunt_sidewall_shift(s, game_time)
+	var shunt_accel: float = EngineeringOpsType.eng_shunt_accel_mult(s, game_time)
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	# Silent running (and going loud) holds the drive to a share of top speed and acceleration.
-	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor * ot_factor
-	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"]) * ot_factor
+	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor * ot_factor * shunt_accel
+	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"]) * ot_factor * shunt_accel
 	if not bool(s.get("coast", false)) and quiet_factor > 0.0:
 		s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	# Build 411 (Packet 12): Moon Gravity-Assist Slingshot (+35% free Δv & turn with zero impeller spike, works Silent/Dark).
@@ -7047,7 +7108,7 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 		return
 	s["wedge_target"] = side
 	s["wedge_side"] = ""
-	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0)) * OfficerTraitsType.helm_roll_mult(s) * (1.15 if _is_tired(s) else 1.0)
+	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0)) * OfficerTraitsType.helm_roll_mult(s) * EngineeringOpsType.helm_overclock_roll_mult(s, game_time) * (1.15 if _is_tired(s) else 1.0)
 	wardroom_campaign_ops._xp(s, "HELM", 1)
 	var where := "level (both sidewalls up)" if side == "" else "over its %s broadside" % side
 	var helm := _grade(s, "HELM")
@@ -8422,6 +8483,8 @@ func _trigger_qship_unmask(ship: Dictionary, reason: String = "manual", spotter_
 	var real_n := str(res.get("name", "HMS Wayfarer"))
 	var disg_n := str(res.get("disguise_name", "MV Wayfarer"))
 	if bool(res.get("surprise", false)):
+		if not _is_hostile(ship):
+			hostile_morale_shock += 14.0
 		var enemies_arr := hostiles if not _is_hostile(ship) else friendlies
 		var shocked_names := PackedStringArray()
 		for e_item in enemies_arr:

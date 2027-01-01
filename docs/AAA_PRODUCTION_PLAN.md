@@ -332,8 +332,8 @@
 
 ---
 
-### [ ] Packet 14 — Active Crew & Officer Agency ("Push the Crew" Overclocks + Manual Flagship Calls)
-- **Target Build:** `Build 407` · **Owner:** `[Gemini]` · **Effort:** `M`
+### [x] Done (Build 413) — Packet 14 — Active Crew & Officer Agency ("Push the Crew" Overclocks + Manual Flagship Calls)
+- **Target Build:** `Build 407` (Shipped: `Build 413`) · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Promote officers and crews from passive stat sheets into high-stakes, player-timed tactical levers and morale-shock win conditions.
 - **Exact Tasks & Files/Line Anchors:**
   1. **5 Player-Timed Station Overclocks (`scripts/combat/engineering_ops.gd`, `scripts/combat/officer_traits.gd`, `scripts/ui/ship_card_ops.gd`):**

@@ -3053,7 +3053,8 @@ func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, p
 		return
 	var now_t: float = float(g.game_time)
 	var trail_life: float = maxf(1.0, float(g.TRAIL_MAX) * float(g.TRAIL_STEP))
-	var inv_n: float = 0.7 / float(n - 1)
+	var vis_life: float = maxf(1.0, trail_life * 0.62)
+	var inv_nm1: float = 1.0 / float(n - 1)
 	var prev_w: Vector2 = Vector2.INF
 	var first_raw: Variant = t[0]
 	if first_raw is Vector2:
@@ -3073,16 +3074,17 @@ func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, p
 			var cv: Variant = cd.get("pos", Vector2.INF)
 			cur_w = cv as Vector2 if cv is Vector2 else Vector2.INF
 			if cd.has("t"):
-				age_f = clampf(1.0 - (now_t - float(cd["t"])) / trail_life, 0.0, 1.0)
+				age_f = clampf(1.0 - (now_t - float(cd["t"])) / vis_life, 0.0, 1.0)
 		if not cur_w.is_finite() or not prev_w.is_finite():
 			prev_w = cur_w
 			prev_s = (mid_screen + (cur_w - mid_world) * px) if cur_w.is_finite() else Vector2.INF
 			continue
 		var cur_s: Vector2 = mid_screen + (cur_w - mid_world) * px
-		if age_f > 0.01 and (view.has_point(prev_s) or view.has_point(cur_s)):
+		var f_tail: float = minf(float(i) * inv_nm1, age_f)
+		if f_tail > 0.03 and (view.has_point(prev_s) or view.has_point(cur_s)):
 			out_pts.append(prev_s)
 			out_pts.append(cur_s)
-			out_cols.append(Color(col.r, col.g, col.b, float(i) * inv_n * age_f))
+			out_cols.append(Color(col.r, col.g, col.b, pow(f_tail, 2.5) * 0.55))
 		prev_w = cur_w
 		prev_s = cur_s
 
@@ -3759,6 +3761,17 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				g.draw_arc(sc, ew_r + 1.0, eb0, eb0 + 1.05, 12, eb_col, 1.6)
 			if not bool(g._sensors_fouled(s)) and (is_sel_s or is_hov_s or l_px >= 8.5):
 				g.draw_string(font, sc + Vector2(12, 32.0), "BURN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.45, 0.94, 1.0, 0.92))
+	# Build 413 (Packet 14): Active Station Overclock badge on friendlies & Enemy Morale/Resolve badge once classed
+	if not is_host:
+		var oc_tag: String = g.EngineeringOpsType.active_overclock_tag(s, float(g.game_time))
+		if not oc_tag.is_empty() and (is_sel_s or is_hov_s or l_px >= 7.5):
+			g.draw_string(font, sc + Vector2(12, -16.0), oc_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.86, 0.42, 0.96))
+	elif bool(s.get("alive", false)) and int(g._id_stage(s)) >= int(g.ID_CLASSED) and g.strike_ops != null:
+		var m_st: Dictionary = g.strike_ops.enemy_morale_state(s)
+		var m_lbl: String = str(m_st.get("label", "FIRM"))
+		if is_sel_s or is_hov_s or (m_lbl != "FIRM" and l_px >= 8.0):
+			var m_col: Color = m_st.get("color", Color(0.68, 0.80, 0.90)) as Color
+			g.draw_string(font, sc + Vector2(12, 44.0), "RES:%s" % m_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(m_col.r, m_col.g, m_col.b, 0.92))
 	if not is_host:
 		var dmode_map: String = DefenseResolverType.decoy_mode(s)
 		if dmode_map != "auto" and (is_sel_s or is_hov_s or l_px >= 8.5):

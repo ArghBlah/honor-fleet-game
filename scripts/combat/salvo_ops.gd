@@ -722,6 +722,7 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 		mql += MissileTypesType.EW_FOUL_MQL_PENALTY
 	mql += DefenseResolverType.ew_mql_mod(shooter)
 	mql += g.EngineeringOpsType.dc_triage_mql_mod(shooter)
+	mql += g.EngineeringOpsType.tac_overclock_mql(shooter, float(g.game_time))
 	var flag_aura: Dictionary = g._flagship_aura_for(shooter)
 	if bool(flag_aura.get("active", false)):
 		mql += int(flag_aura.get("mql_bonus", 0))
@@ -958,7 +959,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	var n: int = tubes.size()
 	var out_dir: Vector2 = Vector2.ZERO
 	var m_cost: int = MissileTypesType.mag_cost(missile_type)
-	var cd_mult: float = MissileTypesType.cooldown_mult(missile_type)
+	var cd_mult: float = MissileTypesType.cooldown_mult(missile_type) * g.EngineeringOpsType.tac_reload_mult(shooter, float(g.game_time))
 	MissileTypesType.consume_stock(shooter, missile_type, n * m_cost)
 	var used_mounts: Array[String] = []
 	for launcher in tubes:
@@ -1437,10 +1438,21 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null, s
 	var ew_mode_ecm: int = DefenseResolverType.ew_ecm_mod(ship)
 	var allies: Array = g._allies_of(ship)
 	var umbrella_ecm: int = DefenseResolverType.ew_umbrella_ecm_bonus(ship, allies)
+	var whiteout_ecm: int = 0
+	if g.EngineeringOpsType.ewo_whiteout_active(ship, float(g.game_time)):
+		whiteout_ecm = 3
+	else:
+		var sp_w: Vector2 = Vector2(ship.get("pos", Vector2.ZERO))
+		for al_raw in allies:
+			var al: Dictionary = al_raw as Dictionary
+			if bool(al.get("alive", false)) and g.EngineeringOpsType.ewo_whiteout_active(al, float(g.game_time)):
+				if sp_w.distance_to(Vector2(al.get("pos", Vector2.ZERO))) <= g.EngineeringOpsType.EWO_WHITEOUT_RANGE_HX:
+					whiteout_ecm = 3
+					break
 	var burn_punch: int = -1 if (not shooter.is_empty() and bool(shooter.get("alive", false)) and DefenseResolverType.ew_mode(shooter) == "burn_through" and (DefenseResolverType.ew_mode(ship) == "jamming" or umbrella_ecm > 0)) else 0
 	var decoy_min: int = DefenseResolverType.decoy_min_salvo_for(ship, int(g.DECOY_MIN_SALVO))
 	var field_ecm: int = g.scenario_rt.ecm_mod_at(Vector2(ship["pos"])) if g.scenario_rt != null else 0
-	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, decoy_min, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm + umbrella_ecm + burn_punch + field_ecm)
+	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, decoy_min, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm + umbrella_ecm + whiteout_ecm + burn_punch + field_ecm)
 	if float(result["busy_remaining"]) > 0.0:
 		g._log("%s ECM is processing another salvo; %.1f s until ready." % [g._shown_name(ship), float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
@@ -1468,6 +1480,8 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null, s
 		foul_note += " [EW Jam +%d]" % ew_mode_ecm if ew_mode_ecm > 0 else " [Burn-Thru %d]" % ew_mode_ecm
 	if umbrella_ecm > 0 and str(result["side"]) != "wedge":
 		foul_note += " [Escort Jam +%d]" % umbrella_ecm
+	if whiteout_ecm > 0 and str(result["side"]) != "wedge":
+		foul_note += " [Whiteout +%d]" % whiteout_ecm
 	if burn_punch < 0 and str(result["side"]) != "wedge":
 		foul_note += " [Burn-Thru Punch -1]"
 	g._log("%s ECM engages at %s; %d missiles defeated.%s" % [
@@ -1492,8 +1506,10 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 			extra_pd -= maxf(0.0, base_pd_p + extra_pd) * (1.0 - MissileTypesType.EW_FOUL_PD_MULT)
 	# Build 226: High closing speed shortens point-defense tracking windows (up to -35%).
 	var pd_closure_mult := 1.0 if closing_speed <= 6.0 else clampf(1.0 - (closing_speed - 6.0) * 0.035, 0.65, 1.0)
-	var eff_power_fraction := power_fraction * pd_closure_mult
-	var result: Dictionary = DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, g.game_time, g.active_rows, g.damage_rng, on_wedge, g.PD_COOLDOWN, g._grade(ship, "ATO"), g._alert_mod(ship), from_point, eff_power_fraction, extra_pd)
+	var ato_oc: bool = g.EngineeringOpsType.ato_pd_overcharge_active(ship, float(g.game_time))
+	var eff_power_fraction := power_fraction * pd_closure_mult * (1.8 if ato_oc else 1.0)
+	var pd_cd_eff: float = float(g.PD_COOLDOWN) * (2.0 if ato_oc else 1.0)
+	var result: Dictionary = DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, g.game_time, g.active_rows, g.damage_rng, on_wedge, pd_cd_eff, g._grade(ship, "ATO"), g._alert_mod(ship), from_point, eff_power_fraction, extra_pd)
 	var boxes: int = int(result["boxes"])
 	var mount: String = str(result.get("mount", ""))
 	if boxes <= 0:
@@ -1501,6 +1517,8 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 			var mlabel: String = mount.replace("_", " ") if mount != "" else "facing"
 			g._log("%s %s point defense cannot engage (cooling down or destroyed)." % [g._shown_name(ship), mlabel])
 		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": mount, "fraction": 0.0}
+	if ato_oc:
+		ship["oc_ato_charges"] = maxi(0, int(ship.get("oc_ato_charges", 0)) - 1)
 	var kills: int = int(result["kills"])
 	var power: float = float(result["power"])
 	var frac: float = float(result.get("fraction", 1.0))
@@ -1513,10 +1531,12 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	if not silent_if_busy:
 		var share_note: String = " (%d%% array)" % roundi(frac * 100.0) if frac < 0.99 else ""
 		var foul_pd: String = " [EW fouled -30%]" if ew_fouled else ""
+		if ato_oc:
+			foul_pd += " [PD OVERCHARGE x1.8]"
 		if pd_closure_mult < 0.99:
 			foul_pd += " [high closure -%d%%]" % roundi((1.0 - pd_closure_mult) * 100.0)
 		g._log("%s %s point defense fires%s (power %.2f%s); %d missiles destroyed. Cooldown %.1f s." % [
-			g._shown_name(ship), mount.replace("_", " "), share_note, power, foul_pd, kills, g.PD_COOLDOWN])
+			g._shown_name(ship), mount.replace("_", " "), share_note, power, foul_pd, kills, pd_cd_eff])
 	return {"kills": kills, "boxes": boxes, "power": power, "mount": mount, "fraction": frac}
 
 

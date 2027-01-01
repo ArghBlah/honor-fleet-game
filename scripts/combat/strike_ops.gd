@@ -224,14 +224,16 @@ func _ai_consider_fleet_surrender() -> void:
 	var start_n = maxi(1, g.hostiles.size())
 	var lost_or_crippled = start_n - able
 	var stakes = str(g.battle_stakes)
-	var ratio_gate: float = 0.30 if stakes == "must_hold" else 0.42
-	# Don't surrender a largely intact fleet: must be heavily outmatched AND have taken real fleet losses (or have zero able ships).
-	if able > 0 and (ratio >= ratio_gate or (lost_or_crippled * 2 < start_n and unhurt > 0)):
+	var shock_f: float = float(g.hostile_morale_shock)
+	var ratio_gate: float = (0.30 if stakes == "must_hold" else 0.42) + (0.14 if shock_f >= 20.0 else 0.0)
+	# Don't surrender a largely intact fleet: must be heavily outmatched AND have taken real fleet losses (or have zero able ships / heavy morale shock).
+	if able > 0 and (ratio >= ratio_gate or (lost_or_crippled * 2 < start_n and unhurt > 0 and shock_f < 22.0)):
 		return
 	var personality = str(flag.get("captain", {}).get("personality", "steady"))
 	if stakes == "must_hold" and OfficerPersonalityType.is_diehard(personality):
 		return
-	var chance = OfficerPersonalityType.surrender_chance(their_str, our_str, able, total, personality, g.enemy_refusals, "", stakes)
+	var morale_bonus: int = clampi(roundi(shock_f * 0.75), 0, 32)
+	var chance: int = mini(95, int(OfficerPersonalityType.surrender_chance(their_str, our_str, able, total, personality, g.enemy_refusals, "", stakes)) + morale_bonus)
 	# Voluntary fleet surrender (without a player demand) happens at half the demand chance per cycle.
 	var cycle_chance = int(round(float(chance) * 0.5))
 	if cycle_chance <= 0:
@@ -361,7 +363,8 @@ func _step_demand() -> void:
 				total += 1
 				if g._disabled_reason(e) == "":
 					able += 1
-		var chance = OfficerPersonalityType.surrender_chance(g._side_strength(g.hostiles), g._side_strength(g.friendlies), able, total, personality, g.enemy_refusals, demander, str(g.battle_stakes))
+		var morale_bonus: int = clampi(roundi(float(g.hostile_morale_shock) * 0.85), 0, 36)
+		var chance: int = mini(95, int(OfficerPersonalityType.surrender_chance(g._side_strength(g.hostiles), g._side_strength(g.friendlies), able, total, personality, g.enemy_refusals, demander, str(g.battle_stakes))) + morale_bonus)
 		var roll: int = g.damage_rng.randi_range(1, 100)
 		g.pending_demand["decided"] = true
 		g.pending_demand["accepted"] = roll <= chance
@@ -507,3 +510,24 @@ func _on_enemy_demand_custom(action: StringName) -> void:
 		g.state = "exec"
 	g._update_status()
 	g.queue_redraw()
+
+
+# Build 413 (Packet 14): Enemy morale / resolve indicator once classed (id_stage >= ID_CLASSED).
+func enemy_morale_state(s: Dictionary) -> Dictionary:
+	var start_n: int = maxi(1, (g.hostiles as Array).size())
+	var able: int = 0
+	for e_raw in g.hostiles:
+		var e: Dictionary = e_raw as Dictionary
+		if bool(e.get("alive", false)) and str(g._disabled_reason(e)) == "":
+			able += 1
+	var loss_frac: float = clampf(float(start_n - able) / float(start_n), 0.0, 1.0)
+	var imp_frac: float = float(g._remaining_impeller_fraction(s))
+	var drive_shock: float = 35.0 if imp_frac <= 0.05 else (18.0 if imp_frac < 0.50 else 0.0)
+	var shock: float = clampf(float(g.hostile_morale_shock) + loss_frac * 38.0 + drive_shock, 0.0, 100.0)
+	if shock >= 68.0:
+		return {"label": "BROKEN", "shock": shock, "color": Color(1.0, 0.38, 0.38)}
+	if shock >= 44.0:
+		return {"label": "WAVERING", "shock": shock, "color": Color(1.0, 0.68, 0.32)}
+	if shock >= 22.0:
+		return {"label": "SHAKEN", "shock": shock, "color": Color(1.0, 0.90, 0.45)}
+	return {"label": "FIRM", "shock": shock, "color": Color(0.68, 0.80, 0.90)}

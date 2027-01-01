@@ -49,6 +49,11 @@ var _drawer_tween: Tween = null
 var _last_drawer_layout_sig: String = ""
 var _slim_util_panel: PanelContainer = null
 var _compact_saved_min: Dictionary = {}
+var _oc_btns: Dictionary = {}
+var _flag_call_btns: Dictionary = {}
+var _bow_wall_btn: Button = null
+var _stern_wall_btn: Button = null
+var _aim_mode_btns: Dictionary = {}
 
 
 func _init(host: Control) -> void:
@@ -2231,6 +2236,51 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	if g.dc_triage_option != null:
 		_reparent_to(g.dc_triage_option, eng_row)
 	move_page.add_child(eng_row)
+	# Build 413 (Packet 14): Promoted Bow/Stern Wall, HELM/ENG Overclocks, and 1/battle Flagship Calls
+	var wall_row := HBoxContainer.new()
+	wall_row.add_theme_constant_override("separation", 6)
+	_bow_wall_btn = _make_drawer_chip_btn("Bow Wall: OFF", "Toggle Bow Wall (-2 forward penetration, blocks bow chase mounts).", CMD_SHIP_COL, func() -> void:
+		_toggle_end_wall("bow_wall", "Bow Wall")
+	)
+	_stern_wall_btn = _make_drawer_chip_btn("Stern Wall: OFF", "Toggle Stern Wall (-2 aft penetration, blocks stern chase mounts).", CMD_SHIP_COL, func() -> void:
+		_toggle_end_wall("stern_wall", "Stern Wall")
+	)
+	wall_row.add_child(_bow_wall_btn)
+	wall_row.add_child(_stern_wall_btn)
+	move_page.add_child(wall_row)
+	var oc_move_flow := HFlowContainer.new()
+	oc_move_flow.add_theme_constant_override("h_separation", 6)
+	oc_move_flow.add_theme_constant_override("v_separation", 4)
+	_oc_btns["helm"] = _make_drawer_chip_btn("HELM: Snap-Roll", "Overclock HELM (60s CD, 12% stamina): halves wedge roll time & 2x drift-pivot for 8s (10% impeller stress).", Color(0.58, 0.94, 0.72), func() -> void:
+		_trigger_overclock_ui("helm")
+	)
+	_oc_btns["eng_sidewalls"] = _make_drawer_chip_btn("ENG: Shunt Wall", "ENG Power Shunt (15s, 60s CD): Sidewalls +1 strength / Beams -1, Drive -15%.", Color(1.0, 0.80, 0.36), func() -> void:
+		_trigger_overclock_ui("eng", "sidewalls")
+	)
+	_oc_btns["eng_beams"] = _make_drawer_chip_btn("ENG: Shunt Beam", "ENG Power Shunt (15s, 60s CD): Beams +2 dmg / Sidewalls -1, Drive -15%.", Color(1.0, 0.56, 0.42), func() -> void:
+		_trigger_overclock_ui("eng", "beams")
+	)
+	_oc_btns["eng_drive"] = _make_drawer_chip_btn("ENG: Shunt Drive", "ENG Power Shunt (15s, 60s CD): Drive +35% accel / Sidewalls -1, Beams -1.", Color(0.45, 0.88, 1.0), func() -> void:
+		_trigger_overclock_ui("eng", "drive")
+	)
+	for ok_k in ["helm", "eng_sidewalls", "eng_beams", "eng_drive"]:
+		oc_move_flow.add_child(_oc_btns[ok_k])
+	move_page.add_child(oc_move_flow)
+	var fc_row := HFlowContainer.new()
+	fc_row.add_theme_constant_override("h_separation", 6)
+	fc_row.add_theme_constant_override("v_separation", 4)
+	_flag_call_btns["rally"] = _make_drawer_chip_btn("Flag: Rally (1x)", "1/battle Flagship Signal: +18% stamina, +1 DC, +0.25 PD across fleet for 2 cycles.", Color(1.0, 0.84, 0.40), func() -> void:
+		g.trigger_manual_flagship_call("rally")
+	)
+	_flag_call_btns["press_advantage"] = _make_drawer_chip_btn("Flag: Press Adv (1x)", "1/battle Flagship Signal: -1 MQL & +0.20 PD across fleet for 2 cycles.", Color(0.48, 0.92, 1.0), func() -> void:
+		g.trigger_manual_flagship_call("press_advantage")
+	)
+	_flag_call_btns["second_wind"] = _make_drawer_chip_btn("Flag: 2nd Wind (1x)", "1/battle Flagship Signal: +28% stamina & halves station overclock cooldowns across fleet.", Color(0.56, 0.94, 0.72), func() -> void:
+		g.trigger_manual_flagship_call("second_wind")
+	)
+	for fc_k in ["rally", "press_advantage", "second_wind"]:
+		fc_row.add_child(_flag_call_btns[fc_k])
+	move_page.add_child(fc_row)
 
 	# 2. MISSILES drawer: salvo size, missile type, sync mode, Fire, Manual Fire, pods, LACs, Q-ship + Launch & Timing
 	var msl_page: VBoxContainer = _drawer_pages["missiles"]
@@ -2246,6 +2296,23 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	_reparent_to(g.fire_btn, w_row2)
 	_reparent_to(g.unmask_qship_btn, w_row2)
 	msl_page.add_child(w_row2)
+	# Build 413 (Packet 14): Promoted Subsystem Aim selector + TAC Rapid Cycle Overclock
+	var aim_row := HFlowContainer.new()
+	aim_row.add_theme_constant_override("h_separation", 5)
+	aim_row.add_theme_constant_override("v_separation", 4)
+	for aim_spec in [["", "Aim: STD"], ["drive", "Aim: DRV"], ["weapons", "Aim: WPN"], ["sensors", "Aim: SEN"]]:
+		var ak: String = str(aim_spec[0])
+		var albl: String = str(aim_spec[1])
+		var abtn: Button = _make_drawer_chip_btn(albl, "Target subsystem focus for selected ship/group (%s)." % albl, CMD_WEAPONS_COL, func() -> void:
+			_set_aim_mode_ui(ak)
+		)
+		_aim_mode_btns[ak] = abtn
+		aim_row.add_child(abtn)
+	_oc_btns["tac"] = _make_drawer_chip_btn("TAC: Rapid Cycle", "Overclock TAC (60s CD, 12% stamina): -40% launcher reload for 10s (+1 MQL while active).", Color(1.0, 0.80, 0.40), func() -> void:
+		_trigger_overclock_ui("tac")
+	)
+	aim_row.add_child(_oc_btns["tac"])
+	msl_page.add_child(aim_row)
 	_reparent_to(g.pod_box, msl_page)
 	_reparent_to(g.lac_box, msl_page)
 	if g.options_tab_pages.size() >= 1:
@@ -2260,6 +2327,10 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	pd_row2.add_theme_constant_override("separation", 6)
 	_reparent_to(g.cm_posture_option, pd_row2)
 	_reparent_to(g.cm_rules_btn, pd_row2)
+	_oc_btns["ato"] = _make_drawer_chip_btn("ATO: PD Overcharge", "Overclock ATO (60s CD, 12% stamina): 1.8x facing PD power on next intercept, then 2x mount cooldown.", Color(0.48, 0.92, 1.0), func() -> void:
+		_trigger_overclock_ui("ato")
+	)
+	pd_row2.add_child(_oc_btns["ato"])
 	pd_page.add_child(pd_row2)
 	if g.options_tab_pages.size() >= 2:
 		var tab_def: Control = g.options_tab_pages[1]
@@ -2283,6 +2354,10 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 		_reparent_to(g.ew_mode_option, sens_page)
 	if g.decoy_mode_option != null:
 		_reparent_to(g.decoy_mode_option, sens_page)
+	_oc_btns["ewo"] = _make_drawer_chip_btn("EWO: Barrage Whiteout", "Overclock EWO (60s CD, 12% stamina): +3 ECM blanket in 25 hx for 8s (breaks stealth, 20% ECM burnout risk).", Color(0.45, 0.92, 1.0), func() -> void:
+		_trigger_overclock_ui("ewo")
+	)
+	sens_page.add_child(_oc_btns["ewo"])
 	if g.gravitic_pulse_check != null:
 		_reparent_to(g.gravitic_pulse_check, sens_page)
 
@@ -2526,9 +2601,109 @@ func refresh_orders_grid(incoming_count: int, is_cm_pause: bool) -> void:
 		var b_tile: Button = _orders_btns["board"]
 		b_tile.text = g.board_btn.text.to_upper()
 		b_tile.disabled = g.board_btn.disabled
+	_refresh_promoted_drawer_controls(af, alive_f, rep_mode)
 	_sync_order_tile_styles()
 	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
 		_position_orders_drawer(false)
+
+
+func _make_drawer_chip_btn(txt: String, tip: String, accent: Color, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 11)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.10, 0.14, 0.94)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.72)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
+	var hov := sb.duplicate() as StyleBoxFlat
+	hov.bg_color = Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.22, 0.96)
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", hov)
+	b.add_theme_stylebox_override("pressed", hov)
+	b.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+	b.pressed.connect(on_press)
+	return b
+
+
+func _toggle_end_wall(field_key: String, label_s: String) -> void:
+	var ships: Array = g._posture_ships()
+	if ships.is_empty():
+		return
+	var new_val: bool = not bool((ships[0] as Dictionary).get(field_key, false))
+	for s_raw in ships:
+		(s_raw as Dictionary)[field_key] = new_val
+	g._log("[color=#ffd27a]%s %s %s.[/color]" % [g._ship_names(ships), label_s, "RAISED (-2 end pen)" if new_val else "LOWERED"])
+	g._update_status()
+	g.queue_redraw()
+
+
+func _set_aim_mode_ui(mode_k: String) -> void:
+	var ships: Array = g._posture_ships()
+	if ships.is_empty():
+		return
+	for s_raw in ships:
+		(s_raw as Dictionary)["aim_mode"] = mode_k
+	var lbl: String = "Standard" if mode_k.is_empty() else mode_k.capitalize()
+	g._log("[color=#ffd27a]%s subsystem aim set to %s.[/color]" % [g._ship_names(ships), lbl])
+	g._update_status()
+	g.queue_redraw()
+
+
+func _trigger_overclock_ui(kind: String, shunt_target: String = "") -> void:
+	if bool(g.replay_mode) or g.engineering_ops == null:
+		return
+	var af: Dictionary = g._active_friendly()
+	if af.is_empty() or not bool(af.get("alive", false)):
+		return
+	var res: Dictionary = g.engineering_ops.trigger_station_overclock(af, kind, shunt_target)
+	if not bool(res.get("ok", false)):
+		var rsn: String = str(res.get("reason", ""))
+		if rsn == "cooldown":
+			g._log("[color=gray]%s station overclock cooling down (%.0fs left).[/color]" % [str(af.get("name", "Ship")), float(res.get("cd_left", 0.0))])
+		elif rsn == "low_stamina":
+			g._log("[color=gray]%s crew stamina too low (%.0f%%; need >=18%%) to push station.[/color]" % [str(af.get("name", "Ship")), float(res.get("stamina", 0.0))])
+	g._update_status()
+	g.queue_redraw()
+
+
+func _refresh_promoted_drawer_controls(af: Dictionary, alive_f: bool, rep_mode: bool) -> void:
+	var now_t: float = float(g.game_time)
+	if _bow_wall_btn != null:
+		var bw_on: bool = alive_f and bool(af.get("bow_wall", false))
+		_bow_wall_btn.text = "Bow Wall: ON" if bw_on else "Bow Wall: OFF"
+		_bow_wall_btn.disabled = rep_mode or not alive_f
+	if _stern_wall_btn != null:
+		var sw_on: bool = alive_f and bool(af.get("stern_wall", false))
+		_stern_wall_btn.text = "Stern Wall: ON" if sw_on else "Stern Wall: OFF"
+		_stern_wall_btn.disabled = rep_mode or not alive_f
+	var cur_aim: String = str(af.get("aim_mode", "")).to_lower() if alive_f else ""
+	for ak in _aim_mode_btns.keys():
+		var ab: Button = _aim_mode_btns[ak] as Button
+		var base_lbl: String = "STD" if str(ak).is_empty() else str(ak).substr(0, 3).to_upper()
+		ab.text = "[Aim: %s]" % base_lbl if cur_aim == str(ak) else "Aim: %s" % base_lbl
+		ab.disabled = rep_mode or not alive_f
+	var cd_left: float = EngineeringOpsType.overclock_cd_left(af, now_t) if alive_f else 0.0
+	var stam_ok: bool = alive_f and float(af.get("stamina", 100.0)) >= EngineeringOpsType.OVERCLOCK_MIN_STAMINA
+	var oc_labels := {"tac": "TAC: Rapid Cycle", "ewo": "EWO: Barrage Whiteout", "helm": "HELM: Snap-Roll", "ato": "ATO: PD Overcharge", "eng_sidewalls": "ENG: Shunt Wall", "eng_beams": "ENG: Shunt Beam", "eng_drive": "ENG: Shunt Drive"}
+	for ok_k in _oc_btns.keys():
+		var ob: Button = _oc_btns[ok_k] as Button
+		var lbl_s: String = str(oc_labels.get(ok_k, str(ok_k)))
+		ob.text = "%s (%.0fs)" % [lbl_s, ceilf(cd_left)] if cd_left > 0.05 else lbl_s
+		ob.disabled = rep_mode or not alive_f or cd_left > 0.05 or not stam_ok
+	var flag_ok: bool = not g._side_flagship(false).is_empty()
+	var fc_labels := {"rally": "Flag: Rally (1x)", "press_advantage": "Flag: Press Adv (1x)", "second_wind": "Flag: 2nd Wind (1x)"}
+	for fc_k in _flag_call_btns.keys():
+		var fb: Button = _flag_call_btns[fc_k] as Button
+		var used_b: bool = bool(g.flagship_calls_used.get(fc_k, false))
+		fb.text = "%s USED" % str(fc_labels.get(fc_k, fc_k)).replace(" (1x)", "") if used_b else str(fc_labels.get(fc_k, fc_k))
+		fb.disabled = rep_mode or used_b or not flag_ok
 
 
 # ---------- Post-Start Battle Intelligence & Briefing Dossier ----------

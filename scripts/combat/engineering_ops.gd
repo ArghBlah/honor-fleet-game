@@ -26,6 +26,17 @@ const DC_SURGE_STAMINA_COST := 12.0
 const DC_SURGE_MIN_STAMINA := 25.0
 const DC_STABILIZE_RIG_EXTEND := 3
 const DC_STABILIZE_MAX_EXTEND := 6
+# Build 413 (Packet 14): Active Station Overclocks ("Push the Crew")
+const OVERCLOCK_COOLDOWN_S := 60.0
+const OVERCLOCK_STAMINA_COST := 12.0
+const OVERCLOCK_MIN_STAMINA := 18.0
+const TAC_OC_DUR_S := 10.0
+const EWO_OC_DUR_S := 8.0
+const EWO_WHITEOUT_RANGE_HX := 25.0
+const HELM_OC_DUR_S := 8.0
+const ATO_OC_DUR_S := 15.0
+const ENG_SHUNT_DUR_S := 15.0
+const ENG_SHUNT_TARGETS := ["sidewalls", "beams", "drive"]
 
 var g: Control
 func _init(host: Control) -> void:
@@ -212,3 +223,164 @@ func _ai_manage_engineering() -> void:
 			s["dc_triage_mode"] = "standard"
 		var wants_boost: bool = (bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false))) and imp_frac > 0.35
 		s["overthrust"] = wants_boost and not bool(s.get("coast", false))
+
+
+# ---------- Build 413 (Packet 14): Active Station Overclocks ----------
+
+static func overclock_cd_left(ship: Dictionary, now_t: float) -> float:
+	return maxf(0.0, float(ship.get("overclock_cd_until", 0.0)) - now_t)
+
+
+static func tac_overclock_active(ship: Dictionary, now_t: float) -> bool:
+	return float(ship.get("oc_tac_until", 0.0)) > now_t
+
+
+static func tac_reload_mult(ship: Dictionary, now_t: float) -> float:
+	return 0.60 if tac_overclock_active(ship, now_t) else 1.0
+
+
+static func tac_overclock_mql(ship: Dictionary, now_t: float) -> int:
+	return 1 if tac_overclock_active(ship, now_t) else 0
+
+
+static func ewo_whiteout_active(ship: Dictionary, now_t: float) -> bool:
+	return float(ship.get("oc_ewo_until", 0.0)) > now_t
+
+
+static func helm_overclock_active(ship: Dictionary, now_t: float) -> bool:
+	return float(ship.get("oc_helm_until", 0.0)) > now_t
+
+
+static func helm_overclock_turn_mult(ship: Dictionary, now_t: float) -> float:
+	return 2.0 if helm_overclock_active(ship, now_t) else 1.0
+
+
+static func helm_overclock_roll_mult(ship: Dictionary, now_t: float) -> float:
+	return 0.50 if helm_overclock_active(ship, now_t) else 1.0
+
+
+static func ato_pd_overcharge_active(ship: Dictionary, now_t: float) -> bool:
+	return int(ship.get("oc_ato_charges", 0)) > 0 and float(ship.get("oc_ato_until", 0.0)) > now_t
+
+
+static func eng_shunt_mode(ship: Dictionary, now_t: float) -> String:
+	if float(ship.get("oc_eng_until", 0.0)) <= now_t:
+		return ""
+	return str(ship.get("oc_eng_target", ""))
+
+
+static func eng_shunt_accel_mult(ship: Dictionary, now_t: float) -> float:
+	var mode: String = eng_shunt_mode(ship, now_t)
+	if mode == "drive":
+		return 1.35
+	if mode == "sidewalls" or mode == "beams":
+		return 0.85
+	return 1.0
+
+
+static func eng_shunt_beam_bonus(ship: Dictionary, now_t: float) -> int:
+	var mode: String = eng_shunt_mode(ship, now_t)
+	if mode == "beams":
+		return 2
+	if mode == "sidewalls" or mode == "drive":
+		return -1
+	return 0
+
+
+static func eng_shunt_sidewall_shift(ship: Dictionary, now_t: float) -> int:
+	var mode: String = eng_shunt_mode(ship, now_t)
+	if mode == "sidewalls":
+		return 1
+	if mode == "beams" or mode == "drive":
+		return -1
+	return 0
+
+
+static func active_overclock_tag(ship: Dictionary, now_t: float) -> String:
+	if tac_overclock_active(ship, now_t):
+		return "OC:TAC %.0fs" % maxf(1.0, float(ship.get("oc_tac_until", 0.0)) - now_t)
+	if ewo_whiteout_active(ship, now_t):
+		return "OC:EWO %.0fs" % maxf(1.0, float(ship.get("oc_ewo_until", 0.0)) - now_t)
+	if helm_overclock_active(ship, now_t):
+		return "OC:HELM %.0fs" % maxf(1.0, float(ship.get("oc_helm_until", 0.0)) - now_t)
+	if ato_pd_overcharge_active(ship, now_t):
+		return "OC:PD x1.8"
+	var sm: String = eng_shunt_mode(ship, now_t)
+	if not sm.is_empty():
+		return "SHUNT:%s" % sm.substr(0, 3).to_upper()
+	return ""
+
+
+func trigger_station_overclock(s: Dictionary, kind: String, shunt_target: String = "") -> Dictionary:
+	if s.is_empty() or not bool(s.get("alive", false)) or bool(s.get("struck", false)):
+		return {"ok": false, "reason": "ship_unavailable"}
+	var now_t: float = float(g.game_time)
+	var cd_left: float = overclock_cd_left(s, now_t)
+	if cd_left > 0.05:
+		return {"ok": false, "reason": "cooldown", "cd_left": cd_left}
+	var stam: float = float(s.get("stamina", 100.0))
+	if stam < OVERCLOCK_MIN_STAMINA:
+		return {"ok": false, "reason": "low_stamina", "stamina": stam}
+	var k: String = kind.to_lower()
+	var grade_key: String = {"tac": "TAC", "ewo": "EWO", "helm": "HELM", "ato": "ATO", "eng": "ENG"}.get(k, "TAC")
+	var grade: String = str(g._grade(s, grade_key))
+	var dur_scale: float = float({"POOR": 0.85, "AVG": 1.0, "VETERAN": 1.15, "ELITE": 1.25}.get(grade, 1.0))
+	var risk_scale: float = float({"POOR": 1.35, "AVG": 1.0, "VETERAN": 0.65, "ELITE": 0.35}.get(grade, 1.0))
+	s["stamina"] = maxf(0.0, stam - OVERCLOCK_STAMINA_COST)
+	s["overclock_cd_until"] = now_t + OVERCLOCK_COOLDOWN_S
+	var ship_name: String = str(s.get("name", "Ship"))
+	var msg: String = ""
+	match k:
+		"tac":
+			var dur: float = TAC_OC_DUR_S * dur_scale
+			s["oc_tac_until"] = now_t + dur
+			msg = "[color=#ffd27a]%s — TAC RAPID CYCLE (%.0fs): launcher reload -40%% (+1 MQL while pushed).[/color]" % [ship_name, dur]
+		"ewo":
+			var dur: float = EWO_OC_DUR_S * dur_scale
+			s["oc_ewo_until"] = now_t + dur
+			# Breaks stealth emissions immediately
+			s["emcon"] = false
+			s["silent_running"] = false
+			var risk_pct: int = clampi(roundi(20.0 * risk_scale), 5, 35)
+			var burned: bool = g.damage_rng.randi_range(1, 100) <= risk_pct
+			if burned:
+				var dstate = g.DamageResolverType.ensure_state(s)
+				dstate.record_hit("ECM", 0, 0)
+				msg = "[color=#ff9e66]%s — EWO BARRAGE WHITEOUT (%.0fs, +3 ECM in 25 hx) — emitter overload burned out an ECM node![/color]" % [ship_name, dur]
+			else:
+				msg = "[color=#7ee8ff]%s — EWO BARRAGE WHITEOUT (%.0fs): +3 terminal ECM blanket across 25 hx (stealth broken).[/color]" % [ship_name, dur]
+		"helm":
+			var dur: float = HELM_OC_DUR_S * dur_scale
+			s["oc_helm_until"] = now_t + dur
+			# Halve any in-progress wedge roll timer immediately
+			if float(s.get("wedge_roll_left", 0.0)) > 0.0:
+				s["wedge_roll_left"] = float(s["wedge_roll_left"]) * 0.5
+			var risk_pct: int = clampi(roundi(10.0 * risk_scale), 3, 20)
+			if g.damage_rng.randi_range(1, 100) <= risk_pct:
+				var node_code: String = "fwd" if g.damage_rng.randi_range(0, 1) == 0 else "aft"
+				var dstate = g.DamageResolverType.ensure_state(s)
+				dstate.record_hit(node_code, 0, 0)
+				msg = "[color=#ff9e66]%s — HELM SNAP-ROLL (%.0fs, 2x turn / 0.5x roll) — thermal spike damaged %s impeller![/color]" % [ship_name, dur, node_code]
+			else:
+				msg = "[color=#9ef0b8]%s — HELM SNAP-ROLL (%.0fs): wedge roll halved, 2.0x drift-pivot rate.[/color]" % [ship_name, dur]
+		"ato":
+			var dur: float = ATO_OC_DUR_S * dur_scale
+			s["oc_ato_until"] = now_t + dur
+			s["oc_ato_charges"] = 1
+			msg = "[color=#7ee8ff]%s — ATO PD OVERCHARGE: next point-defense intercept at 1.8x power (2x mount cooldown after).[/color]" % ship_name
+		"eng":
+			var tgt: String = shunt_target.to_lower()
+			if not ENG_SHUNT_TARGETS.has(tgt):
+				tgt = "sidewalls"
+			var dur: float = ENG_SHUNT_DUR_S * dur_scale
+			s["oc_eng_until"] = now_t + dur
+			s["oc_eng_target"] = tgt
+			s["eng_shunt_sw_shift"] = eng_shunt_sidewall_shift(s, now_t)
+			var detail: String = "Sidewalls +1 / Beams -1, Drive -15%" if tgt == "sidewalls" else ("Beams +2 / Sidewalls -1, Drive -15%" if tgt == "beams" else "Drive +35% / Sidewalls -1, Beams -1")
+			msg = "[color=#ffd27a]%s — ENG POWER SHUNT [%s] (%.0fs): %s.[/color]" % [ship_name, tgt.to_upper(), dur, detail]
+		_:
+			return {"ok": false, "reason": "unknown_kind"}
+	g._xp(s, grade_key, 1)
+	g._record_event("station_overclock", {"ship_id": str(s.get("id", "")), "kind": k, "target": shunt_target})
+	g._log(msg)
+	return {"ok": true, "kind": k, "target": shunt_target, "msg": msg}
