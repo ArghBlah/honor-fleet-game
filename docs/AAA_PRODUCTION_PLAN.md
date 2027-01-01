@@ -393,8 +393,8 @@
 
 ---
 
-### [ ] Packet 17 — Narrative Voice, Physical Nemeses, Ship Battle Honors & Event Expansion
-- **Target Build:** `Build 410` · **Owner:** `[Gemini]` · **Effort:** `M`
+### [x] Done (Build 416) — Packet 17 — Narrative Voice, Physical Nemeses, Ship Battle Honors & Event Expansion
+- **Target Build:** `Build 410` (Shipped: `Build 416`) · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Give every star nation its own authentic voice, put Nemeses physically on the star map to hunt/capture, honor legendary warships, and deepen event variety and endings.
 - **Exact Tasks & Files/Line Anchors:**
   1. **`FactionVoice` Token Helper & Missing Faction Content (`scripts/strategic/galactic_events.gd`, `narrative_chains.gd`, `politics_system.gd`, `buships_system.gd:336`, `scripts/combat/bridge_chatter.gd`):**

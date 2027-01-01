@@ -4,6 +4,7 @@ class_name PoliticsSystem
 extends RefCounted
 
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const FactionVoiceType = preload("res://scripts/strategic/faction_voice.gd")
 
 const GOV_BODIES := {
 	"manticore": "Parliament & Prime Minister",
@@ -14,7 +15,7 @@ const GOV_BODIES := {
 	"pirates": "Corsair Syndicate",
 }
 
-const PETITION_ORDER := ["accelerated_academy", "war_bonds", "trade_subsidy", "naval_triumph", "war_footing_act", "statesec_commissars", "letters_of_marque"]
+const PETITION_ORDER := ["accelerated_academy", "war_bonds", "trade_subsidy", "naval_triumph", "war_footing_act", "statesec_commissars", "imperial_kriegskredit", "letters_of_marque"]
 const NAVAL_TRIUMPH_COST_CR := 90
 const LETTERS_OF_MARQUE_COST_CR := 75
 const LETTERS_OF_MARQUE_MONTHLY_CR := 65.0
@@ -63,6 +64,14 @@ const PETITION_DEFS := {
 		"cooldown_days": 360.0,
 		"deliberation_days": 15.0,
 		"desc": "Attach StateSec political officers across domestic bureaus for 12 months: suppresses domestic bloc cracks and raises loyalty floor by +10% (25%), at the cost of +4% tactical crew mistake chance in battle.",
+	},
+	"imperial_kriegskredit": {
+		"label": "Petition: Imperial Flottenbau Appropriation (+200 Cr, +45 Spares)",
+		"requires_faction": "andermani",
+		"requires_war": false,
+		"cooldown_days": 360.0,
+		"deliberation_days": 18.0,
+		"desc": "Petition the Imperial Chancellery and Grossadmiralität for a Flottenbau yard appropriation: +200 Cr Treasury, +45 Spares, and +8% Admiralty loyalty (-4% Merchants loyalty; 1-year cooldown).",
 	},
 	"letters_of_marque": {
 		"label": "Petition: Privateer Letters of Marque (+65 Cr/mo)",
@@ -315,6 +324,12 @@ static func _resolve_pending_petition(state, faction_id: String, pd: Dictionary)
 	elif petition_id == "statesec_commissars":
 		pol["statesec_commissar_months"] = 12
 		effect_msg = "%s DEPLOYED StateSec Commissars (12 mo: domestic cracks suppressed & loyalty floor 25%%; +4%% tactical crew mistake chance)." % gov_n
+	elif petition_id == "imperial_kriegskredit":
+		emp["treasury"] = float(emp["treasury"]) + 200.0
+		emp["spares"] = int(emp["spares"]) + 45
+		DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", 8.0)
+		DomesticFactionsType.adjust_bloc(state, faction_id, "merchants", -4.0)
+		effect_msg = "%s APPROVED Imperial Flottenbau Appropriation (+200 Cr, +45 Spares, +8%% Admiralty, -4%% Merchants)!" % gov_n
 	elif petition_id == "letters_of_marque":
 		pol["letters_of_marque_months"] = 12
 		effect_msg = "%s CHARTERED Privateer Letters of Marque (+65 Cr/mo bounty revenue for 12 months & +5%% Merchants loyalty)!" % gov_n

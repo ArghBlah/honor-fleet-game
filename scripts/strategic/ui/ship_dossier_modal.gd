@@ -516,6 +516,15 @@ func refresh() -> void:
 		tech_lines.append("[color=#60f0ff][b]BuRes Refit Available:[/b] %s (dock at Shipyard or Depot)[/color]" % str(pend_tech.get("summary", "")))
 	else:
 		tech_lines.append("[color=#70e8a8][b]BuRes Tech:[/b] Current[/color]")
+	# Build 416 (Packet 17): Display Ship Battle Honors & survived battle count
+	var b_surv: int = int(ship.get("battles_survived", 0))
+	var honors_arr: Array = ship.get("battle_honors", []) if typeof(ship.get("battle_honors", null)) == TYPE_ARRAY else []
+	if b_surv > 0 or not honors_arr.is_empty():
+		var h_names := PackedStringArray()
+		for h_i in honors_arr:
+			h_names.append(str(h_i))
+		var h_txt := ", ".join(h_names) if not h_names.is_empty() else "Active Combat Record"
+		tech_lines.append("[color=#ffd966][b]Battle Honors (%d battles):[/b] %s[/color]" % [b_surv, h_txt])
 	tech_box.text = "\n".join(tech_lines)
 	grid_preview.set_rows(prof["rows"] as Array)
 

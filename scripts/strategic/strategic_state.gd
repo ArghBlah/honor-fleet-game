@@ -2989,13 +2989,22 @@ func auto_resolve_pending() -> Dictionary:
 			BuPersType.record_fleet_admiral_battle(self, pf, won, enc_sys_name, opp_short_p)
 			for surv_p in (pf["ships"] as Array):
 				BuPersType.award_post_battle_officer_growth(self, surv_p as Dictionary, won, true, enc_sys_name, opp_short_p, str(pf.get("faction", player_faction)))
+	var auto_nem_id := ""
+	var auto_nem_wiped := false
 	for hf_item in h_flts:
 		var hf: Dictionary = hf_item
+		var hf_adm_raw = hf.get("admiral", {})
+		var hf_adm_d: Dictionary = hf_adm_raw as Dictionary if typeof(hf_adm_raw) == TYPE_DICTIONARY else {}
+		var hf_is_nem := bool(hf_adm_d.get("is_nemesis", false))
+		if hf_is_nem and auto_nem_id == "":
+			auto_nem_id = str(hf_adm_d.get("nemesis_id", hf_adm_d.get("id", "")))
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
 		h_lost.append_array(h_res["lost"] as Array)
 		h_lost_classes.append_array(h_res.get("lost_classes", []) as Array)
 		h_lost_templates.append_array(h_res.get("lost_templates", []) as Array)
 		if (hf["ships"] as Array).is_empty():
+			if hf_is_nem:
+				auto_nem_wiped = true
 			_handle_fleet_wiped_admiral(hf)
 			fleets.erase(str(hf["id"]))
 		else:
@@ -3092,6 +3101,9 @@ func auto_resolve_pending() -> Dictionary:
 		"h_lost": h_lost.size(),
 		"prizes": prizes_captured,
 		"flagship": auto_flag_name,
+		"hostile_nemesis_id": auto_nem_id,
+		"nemesis_fleet_wiped": auto_nem_wiped,
+		"nemesis_captured": (prizes_captured > 0 and auto_nem_wiped),
 	})
 	GalacticEventsType.on_battle_resolved(self, str(enc.get("system_id", "")), hf_fac, won, {
 		"mode": "Auto",
@@ -3218,6 +3230,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var enemy_fleets_left := 0
 	var wiped_names := PackedStringArray()
 	var captured_prizes: Array = []
+	var tac_nem_id := ""
+	var tac_nem_wiped := false
 	for hf_id in hf_ids:
 		var hf: Dictionary = fleets.get(hf_id, {})
 		if hf.is_empty():
@@ -3292,8 +3306,15 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					h_lost_classes.append(str(sh.get("class_id", "")))
 			else:
 				updated_h.append(sh)
+		var thf_adm_raw = hf.get("admiral", {})
+		var thf_adm_d: Dictionary = thf_adm_raw as Dictionary if typeof(thf_adm_raw) == TYPE_DICTIONARY else {}
+		var thf_is_nem := bool(thf_adm_d.get("is_nemesis", false))
+		if thf_is_nem and tac_nem_id == "":
+			tac_nem_id = str(thf_adm_d.get("nemesis_id", thf_adm_d.get("id", "")))
 		hf["ships"] = updated_h
 		if updated_h.is_empty():
+			if thf_is_nem:
+				tac_nem_wiped = true
 			_handle_fleet_wiped_admiral(hf)
 			fleets.erase(hf_id)
 			wiped_names.append(hf_name)
@@ -3485,6 +3506,9 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		"prizes": captured_prizes.size(),
 		"flagship": tac_flag_name,
 		"aar_summary": aar_summary,
+		"hostile_nemesis_id": tac_nem_id,
+		"nemesis_fleet_wiped": tac_nem_wiped,
+		"nemesis_captured": (not captured_prizes.is_empty() and tac_nem_wiped),
 	})
 	GalacticEventsType.on_battle_resolved(self, str(enc_d.get("system_id", "")), hf_fac2, won, {
 		"mode": "Tactical",

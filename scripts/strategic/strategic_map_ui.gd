@@ -7733,6 +7733,21 @@ func _draw() -> void:
 		var perp := fwd.rotated(PI / 2.0)
 		var tri := PackedVector2Array([fp + fwd * 8.0, fp - fwd * 5.5 + perp * 5.0, fp - fwd * 2.5, fp - fwd * 5.5 - perp * 5.0])
 		draw_colored_polygon(tri, fcol)
+		# Build 416 (Packet 17): Crimson Nemesis diamond badge on hostile fleets commanded by an active Nemesis
+		var flt_adm_raw = flt.get("admiral", {})
+		var flt_adm: Dictionary = flt_adm_raw as Dictionary if typeof(flt_adm_raw) == TYPE_DICTIONARY else {}
+		if bool(flt_adm.get("is_nemesis", false)) and str(flt.get("faction", "")) != state.player_faction:
+			var nem_col := Color(1.0, 0.24, 0.26, 0.96)
+			var nr_d := 10.5
+			var n_dia := PackedVector2Array([
+				fp + Vector2(0.0, -nr_d),
+				fp + Vector2(nr_d, 0.0),
+				fp + Vector2(0.0, nr_d),
+				fp + Vector2(-nr_d, 0.0),
+				fp + Vector2(0.0, -nr_d),
+			])
+			draw_polyline(n_dia, nem_col, 2.0)
+			draw_string(ThemeDB.fallback_font, fp + Vector2(-11.0, -13.0), "NEM", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, nem_col)
 		var is_q_disg := bool(flt.get("qship_disguised", false)) and StrategicStateType.is_qship_fleet(flt)
 		if is_q_disg:
 			var q_col := Color(1.0, 0.80, 0.30, 0.96)

@@ -4,6 +4,7 @@ class_name BuShipsSystem
 extends RefCounted
 
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const FactionVoiceType = preload("res://scripts/strategic/faction_voice.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
@@ -322,7 +323,7 @@ static func queue_ship(state, faction_id: String, sys_id: String, class_id: Stri
 	if yard_t < int(spec["min_yard_tier"]):
 		return {"ok": false, "msg": "%s requires a Tier %d Capital Shipyard." % [state.class_label_for(class_id), int(spec["min_yard_tier"])]}
 	if float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4:
-		return {"ok": false, "msg": "Emergency Austerity active (Imperial Debt): Parliament has frozen new ship construction until debt is cleared!"}
+		return {"ok": false, "msg": "Emergency Austerity active (Imperial Debt): %s has frozen new ship construction until debt is cleared!" % FactionVoiceType.token(faction_id, "gov_body", "Government")}
 	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
 	var cr_c := ship_credit_cost_at_yard(state, s, class_id, faction_id)
 	var sp_c := int(spec["cost_spares"])
@@ -332,7 +333,7 @@ static func queue_ship(state, faction_id: String, sys_id: String, class_id: Stri
 	if int(emp["spares"]) < sp_c:
 		return {"ok": false, "msg": "Insufficient Spares (%d needed)." % sp_c}
 	if int(bp["crew_pool"]) < crew_c:
-		return {"ok": false, "msg": "Insufficient BuPers Crew Pool (%d ratings needed)." % crew_c}
+		return {"ok": false, "msg": "Insufficient %s Crew Pool (%d ratings needed)." % [FactionVoiceType.token(faction_id, "bureau_pers", "Personnel"), crew_c]}
 	emp["treasury"] = float(emp["treasury"]) - cr_c
 	emp["spares"] = int(emp["spares"]) - sp_c
 	bp["crew_pool"] = int(bp["crew_pool"]) - crew_c

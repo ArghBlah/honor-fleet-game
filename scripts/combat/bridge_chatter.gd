@@ -172,7 +172,10 @@ func emit_event(event_id: String, ship: Dictionary, game_time: float, context: D
 	speaker = sanitize_text(speaker)
 
 	_variant_cursor += 1
-	var composed: Dictionary = _compose_line(event_id, personality, context, _variant_cursor)
+	var ctx_in: Dictionary = context.duplicate()
+	if not ctx_in.has("faction"):
+		ctx_in["faction"] = str(ship.get("faction", "manticore"))
+	var composed: Dictionary = _compose_line(event_id, personality, ctx_in, _variant_cursor)
 	var variant_idx: int = int(composed["variant"])
 	var voice_cue_id := "chatter/%s/%s/%02d" % [event_id, personality, variant_idx]
 	var voice_path := resolve_voice_path(voice_cue_id)
@@ -276,10 +279,29 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 	var side_str := sanitize_text(str(ctx.get("side", "Port")))
 	var sys_name := sanitize_text(str(ctx.get("system", "primary systems")))
 	var extra := sanitize_text(str(ctx.get("detail", "")))
+	var fac := str(ctx.get("faction", "manticore")).strip_edges().to_lower()
 	var v := (seed_idx % 2) + 1
 
 	match event_id:
 		"contact_new":
+			if fac == "haven" and v == 2:
+				return {
+					"variant": 2,
+					"short": "CONTACT! BRG %s" % bearing,
+					"full": "Citizen-Captain, impeller wedge on scopes — bearing %s, %d hexes!" % [bearing, rng_hex],
+				}
+			if fac == "andermani" and v == 2:
+				return {
+					"variant": 2,
+					"short": "FEINDKONTAKT! BRG %s" % bearing,
+					"full": "Grav contact bearing %s at %d hexes — Imperial plot tracking!" % [bearing, rng_hex],
+				}
+			if fac == "silesia" and v == 2:
+				return {
+					"variant": 2,
+					"short": "HOSTILE WEDGE! BRG %s" % bearing,
+					"full": "Armed impeller signature bearing %s, %d hexes — raiders or regulars!" % [bearing, rng_hex],
+				}
 			if v == 1:
 				return {
 					"variant": 1,
@@ -301,6 +323,18 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 
 		"salvo_incoming":
 			var birds := "%d birds" % count if count > 0 else "multiple birds"
+			if fac == "haven" and v == 2:
+				return {
+					"variant": 2,
+					"short": "SALVO INBOUND! (%d)" % maxi(1, count),
+					"full": "Incoming salvo — %s bearing %s! Republican point defense to full auto!" % [birds, bearing],
+				}
+			if fac == "andermani" and v == 2:
+				return {
+					"variant": 2,
+					"short": "FLUGKÖRPER! (%d)" % maxi(1, count),
+					"full": "%s inbound bearing %s — Imperial point defense engaging cleanly!" % [birds, bearing],
+				}
 			if personality == "cautious" or personality == "compassionate":
 				return {
 					"variant": 1,
@@ -315,6 +349,24 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 
 		"salvo_launched":
 			var lbl := "%d birds away!" % count if count > 0 else "Salvo away!"
+			if fac == "haven" and v == 2:
+				return {
+					"variant": 2,
+					"short": "SALVO AWAY! (%d)" % maxi(1, count),
+					"full": "%s For the Republic — good track on %s!" % [lbl, tgt],
+				}
+			if fac == "andermani" and v == 2:
+				return {
+					"variant": 2,
+					"short": "FEUER FREI! (%d)" % maxi(1, count),
+					"full": "%s Imperial broadside away at %s!" % [lbl, tgt],
+				}
+			if fac == "silesia" and v == 2:
+				return {
+					"variant": 2,
+					"short": "BIRDS LOOSE! (%d)" % maxi(1, count),
+					"full": "%s Let %s chew on that salvo!" % [lbl, tgt],
+				}
 			if personality == "glory" or personality == "hardline":
 				return {
 					"variant": 2,
@@ -437,6 +489,18 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 			}
 
 		"enemy_destroyed":
+			if fac == "haven" and v == 2:
+				return {
+					"variant": 2,
+					"short": "TARGET SUNK! %s" % tgt.left(18),
+					"full": "Scratch %s — one for the Republic!" % tgt,
+				}
+			if fac == "andermani" and v == 2:
+				return {
+					"variant": 2,
+					"short": "ZIEL VERNICHTET!",
+					"full": "Confirmed kill on %s — for the Kaiser!" % tgt,
+				}
 			if personality == "glory":
 				return {
 					"variant": 2,
@@ -457,6 +521,24 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 
 		"order_ack":
 			var ord_txt := extra if extra != "" else "coming to new course"
+			if fac == "haven" and v == 2:
+				return {
+					"variant": 2,
+					"short": "AYE, CITIZEN-ADM.",
+					"full": "Aye, Citizen-Admiral — %s." % ord_txt,
+				}
+			if fac == "andermani" and v == 2:
+				return {
+					"variant": 2,
+					"short": "JAWOHL, ADMIRAL!",
+					"full": "Jawohl, Admiral — %s." % ord_txt,
+				}
+			if fac == "silesia" and v == 2:
+				return {
+					"variant": 2,
+					"short": "ROGER, BOSS",
+					"full": "Copy that, Admiral — %s." % ord_txt,
+				}
 			if personality == "hardline" or personality == "glory":
 				return {
 					"variant": 2,

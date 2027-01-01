@@ -230,6 +230,8 @@ func refresh() -> void:
 	if _active_tab == "history":
 		_render_naval_history()
 	else:
+		if st_val == "victory" or st_val == "defeat":
+			_render_epilogue_card(st_val, vs, obj)
 		_add_track_card(
 			"1. GALACTIC DOMINION (Military Conquest)",
 			float(obj["dominion_pct"]),
@@ -491,3 +493,119 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif kev.keycode == KEY_SPACE or kev.keycode == KEY_W or kev.keycode == KEY_A or kev.keycode == KEY_S or kev.keycode == KEY_D or kev.keycode == KEY_C:
 			get_viewport().set_input_as_handled()
+
+
+func _render_epilogue_card(st_val: String, vs: Dictionary, obj: Dictionary) -> void:
+	# Build 416 (Packet 17): Multi-paragraph Campaign Epilogue synthesizing nation, war record, decorated ships, Spotlight heroes & Nemeses.
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.11, 0.19, 0.96) if st_val == "victory" else Color(0.16, 0.06, 0.08, 0.96)
+	sb.border_color = Color(1.0, 0.84, 0.36, 0.85) if st_val == "victory" else Color(1.0, 0.42, 0.42, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(12)
+	pc.add_theme_stylebox_override("panel", sb)
+	tracks_box.add_child(pc)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	pc.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "CAMPAIGN EPILOGUE — CHRONICLE OF THE FLEET"
+	hdr.add_theme_font_size_override("font_size", 14)
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45) if st_val == "victory" else Color(1.0, 0.52, 0.52))
+	vb.add_child(hdr)
+
+	var pf: String = str(state.player_faction)
+	var f_def: Dictionary = state.FACTION_DEFS.get(pf, {}) as Dictionary
+	var nation_name: String = str(f_def.get("name", pf.capitalize()))
+	var v_title: String = str(vs.get("title", "Campaign Concluded"))
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var wl: Dictionary = ch.get("war_ledger", {}) as Dictionary
+	var fought: int = int(wl.get("battles_fought", 0))
+	var wins: int = int(wl.get("victories", 0))
+	var losses: int = int(wl.get("defeats", 0))
+	var h_dest: int = int(wl.get("hostile_ships_destroyed", 0))
+	var p_lost_tot: int = int(wl.get("friendly_ships_lost", 0))
+	var prizes_tot: int = int(wl.get("prizes_captured", 0))
+
+	var paras := PackedStringArray()
+	if st_val == "victory":
+		paras.append("Under the banner of the [b]%s[/b], the campaign concluded in [color=#70f0a8][b]%s[/b][/color]. Across %d star systems and %d fleet engagements (%d victories, %d defeats), the Admiralty shattered %d hostile warships and captured %d prizes at a cost of %d friendly hulls." % [
+			nation_name, v_title, int(obj.get("owned_systems", 0)), fought, wins, losses, h_dest, prizes_tot, p_lost_tot])
+	else:
+		paras.append("The [b]%s[/b] entered history in [color=#ff8888][b]%s[/b][/color] after %d fleet engagements (%d victories, %d defeats). Despite destroying %d hostile warships and taking %d prizes, the loss of %d hulls and strategic exhaustion brought the admiralty's chapter to a close." % [
+			nation_name, v_title, fought, wins, losses, h_dest, prizes_tot, p_lost_tot])
+
+	# Decorated warships with Battle Honors
+	var hon_ships := PackedStringArray()
+	for fid in state.fleets.keys():
+		var flt: Dictionary = state.fleets[fid]
+		if str(flt.get("faction", "")) != pf:
+			continue
+		for s_item in (flt.get("ships", []) as Array):
+			var sh: Dictionary = s_item
+			var hs: Array = sh.get("battle_honors", []) if typeof(sh.get("battle_honors", null)) == TYPE_ARRAY else []
+			if not hs.is_empty():
+				var hl := PackedStringArray()
+				for h_e in hs:
+					hl.append(str(h_e))
+				hon_ships.append("[b]%s[/b] (%s)" % [str(sh.get("name", "Warship")), ", ".join(hl)])
+				if hon_ships.size() >= 5:
+					break
+		if hon_ships.size() >= 5:
+			break
+	if not hon_ships.is_empty():
+		paras.append("[color=#ffd966][b]Decorated Ships of the Line:[/b][/color] %s." % "; ".join(hon_ships))
+
+	# Living & Fallen Spotlight Officers
+	var cast_d: Dictionary = ch.get("cast", {}) as Dictionary
+	var mem_arr: Array = ch.get("memorial_cast", []) if typeof(ch.get("memorial_cast", null)) == TYPE_ARRAY else []
+	var living_names := PackedStringArray()
+	for oid in cast_d.keys():
+		var rc: Dictionary = cast_d[oid]
+		living_names.append("%s %s" % [str(rc.get("rank_title", "CO")), str(rc.get("name", "?"))])
+		if living_names.size() >= 4:
+			break
+	var fallen_names := PackedStringArray()
+	for m_item in mem_arr:
+		if typeof(m_item) != TYPE_DICTIONARY:
+			continue
+		var md: Dictionary = m_item
+		if str(md.get("role", "")) == "NEMESIS":
+			continue
+		fallen_names.append("%s %s (%s)" % [str(md.get("rank_title", "CO")), str(md.get("name", "?")), str(md.get("status", "retired")).to_upper()])
+		if fallen_names.size() >= 4:
+			break
+	if not living_names.is_empty() or not fallen_names.is_empty():
+		var hero_line := ""
+		if not living_names.is_empty():
+			hero_line += "[color=#78e8ff][b]Commanders of Note:[/b][/color] %s." % ", ".join(living_names)
+		if not fallen_names.is_empty():
+			if hero_line != "":
+				hero_line += "  "
+			hero_line += "[color=#d8a8a8][b]In Memoriam / Retired:[/b][/color] %s." % ", ".join(fallen_names)
+		paras.append(hero_line)
+
+	# Nemesis fates
+	var nem_notes := PackedStringArray()
+	for n_item in (ch.get("nemeses", []) as Array):
+		if typeof(n_item) != TYPE_DICTIONARY:
+			continue
+		var nd: Dictionary = n_item
+		var nst: String = str(nd.get("status", "active"))
+		if nst == "kia" or nst == "captured":
+			nem_notes.append("%s %s (%s)" % [str(nd.get("title", "")), str(nd.get("name", "?")), "Captured POW" if nst == "captured" else "KIA"])
+		elif int(nd.get("encounters", 0)) > 0:
+			nem_notes.append("%s %s (At Large, %d clashes)" % [str(nd.get("title", "")), str(nd.get("name", "?")), int(nd.get("encounters", 0))])
+	if not nem_notes.is_empty():
+		paras.append("[color=#ff9e8e][b]Rival Commanders:[/b][/color] %s." % "; ".join(nem_notes))
+
+	var rt := RichTextLabel.new()
+	rt.bbcode_enabled = true
+	rt.fit_content = true
+	rt.scroll_active = false
+	rt.add_theme_font_size_override("normal_font_size", 12)
+	rt.text = "\n\n".join(paras)
+	vb.add_child(rt)

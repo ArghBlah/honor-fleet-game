@@ -13,6 +13,8 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 const NarrativeChainsType = preload("res://scripts/strategic/narrative_chains.gd")
+const FactionVoiceType = preload("res://scripts/strategic/faction_voice.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
 
 const FIRST_ELIGIBLE_DAY := 120.0
 const COOLDOWN_MIN_DAYS := 240.0
@@ -91,11 +93,8 @@ const ARC_DEFS := [
 ]
 
 
-static func active_event(state) -> Dictionary:
-	if state == null:
-		return {}
-	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
-	var ev_v = ch.get("galactic_event", {})
+static func _slot_event(ch: Dictionary, slot_key: String) -> Dictionary:
+	var ev_v = ch.get(slot_key, {})
 	if typeof(ev_v) != TYPE_DICTIONARY:
 		return {}
 	var ev: Dictionary = ev_v
@@ -104,41 +103,73 @@ static func active_event(state) -> Dictionary:
 	return ev
 
 
+static func _active_slot_key(state) -> String:
+	if state == null:
+		return ""
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var main_ev: Dictionary = _slot_event(ch, "galactic_event")
+	var side_ev: Dictionary = _slot_event(ch, "side_event")
+	if not main_ev.is_empty() and bool(main_ev.get("awaiting_choice", false)):
+		return "galactic_event"
+	if not side_ev.is_empty() and bool(side_ev.get("awaiting_choice", false)):
+		return "side_event"
+	if not main_ev.is_empty():
+		return "galactic_event"
+	if not side_ev.is_empty():
+		return "side_event"
+	return ""
+
+
+static func active_event(state) -> Dictionary:
+	if state == null:
+		return {}
+	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var sk: String = _active_slot_key(state)
+	if sk == "":
+		return {}
+	return _slot_event(ch, sk)
+
+
 static func has_pending_decision(state) -> bool:
 	var ev: Dictionary = active_event(state)
 	return (not ev.is_empty()) and bool(ev.get("awaiting_choice", false))
+
+
+static func _tick_slot(state, ch: Dictionary, slot_key: String, dt_days: float) -> void:
+	var ev: Dictionary = _slot_event(ch, slot_key)
+	if ev.is_empty():
+		return
+	if bool(ev.get("awaiting_choice", false)):
+		var rem: float = float(ev.get("days_left", ACT_RESPONSE_WINDOW_DAYS)) - dt_days
+		ev["days_left"] = rem
+		if rem <= 0.0:
+			var brief: Dictionary = get_act_brief(ev)
+			var ch_list: Array = brief.get("choices", [])
+			var fallback_id: String = "cautious"
+			if not ch_list.is_empty():
+				var last_c: Dictionary = ch_list[ch_list.size() - 1]
+				fallback_id = str(last_c.get("id", "cautious"))
+			_choose_option_in_slot(state, slot_key, fallback_id, true)
+			return
+		ch[slot_key] = ev
+		return
+	if float(state.day_float) >= float(ev.get("next_act_day", 0.0)):
+		ev["awaiting_choice"] = true
+		ev["days_left"] = ACT_RESPONSE_WINDOW_DAYS
+		ch[slot_key] = ev
+		var act_num: int = int(ev.get("act", 2))
+		var roman: String = _act_roman(act_num)
+		state.add_log("GALACTIC EVENT (%s): %s escalates near %s — Admiralty decision required." % [
+			roman, str(ev.get("title", "Crisis")), str(ev.get("system_name", "the Frontier"))], "politics")
 
 
 static func step_days(state, dt_days: float) -> void:
 	if state == null or dt_days <= 0.0:
 		return
 	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
-	var ev: Dictionary = active_event(state)
-	if not ev.is_empty():
-		if bool(ev.get("awaiting_choice", false)):
-			var rem: float = float(ev.get("days_left", ACT_RESPONSE_WINDOW_DAYS)) - dt_days
-			ev["days_left"] = rem
-			if rem <= 0.0:
-				# Auto-pick the middle/cautious option on timeout so the arc never stalls
-				var brief: Dictionary = get_act_brief(ev)
-				var ch_list: Array = brief.get("choices", [])
-				var fallback_id: String = "cautious"
-				if not ch_list.is_empty():
-					var last_c: Dictionary = ch_list[ch_list.size() - 1]
-					fallback_id = str(last_c.get("id", "cautious"))
-				choose_option(state, fallback_id, true)
-				return
-			ch["galactic_event"] = ev
-			return
-		# Waiting between acts
-		if float(state.day_float) >= float(ev.get("next_act_day", 0.0)):
-			ev["awaiting_choice"] = true
-			ev["days_left"] = ACT_RESPONSE_WINDOW_DAYS
-			ch["galactic_event"] = ev
-			var act_num: int = int(ev.get("act", 2))
-			var roman: String = _act_roman(act_num)
-			state.add_log("GALACTIC EVENT (%s): %s escalates near %s — Admiralty decision required." % [
-				roman, str(ev.get("title", "Crisis")), str(ev.get("system_name", "the Frontier"))], "politics")
+	_tick_slot(state, ch, "galactic_event", dt_days)
+	_tick_slot(state, ch, "side_event", dt_days)
+	if not _slot_event(ch, "galactic_event").is_empty():
 		return
 
 	# No active event: check once-per-campaign Field of Dishonor duel first, then calendar arc timer
@@ -380,9 +411,14 @@ static func format_modifier_summary(mod: Dictionary) -> String:
 static func spawn_specific_arc(state, arc_def: Dictionary, sys_id: String, extra_ctx: Dictionary = {}) -> bool:
 	if state == null or arc_def.is_empty():
 		return false
-	if not active_event(state).is_empty():
-		return false
 	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	var cat_chk: String = str(arc_def.get("category", CAT_CRISIS))
+	var target_slot: String = "galactic_event"
+	if not _slot_event(ch, "galactic_event").is_empty():
+		if (cat_chk == CAT_ANOMALY or cat_chk == CAT_LEVIATHAN) and _slot_event(ch, "side_event").is_empty():
+			target_slot = "side_event"
+		else:
+			return false
 	var resolved_sid: String = sys_id
 	if resolved_sid == "" or not state.systems.has(resolved_sid):
 		resolved_sid = _pick_focal_system(state, arc_def.get("preferred_systems", []) as Array)
@@ -402,6 +438,7 @@ static func spawn_specific_arc(state, arc_def: Dictionary, sys_id: String, extra
 		"id": "ge_%d" % eid,
 		"arc_id": aid,
 		"category": cat,
+		"player_faction": str(state.player_faction),
 		"title": str(arc_def.get("title", "Galactic Event")),
 		"short_title": str(arc_def.get("short_title", "Event")),
 		"system_id": resolved_sid,
@@ -416,7 +453,7 @@ static func spawn_specific_arc(state, arc_def: Dictionary, sys_id: String, extra
 		"context": extra_ctx.duplicate(true),
 		"summary_log": [],
 	}
-	ch["galactic_event"] = ev
+	ch[target_slot] = ev
 	var cmeta: Dictionary = category_meta(cat)
 	state.add_log("%s (ACT I): %s breaks near %s — open the briefing on the Star Map." % [
 		str(cmeta["label"]), str(ev["title"]), sys_name], "politics")
@@ -435,7 +472,7 @@ static func on_system_entered(state, flt: Dictionary, sys_id: String) -> bool:
 	var surveyed: Dictionary = ch.get("surveyed_anomaly_systems", {})
 	if bool(surveyed.get(sys_id, false)):
 		return false
-	if not active_event(state).is_empty() or ANOMALY_ARC_DEFS.is_empty():
+	if (not _slot_event(ch, "galactic_event").is_empty() and not _slot_event(ch, "side_event").is_empty()) or ANOMALY_ARC_DEFS.is_empty():
 		return false
 	var cds: Dictionary = ch.get("event_cooldowns", {})
 	if float(state.day_float) < float(cds.get(CAT_ANOMALY, 0.0)):
@@ -466,9 +503,9 @@ static func on_system_entered(state, flt: Dictionary, sys_id: String) -> bool:
 static func on_battle_resolved(state, sys_id: String, hostile_faction: String, won: bool, battle_meta: Dictionary = {}) -> bool:
 	if state == null or not won:
 		return false
-	if not active_event(state).is_empty() or LEVIATHAN_ARC_DEFS.is_empty():
-		return false
 	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+	if (not _slot_event(ch, "galactic_event").is_empty() and not _slot_event(ch, "side_event").is_empty()) or LEVIATHAN_ARC_DEFS.is_empty():
+		return false
 	var cds: Dictionary = ch.get("event_cooldowns", {})
 	if float(state.day_float) < float(cds.get(CAT_LEVIATHAN, 0.0)):
 		return false
@@ -536,14 +573,23 @@ static func _finalize_brief(ev: Dictionary, brief: Dictionary) -> Dictionary:
 	var arc_id: String = str(ev.get("arc_id", ""))
 	var act_n: int = int(ev.get("act", 1))
 	var cat: String = str(ev.get("category", out.get("category", CAT_CRISIS)))
+	var pf: String = str(ev.get("player_faction", "manticore"))
 	out["category"] = cat
 	out["art_path"] = event_art_path(arc_id, act_n)
+	if out.has("body"):
+		out["body"] = FactionVoiceType.localize_prose(str(out["body"]), pf)
+	if out.has("act_label"):
+		out["act_label"] = FactionVoiceType.localize_prose(str(out["act_label"]), pf)
 	var raw_choices: Array = out.get("choices", []) as Array
 	var norm_choices: Array = []
 	for c_item in raw_choices:
 		if typeof(c_item) != TYPE_DICTIONARY:
 			continue
 		var cd: Dictionary = (c_item as Dictionary).duplicate(true)
+		if cd.has("label"):
+			cd["label"] = FactionVoiceType.localize_prose(str(cd["label"]), pf)
+		if cd.has("detail"):
+			cd["detail"] = FactionVoiceType.localize_prose(str(cd["detail"]), pf)
 		if not cd.has("chips") or typeof(cd["chips"]) != TYPE_ARRAY or (cd["chips"] as Array).is_empty():
 			cd["chips"] = parse_detail_chips(str(cd.get("detail", "")))
 		if not cd.has("locked"):
@@ -897,8 +943,17 @@ static func _raw_act_brief(ev: Dictionary) -> Dictionary:
 static func choose_option(state, choice_id: String, timed_out: bool = false) -> Dictionary:
 	if state == null:
 		return {"ok": false, "msg": "No active campaign."}
+	var sk: String = _active_slot_key(state)
+	if sk == "":
+		return {"ok": false, "msg": "No active Galactic Event."}
+	return _choose_option_in_slot(state, sk, choice_id, timed_out)
+
+
+static func _choose_option_in_slot(state, slot_key: String, choice_id: String, timed_out: bool = false) -> Dictionary:
+	if state == null:
+		return {"ok": false, "msg": "No active campaign."}
 	var ch: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
-	var ev: Dictionary = active_event(state)
+	var ev: Dictionary = _slot_event(ch, slot_key)
 	if ev.is_empty():
 		return {"ok": false, "msg": "No active Galactic Event."}
 	var pf: String = str(state.player_faction)
@@ -927,7 +982,7 @@ static func choose_option(state, choice_id: String, timed_out: bool = false) -> 
 		ev["awaiting_choice"] = false
 		var gap: float = float(state.rng.randf_range(ACT_GAP_MIN_DAYS, ACT_GAP_MAX_DAYS))
 		ev["next_act_day"] = float(state.day_float) + gap
-		ch["galactic_event"] = ev
+		ch[slot_key] = ev
 		var msg: String = "GALACTIC EVENT %s (%s)%s: %s (Next act in ~%dd)" % [_act_roman(act), title_s, to_tag, note, roundi(gap)]
 		state.add_log(msg, "politics")
 		return {"ok": true, "finished": false, "msg": msg}
@@ -942,8 +997,9 @@ static func choose_option(state, choice_id: String, timed_out: bool = false) -> 
 		"ending": note,
 	})
 	ch["galactic_history"] = hist
-	ch["galactic_event"] = {}
-	ch["next_galactic_event_day"] = float(state.day_float) + float(state.rng.randf_range(COOLDOWN_MIN_DAYS, COOLDOWN_MAX_DAYS))
+	ch[slot_key] = {}
+	if slot_key == "galactic_event":
+		ch["next_galactic_event_day"] = float(state.day_float) + float(state.rng.randf_range(COOLDOWN_MIN_DAYS, COOLDOWN_MAX_DAYS))
 	var fin_msg: String = "GALACTIC EVENT CONCLUDED (%s)%s: %s" % [title_s, to_tag, note]
 	state.add_log(fin_msg, "politics")
 	return {"ok": true, "finished": true, "msg": fin_msg}
@@ -1014,16 +1070,19 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DomesticFactionsType.adjust_bloc(state, pf, "public", -3.0)
 				return "Shadowed blockade with recon probes (+3% Merchants, -3% Public)."
 		else:
+			var sid_t: String = str(ev.get("system_id", ""))
 			if cid == "naval_compact":
 				_spend_or_grant(state, pf, emp, 220.0, 0.0, 0.0, 95)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 4.0)
-				return "Signed Torch Naval Compact (+220 Cr, +95 Crew, +6% Public, +4% Admiralty)."
+				apply_system_modifier(state, sid_t, {"id": "torch_naval_compact", "name": "Torch Naval Compact", "desc": "Joint abolitionist naval depot and recruiting station.", "spares_mult": 1.10, "msl_mult": 1.08})
+				return "Signed Torch Naval Compact (+220 Cr, +95 Crew, permanent +10% Spares / +8% Missiles)."
 			else:
 				_spend_or_grant(state, pf, emp, 320.0, 55.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 10.0)
-				return "Chartered Torch Free-Trade Port (+320 Cr, +55 Spr, +6% Merchants)."
+				apply_system_modifier(state, sid_t, {"id": "torch_free_port", "name": "Torch Free-Trade Charter", "desc": "Booming abolitionist frontier entrepot.", "econ_mult": 1.10})
+				return "Chartered Torch Free-Trade Port (+320 Cr, +55 Spr, permanent +10% Econ)."
 
 	elif arc_id == "refugee_crisis":
 		if act == 1:
@@ -1058,16 +1117,19 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DomesticFactionsType.adjust_bloc(state, pf, "public", -3.0)
 				return "Chartered outward relocation (-80 Cr, +4% Nobility, -3% Public)."
 		else:
+			var sid_r: String = str(ev.get("system_id", ""))
 			if cid == "civic_charter":
 				_spend_or_grant(state, pf, emp, 180.0, 0.0, 0.0, 80)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
-				return "Granted Frontier Settlement Charter (+180 Cr, +80 Crew, +6% Public)."
+				apply_system_modifier(state, sid_r, {"id": "refugee_spacer_enclave", "name": "Frontier Spacer Enclave", "desc": "Skilled refugee shipyard artisans settled permanently.", "econ_mult": 1.08, "yard_mult": 1.10})
+				return "Granted Frontier Settlement Charter (+180 Cr, +80 Crew, permanent +8% Econ / +10% Yards)."
 			else:
 				_spend_or_grant(state, pf, emp, 280.0, 65.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
-				return "Integrated hulls into Reserve Convoy Pool (+280 Cr, +65 Spr)."
+				apply_system_modifier(state, sid_r, {"id": "refugee_convoy_pool", "name": "Reserve Convoy Pool", "desc": "Refugee merchant hulls integrated into naval logistics.", "spares_mult": 1.12})
+				return "Integrated hulls into Reserve Convoy Pool (+280 Cr, +65 Spr, permanent +12% Spares)."
 
 	elif arc_id == "solarian_intervention":
 		if act == 1:
@@ -1115,14 +1177,18 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 		else:
 			if cid == "sovereignty_doctrine":
 				_spend_or_grant(state, pf, emp, 200.0, 0.0, 50.0)
+				SolarianCrisisType.adjust_pressure(state, 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
-				return "Published Frontier Sovereignty Doctrine (+200 Cr, +50 Msl, +6% Admiralty)."
+				grant_empire_relic(state, {"id": "frontier_sovereignty_doctrine", "name": "Frontier Sovereignty Doctrine", "desc": "Codified naval defiance of Solarian OFS interference.", "combat_mult": 1.04})
+				return "Published Frontier Sovereignty Doctrine (+200 Cr, +50 Msl, +4% Fleet Combat Relic)."
 			else:
 				_spend_or_grant(state, pf, emp, 340.0, 40.0)
+				SolarianCrisisType.adjust_pressure(state, -8.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
-				return "Locked in Bilateral Commercial Accord (+340 Cr, +40 Spr, +7% Merchants)."
+				grant_empire_relic(state, {"id": "bilateral_rim_accord", "name": "Bilateral Rim Commercial Accord", "desc": "Preferred rim shipping tariffs with Verge worlds.", "econ_mult": 1.05})
+				return "Locked in Bilateral Commercial Accord (+340 Cr, +40 Spr, -8% OFS, +5% Econ Relic)."
 
 	elif arc_id == "junction_toll_standoff":
 		if act == 1:
@@ -1167,17 +1233,20 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				_adjust_neutral_relations(state, pf, 3)
 				return "Granted allied flag exemptions (-40 Cr, -25 Spr, +5% Nobility, +3 Neutral Rel)."
 		else:
+			var sid_jt: String = str(ev.get("system_id", ""))
 			if cid == "sovereign_tariff":
 				_spend_or_grant(state, pf, emp, 300.0, 50.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
-				return "Codified Sovereign Naval Toll Act (+300 Cr, +50 Spr, +6% Admiralty, +5% Nobility)."
+				apply_system_modifier(state, sid_jt, {"id": "sovereign_junction_toll", "name": "Sovereign Naval Toll Act", "desc": "Codified customs revenues at the junction terminus.", "econ_mult": 1.12})
+				return "Codified Sovereign Naval Toll Act (+300 Cr, +50 Spr, permanent +12% System Econ)."
 			else:
 				_spend_or_grant(state, pf, emp, 240.0, 0.0, 0.0, 65)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				_adjust_neutral_relations(state, pf, 6)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -6.0)
-				return "Signed Open Transit Accord (+240 Cr, +65 Crew, +7% Merchants, -6% Exh)."
+				apply_system_modifier(state, sid_jt, {"id": "open_transit_accord", "name": "Open Transit Accord", "desc": "High-volume commercial transit corridor.", "econ_mult": 1.08, "spares_mult": 1.08})
+				return "Signed Open Transit Accord (+240 Cr, +65 Crew, permanent +8% Econ / +8% Spares)."
 
 	elif arc_id == "silesian_secession_flashpoint":
 		if act == 1:
@@ -1221,17 +1290,20 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				_adjust_neutral_relations(state, pf, -3)
 				return "Sold defensive munitions via cutouts (+190 Cr, -30 Msl, +6% Merchants)."
 		else:
+			var sid_ss: String = str(ev.get("system_id", ""))
 			if cid == "frontier_treaty":
 				_spend_or_grant(state, pf, emp, 230.0, 0.0, 0.0, 85)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				_adjust_neutral_relations(state, pf, 5)
-				return "Ratified Frontier Mutual Security Pact (+230 Cr, +85 Crew, +6% Admiralty)."
+				apply_system_modifier(state, sid_ss, {"id": "silesian_security_pact", "name": "Frontier Security Pact", "desc": "Joint anti-piracy listening posts and ordnance cache.", "sensor_bonus": 0.12, "msl_mult": 1.08})
+				return "Ratified Frontier Mutual Security Pact (+230 Cr, +85 Crew, permanent +12% Sensors / +8% Msl)."
 			else:
 				_spend_or_grant(state, pf, emp, 350.0, 65.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
-				return "Secured Silesian Reconstruction Concessions (+350 Cr, +65 Spr, +7% Merchants)."
+				apply_system_modifier(state, sid_ss, {"id": "silesian_recon_hub", "name": "Silesian Reconstruction Hub", "desc": "Contracted orbital rebuild yards and trade depots.", "econ_mult": 1.10, "spares_mult": 1.10})
+				return "Secured Silesian Reconstruction Concessions (+350 Cr, +65 Spr, permanent +10% Econ/Spares)."
 
 	elif arc_id == "ghost_rider_breakthrough":
 		if act == 1:
@@ -1271,17 +1343,21 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -4.0)
 				return "Shared degraded beacon spec (-50 Cr, +6 Neutral Rel, +5% Merchants, -4% Exh)."
 		else:
+			var br_gr: Dictionary = BuResType.ensure_empire_bures(state, pf)
+			br_gr["rp_bank"] = float(br_gr.get("rp_bank", 0.0)) + 35.0
 			if cid == "combat_rollout":
 				_spend_or_grant(state, pf, emp, 200.0, 0.0, 75.0, 55)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 8.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
-				return "Deployed full Ghost Rider combat network (+200 Cr, +75 Msl, +55 Crew, +8% Admiralty)."
+				grant_empire_relic(state, {"id": "ghost_rider_c3i", "name": "Ghost Rider C3I Network", "desc": "Fleet-wide FTL recon drone telemetry doctrine.", "combat_mult": 1.05, "research_mult": 1.05})
+				return "Deployed Ghost Rider combat network (+200 Cr, +75 Msl, +35 RP, +5% Combat/Research Relic)."
 			else:
 				_spend_or_grant(state, pf, emp, 360.0, 70.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
 				_adjust_neutral_relations(state, pf, 5)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -5.0)
-				return "Licensed Ghost Rider hyper-beacon tech (+360 Cr, +70 Spr, +8% Merchants, -5% Exh)."
+				grant_empire_relic(state, {"id": "ghost_rider_beacons", "name": "Hyper-Beacon Commercial Grid", "desc": "Licensed civilian FTL navigation relays.", "econ_mult": 1.06, "research_mult": 1.05})
+				return "Licensed Ghost Rider hyper-beacon tech (+360 Cr, +70 Spr, +35 RP, +6% Econ/+5% Research Relic)."
 
 	elif arc_id == "talbott_annexation_crisis":
 		if act == 1:
@@ -1322,19 +1398,22 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
 				return "Granted temporary OFS inspection (+140 Cr, -14% OFS Pressure, -6% Admiralty)."
 		else:
+			var sid_tb: String = str(ev.get("system_id", ""))
 			if cid == "ratify_quadrant":
 				_spend_or_grant(state, pf, emp, 220.0, 0.0, 60.0)
 				SolarianCrisisType.adjust_pressure(state, 8.0)
 				SolarianCrisisType.set_talbott_status(state, "annexed")
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 7.0)
-				return "Ratified Talbott Quadrant Charter (+220 Cr, +60 Msl, +8% OFS Pressure)."
+				apply_system_modifier(state, sid_tb, {"id": "talbott_quadrant_charter", "name": "Talbott Quadrant Integration", "desc": "Constitutional Star Empire quadrant and naval base.", "econ_mult": 1.10, "msl_mult": 1.08})
+				return "Ratified Talbott Quadrant Charter (+220 Cr, +60 Msl, +8% OFS, permanent +10% Econ/+8% Msl)."
 			else:
 				_spend_or_grant(state, pf, emp, 340.0, 50.0)
 				SolarianCrisisType.adjust_pressure(state, -10.0)
 				SolarianCrisisType.set_talbott_status(state, "protectorate")
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
-				return "Signed Lynx Free-Port Accord (+340 Cr, +50 Spr, -10% OFS Pressure)."
+				apply_system_modifier(state, sid_tb, {"id": "lynx_free_port", "name": "Lynx Free-Port Charter", "desc": "High-volume Verge terminus trade hub.", "econ_mult": 1.12})
+				return "Signed Lynx Free-Port Accord (+340 Cr, +50 Spr, -10% OFS, permanent +12% System Econ)."
 
 	elif arc_id == "grand_alliance_summit":
 		if act == 1:
@@ -1379,13 +1458,15 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				_adjust_neutral_relations(state, pf, 10)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 7.0)
-				return "Ratified the Grand Alliance Charter (+240 Cr, +70 Msl, -12% OFS Pressure, +10 Neutral Rel)."
+				grant_empire_relic(state, {"id": "grand_alliance_standard", "name": "Grand Alliance Naval Standard", "desc": "Joint coalition fire-control, telemetry, and logistics protocol.", "combat_mult": 1.05, "research_mult": 1.05})
+				return "Ratified Grand Alliance Charter (+240 Cr, +70 Msl, -12% OFS, +5% Combat/Research Relic)."
 			else:
 				_spend_or_grant(state, pf, emp, 360.0, 60.0)
 				SolarianCrisisType.adjust_pressure(state, -8.0)
 				_adjust_neutral_relations(state, pf, 6)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
-				return "Signed Verge Commercial Entente (+360 Cr, +60 Spr, -8% OFS Pressure)."
+				grant_empire_relic(state, {"id": "verge_commercial_entente", "name": "Verge Commercial Entente", "desc": "Multi-empire merchant protection and spares exchange.", "econ_mult": 1.06, "spares_mult": 1.06})
+				return "Signed Verge Commercial Entente (+360 Cr, +60 Spr, -8% OFS, +6% Econ/Spares Relic)."
 
 	else:
 		# junction_disruption
@@ -1423,13 +1504,16 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 6.0)
 				return "Rebated stranded freighters (-120 Cr, +7% Merchants, +5% Public)."
 		else:
+			var sid_jd: String = str(ev.get("system_id", ""))
 			if cid == "publish_charts":
 				_spend_or_grant(state, pf, emp, 260.0, 60.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
-				return "Published Open Astrogation Charts (+260 Cr, +60 Spr, +7% Merchants)."
+				apply_system_modifier(state, sid_jd, {"id": "open_astrogation_charts", "name": "Charted Safe Vectors", "desc": "Mapped grav-shear corridors boosting freight transit.", "econ_mult": 1.10})
+				return "Published Open Astrogation Charts (+260 Cr, +60 Spr, permanent +10% System Econ)."
 			else:
 				_spend_or_grant(state, pf, emp, 180.0, 0.0, 60.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 8.0)
-				return "Classified Military Approach Vectors (+180 Cr, +60 Msl, +7% Admiralty)."
+				apply_system_modifier(state, sid_jd, {"id": "classified_approach_vectors", "name": "Classified Approach Vectors", "desc": "Encrypted military transit lanes around the grav-shear.", "sensor_bonus": 0.12, "msl_mult": 1.08})
+				return "Classified Military Approach Vectors (+180 Cr, +60 Msl, permanent +12% Sensors / +8% Msl)."

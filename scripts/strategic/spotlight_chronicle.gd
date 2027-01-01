@@ -228,6 +228,10 @@ static func ensure_chronicle(state) -> Dictionary:
 	ch["completed_flashpoints"] = maxi(0, int(ch.get("completed_flashpoints", 0)))
 	if typeof(ch.get("galactic_event", null)) != TYPE_DICTIONARY:
 		ch["galactic_event"] = {}
+	if typeof(ch.get("side_event", null)) != TYPE_DICTIONARY:
+		ch["side_event"] = {}
+	if typeof(ch.get("memorial_cast", null)) != TYPE_ARRAY:
+		ch["memorial_cast"] = []
 	ch["next_galactic_event_day"] = float(ch.get("next_galactic_event_day", 120.0))
 	ch["next_galactic_event_id"] = maxi(1, int(ch.get("next_galactic_event_id", 1)))
 	if typeof(ch.get("galactic_history", null)) != TYPE_ARRAY:
@@ -360,7 +364,9 @@ static func sync_cast_from_state(state) -> void:
 			rec["rank_title"] = fsl_title
 			rec["portrait_id"] = str(fsl.get("portrait_id", "%s/flag_01" % pf))
 
-	# 2. Sync Fleet Admirals & Rare COs aboard player fleets
+	# 2. Sync Fleet Admirals & Rare COs aboard player fleets (Build 416: track living IDs for memorial retirement)
+	var living_ids: Dictionary = {}
+	var kia_ids: Dictionary = {}
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt.get("faction", "")) != pf:
@@ -368,25 +374,44 @@ static func sync_cast_from_state(state) -> void:
 		var fl_adm: Dictionary = flt.get("admiral", {})
 		if not fl_adm.is_empty() and str(fl_adm.get("id", "")) != "":
 			var aid := str(fl_adm["id"])
-			var fl_lbl := str(flt.get("name", "Task Force"))
-			var f_uid := HighCommandType.ensure_fleet_flagship(state, flt)
-			for f_sh in (flt.get("ships", []) as Array):
-				if str((f_sh as Dictionary).get("uid", "")) == f_uid:
-					fl_lbl = "%s · %s" % [str((f_sh as Dictionary).get("name", "Flagship")), fl_lbl]
-					break
-			if cast.has(aid):
-				(cast[aid] as Dictionary)["ship_name"] = fl_lbl
-				(cast[aid] as Dictionary)["role"] = "ADMIRAL"
-				(cast[aid] as Dictionary)["rank_title"] = "Rear Admiral"
-			elif cast.size() < MAX_SPOTLIGHT_CAST:
-				promote_to_spotlight(state, fl_adm, "ADMIRAL", "Flag Officer Command", fl_lbl, "", true)
+			if str(fl_adm.get("casualty", "")) == "kia":
+				kia_ids[aid] = true
+			else:
+				living_ids[aid] = true
+				var fl_lbl := str(flt.get("name", "Task Force"))
+				var f_uid := HighCommandType.ensure_fleet_flagship(state, flt)
+				for f_sh in (flt.get("ships", []) as Array):
+					if str((f_sh as Dictionary).get("uid", "")) == f_uid:
+						fl_lbl = "%s · %s" % [str((f_sh as Dictionary).get("name", "Flagship")), fl_lbl]
+						break
+				if cast.has(aid):
+					(cast[aid] as Dictionary)["ship_name"] = fl_lbl
+					(cast[aid] as Dictionary)["role"] = "ADMIRAL"
+					(cast[aid] as Dictionary)["rank_title"] = "Rear Admiral"
+				elif cast.size() < MAX_SPOTLIGHT_CAST:
+					promote_to_spotlight(state, fl_adm, "ADMIRAL", "Flag Officer Command", fl_lbl, "", true)
 		var ships: Array = flt.get("ships", [])
 		for s_item in ships:
 			var ship: Dictionary = s_item
+			var sh_offs = ship.get("officers", {})
+			if typeof(sh_offs) == TYPE_DICTIONARY:
+				for ok in (sh_offs as Dictionary).keys():
+					var od = (sh_offs as Dictionary)[ok]
+					if typeof(od) == TYPE_DICTIONARY:
+						var o_id := str((od as Dictionary).get("id", ""))
+						if o_id != "":
+							if str((od as Dictionary).get("casualty", "")) == "kia":
+								kia_ids[o_id] = true
+							else:
+								living_ids[o_id] = true
 			var cap: Dictionary = ship.get("captain", {})
 			if cap.is_empty() or str(cap.get("id", "")) == "":
 				continue
 			var cid := str(cap["id"])
+			if str(cap.get("casualty", "")) == "kia":
+				kia_ids[cid] = true
+				continue
+			living_ids[cid] = true
 			if cast.has(cid):
 				(cast[cid] as Dictionary)["ship_name"] = str(ship.get("name", "Warship"))
 			elif str(cap.get("character_id", "")) != "" and cast.size() < MAX_SPOTLIGHT_CAST:
@@ -401,10 +426,85 @@ static func sync_cast_from_state(state) -> void:
 				continue
 			var po: Dictionary = p_item
 			var pid := str(po.get("id", ""))
-			if pid != "" and cast.has(pid):
-				var loc_sid := str(po.get("location_sys_id", ""))
-				var loc_name := str((state.systems.get(loc_sid, {}) as Dictionary).get("name", ""))
-				(cast[pid] as Dictionary)["ship_name"] = "BuPers Reserve @ %s" % loc_name if loc_name != "" else "BuPers Reserve"
+			if pid != "":
+				if str(po.get("casualty", "")) == "kia":
+					kia_ids[pid] = true
+				else:
+					living_ids[pid] = true
+				if cast.has(pid):
+					var loc_sid := str(po.get("location_sys_id", ""))
+					var loc_name := str((state.systems.get(loc_sid, {}) as Dictionary).get("name", ""))
+					(cast[pid] as Dictionary)["ship_name"] = "BuPers Reserve @ %s" % loc_name if loc_name != "" else "BuPers Reserve"
+
+	# 4. Build 416: Retire fallen / missing non-FSL Spotlight officers into memorial_cast to free active slots
+	var memorial: Array = ch["memorial_cast"]
+	var to_retire: Array = []
+	for oid_k in cast.keys():
+		var rec_k: Dictionary = cast[oid_k]
+		if str(rec_k.get("role", "")) == "FSL":
+			continue
+		var oid_s := str(oid_k)
+		if kia_ids.has(oid_s) or not living_ids.has(oid_s):
+			to_retire.append(oid_s)
+	for r_oid in to_retire:
+		var r_rec: Dictionary = (cast[r_oid] as Dictionary).duplicate(true)
+		r_rec["status"] = "kia" if kia_ids.has(r_oid) else "retired"
+		r_rec["ended_date"] = _date_str(state)
+		memorial.append(r_rec)
+		cast.erase(r_oid)
+	sync_nemesis_embarkations(state)
+
+
+static func sync_nemesis_embarkations(state) -> void:
+	# Build 416 (Packet 17): Physically embark active Nemeses onto their faction's strongest living fleet.
+	if state == null:
+		return
+	var ch := ensure_chronicle(state)
+	var nems: Array = ch["nemeses"]
+	for n_item in nems:
+		if typeof(n_item) != TYPE_DICTIONARY:
+			continue
+		var nem: Dictionary = n_item
+		if str(nem.get("status", "active")) != "active":
+			continue
+		var nid := str(nem.get("id", ""))
+		var nfac := str(nem.get("faction", ""))
+		if nid == "" or nfac == "" or nfac == str(state.player_faction):
+			continue
+		var already_embarked := false
+		var best_fid := ""
+		var best_ships := -1
+		for fid in state.fleets.keys():
+			var flt: Dictionary = state.fleets[fid]
+			if str(flt.get("faction", "")) != nfac:
+				continue
+			var sh_cnt: int = (flt.get("ships", []) as Array).size()
+			if sh_cnt <= 0:
+				continue
+			var adm_raw = flt.get("admiral", {})
+			var adm: Dictionary = adm_raw as Dictionary if typeof(adm_raw) == TYPE_DICTIONARY else {}
+			if str(adm.get("nemesis_id", "")) == nid:
+				already_embarked = true
+				break
+			if bool(adm.get("is_nemesis", false)):
+				continue
+			if sh_cnt > best_ships:
+				best_ships = sh_cnt
+				best_fid = str(fid)
+		if not already_embarked and best_fid != "" and state.fleets.has(best_fid):
+			var target_flt: Dictionary = state.fleets[best_fid]
+			target_flt["admiral"] = {
+				"id": nid,
+				"nemesis_id": nid,
+				"is_nemesis": true,
+				"name": str(nem.get("name", "Nemesis")),
+				"title": str(nem.get("title", "Admiral")),
+				"rank": str(nem.get("title", "Admiral")),
+				"portrait_id": str(nem.get("portrait_id", "")),
+				"faction": nfac,
+				"doctrine_label": "Nemesis Commander",
+				"grade": "ELITE",
+			}
 
 
 static func is_spotlight(state, officer_id: String) -> bool:
@@ -761,12 +861,37 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 		if not cap.is_empty() and str(cap.get("casualty", "")) == "":
 			promote_to_spotlight(state, cap, "CO", "Heroic Survival (<30%% Hull)", str(ship.get("name", "Warship")), sys_name, false)
 
-	# 2. Log battle milestone for any Spotlight CO participating
+	# 2. Log battle milestone for any Spotlight CO participating + Build 416 Ship Battle Honors
 	var first_spot_oid := ""
 	for s_item in survived_ships:
 		if typeof(s_item) != TYPE_DICTIONARY:
 			continue
 		var ship: Dictionary = s_item
+		# Build 416 (Packet 17): Track ship battles_survived & award permanent battle honors
+		var b_surv: int = int(ship.get("battles_survived", 0)) + 1
+		ship["battles_survived"] = b_surv
+		if typeof(ship.get("battle_honors", null)) != TYPE_ARRAY:
+			ship["battle_honors"] = []
+		var honors: Array = ship["battle_honors"]
+		var newly_earned := PackedStringArray()
+		if b_surv >= 3 and not honors.has("Blooded"):
+			honors.append("Blooded")
+			newly_earned.append("Blooded")
+		if b_surv >= 5 and not honors.has("Line of Battle Veteran"):
+			honors.append("Line of Battle Veteran")
+			newly_earned.append("Line of Battle Veteran")
+		if b_surv >= 8 and not honors.has("Immortal Warship"):
+			honors.append("Immortal Warship")
+			newly_earned.append("Immortal Warship")
+		if won and h_lost_n >= 3 and not honors.has("Capital Slayer"):
+			honors.append("Capital Slayer")
+			newly_earned.append("Capital Slayer")
+		if won and float(ship.get("hull_pct", 100.0)) < 30.0 and not honors.has("Wallbreaker"):
+			honors.append("Wallbreaker")
+			newly_earned.append("Wallbreaker")
+		if not newly_earned.is_empty():
+			state.add_log("BATTLE HONOR: %s earned [%s] at %s (%d battles survived)." % [
+				str(ship.get("name", "Warship")), ", ".join(newly_earned), sys_name, b_surv], "battle")
 		var cap: Dictionary = ship.get("captain", {})
 		var cid := str(cap.get("id", ""))
 		if cid != "" and cast.has(cid):
@@ -816,13 +941,26 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 				})
 				add_timeline_entry(state, am_oid, "Awarded %s (%s) at %s: %s." % [am_name, am_short, sys_name, am_reason])
 
-	# 3. Update matching Enemy / Pirate Nemesis dossier
+	# 3. Update matching Enemy / Pirate Nemesis dossier (Build 416: physical embarkation match & KIA/POW/WIA fate)
+	var target_nem_id: String = str(battle_meta.get("hostile_nemesis_id", ""))
+	var nem_wiped: bool = bool(battle_meta.get("nemesis_fleet_wiped", false))
+	var nem_captured: bool = bool(battle_meta.get("nemesis_captured", false))
+	var matched_nem: Dictionary = {}
 	for n_item in nems:
-		var nem: Dictionary = n_item
-		if str(nem.get("status", "active")) != "active":
+		var nem_c: Dictionary = n_item
+		if str(nem_c.get("status", "active")) != "active":
 			continue
-		if str(nem.get("faction", "")) != hostile_faction:
-			continue
+		if target_nem_id != "" and str(nem_c.get("id", "")) == target_nem_id:
+			matched_nem = nem_c
+			break
+	if matched_nem.is_empty() and target_nem_id == "":
+		for n_item in nems:
+			var nem_c: Dictionary = n_item
+			if str(nem_c.get("status", "active")) == "active" and str(nem_c.get("faction", "")) == hostile_faction:
+				matched_nem = nem_c
+				break
+	if not matched_nem.is_empty():
+		var nem: Dictionary = matched_nem
 		nem["encounters"] = int(nem.get("encounters", 0)) + 1
 		nem["last_seen_sys"] = sys_name
 		nem["last_seen_date"] = _date_str(state)
@@ -846,15 +984,46 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 				ties.append({"kind": "mentor_nemesis", "target_id": str(nem["id"]), "label": "Nemesis: %s" % str(nem["name"])})
 				srec["ties"] = ties
 			add_timeline_entry(state, first_spot_oid, "Clashed with %s at %s (%s)." % [str(nem["name"]), sys_name, "Besting them" if won else "Vowing rematch"])
-		state.add_log("Nemesis Sighted: %s %s engaged our forces at %s (%s)." % [
-			str(nem["title"]), str(nem["name"]), sys_name, "forced to retreat" if won else "claimed tactical victory"], "intel")
-		break
+		if won and (nem_wiped or nem_captured):
+			var fate_roll: float = state.rng.randf()
+			if nem_captured or fate_roll < 0.25:
+				nem["status"] = "captured"
+				state.add_log("NEMESIS CAPTURED: %s %s was taken prisoner of war after the battle of %s!" % [
+					str(nem["title"]), str(nem["name"]), sys_name], "battle")
+				state.record_naval_history("chronicle", "Nemesis Captured: %s" % str(nem["name"]),
+					"%s %s (%s) was captured as a POW at %s." % [str(nem["title"]), str(nem["name"]), str(nem.get("faction", "")).to_upper(), sys_name],
+					{"nemesis_id": str(nem["id"])})
+				(ch["memorial_cast"] as Array).append({
+					"id": str(nem["id"]), "name": str(nem["name"]), "rank_title": str(nem["title"]),
+					"role": "NEMESIS", "faction": str(nem.get("faction", "")), "status": "captured",
+					"ended_date": _date_str(state), "ship_name": "POW (%s)" % sys_name,
+				})
+			elif fate_roll < 0.70:
+				nem["status"] = "kia"
+				state.add_log("NEMESIS KILLED IN ACTION: %s %s went down with their flagship at %s!" % [
+					str(nem["title"]), str(nem["name"]), sys_name], "battle")
+				state.record_naval_history("chronicle", "Nemesis Fallen: %s" % str(nem["name"]),
+					"%s %s (%s) was killed in action at %s." % [str(nem["title"]), str(nem["name"]), str(nem.get("faction", "")).to_upper(), sys_name],
+					{"nemesis_id": str(nem["id"])})
+				(ch["memorial_cast"] as Array).append({
+					"id": str(nem["id"]), "name": str(nem["name"]), "rank_title": str(nem["title"]),
+					"role": "NEMESIS", "faction": str(nem.get("faction", "")), "status": "kia",
+					"ended_date": _date_str(state), "ship_name": "KIA (%s)" % sys_name,
+				})
+			else:
+				state.add_log("NEMESIS ESCAPED (WIA): %s %s escaped the destruction of their flagship in an emergency pinnace at %s — vows vengeance!" % [
+					str(nem["title"]), str(nem["name"]), sys_name], "intel")
+				sync_nemesis_embarkations(state)
+		else:
+			state.add_log("Nemesis Sighted: %s %s engaged our forces at %s (%s)." % [
+				str(nem["title"]), str(nem["name"]), sys_name, "forced to retreat" if won else "claimed tactical victory"], "intel")
 
 
 static func step_days(state, dt_days: float) -> void:
 	if state == null or dt_days <= 0.0:
 		return
 	var ch := ensure_chronicle(state)
+	sync_nemesis_embarkations(state)
 	var inqs: Array = ch["inquiries"]
 	# Tick active WAC Political Inquiry window
 	if not inqs.is_empty():
@@ -909,7 +1078,7 @@ static func _maybe_spawn_inquiry(state, ch: Dictionary) -> void:
 	var p_name := _bloc_display_name(state, patron_bloc)
 	var r_name := _bloc_display_name(state, rival_bloc)
 
-	var roll: int = int(state.rng.randi_range(0, 2))
+	var roll: int = int(state.rng.randi_range(0, 6))
 	var title := ""
 	var want_txt := ""
 	var obs_txt := ""
@@ -921,10 +1090,26 @@ static func _maybe_spawn_inquiry(state, ch: Dictionary) -> void:
 		title = "Doctrine Dispute: %s" % str(rec.get("name", "Officer"))
 		want_txt = "%s is lobbying to adopt %s's unorthodox tactical playbook across the fleet." % [p_name, oname]
 		obs_txt = "%s warns the shift undermines established fleet doctrine and budget priorities." % r_name
-	else:
+	elif roll == 2:
 		title = "Patronage Petition: %s" % str(rec.get("name", "Officer"))
 		want_txt = "%s backs %s for priority refit and station honours following recent operations." % [p_name, oname]
 		obs_txt = "%s accuses the Admiralty of political favoritism and threatens a floor inquiry." % r_name
+	elif roll == 3:
+		title = "Prize Money Audit: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s champions expedited prize-court payouts for %s and their surviving crews." % [p_name, oname]
+		obs_txt = "%s demands a treasury audit of salvage valuations and prize-share disbursements." % r_name
+	elif roll == 4:
+		title = "Press Leak Investigation: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s defends %s's candid briefing to war correspondents as vital for public morale." % [p_name, oname]
+		obs_txt = "%s alleges an operational-security breach and calls for immediate censorship hearings." % r_name
+	elif roll == 5:
+		title = "Logistics Requisition Dispute: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s backs %s's emergency requisition of fleet pod-stock and yard drydock priority." % [p_name, oname]
+		obs_txt = "%s protests that bypassing BuShips allocation queues starves other home squadrons." % r_name
+	else:
+		title = "Hero's Promotion Fast-Track: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s pushes a brevet promotion and senior command posting for %s ahead of the seniority list." % [p_name, oname]
+		obs_txt = "%s insists skipping senior officers on the BuPers list will fracture wardroom cohesion." % r_name
 
 	var iid := int(ch.get("next_inquiry_id", 1))
 	ch["next_inquiry_id"] = iid + 1

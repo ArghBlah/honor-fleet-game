@@ -11,6 +11,8 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const FactionVoiceType = preload("res://scripts/strategic/faction_voice.gd")
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 
 const FIRST_FLASHPOINT_DAY := 55.0
 const COOLDOWN_MIN_DAYS := 170.0
@@ -93,6 +95,82 @@ const SCENARIOS := [
 		"brief": "An ONI deep-cover asset is trapped aboard a crippled courier packet near the frontier dust belt. Slip past the picket, engage their interceptors, and extract the intelligence team.",
 		"stakes_win": "+150 Cr · +25 Spares · +3.5% Admiralty · Officer Renown",
 		"stakes_fail": "Capture — Officer captured in frontier ambush (live ONI Ransom / Rescue Op)",
+	},
+]
+
+# Build 416 (Packet 17): 4 Wartime Flashpoint scenarios targeting active major-power war enemies.
+const WARTIME_SCENARIOS := [
+	{
+		"kind": "wartime_commerce_raid",
+		"title": "Wartime Commerce Raid",
+		"short_title": "Commerce Raid",
+		"friendly_label": "Detached Raiding Division",
+		"hostile_label": "{enemy} Escort Screen",
+		"friendly_classes": ["courageous", "falcon"],
+		"hostile_classes": ["falcon", "basic_lac"],
+		"auto_odds": 65,
+		"reward_cr": 210,
+		"reward_spares": 40,
+		"reward_approval": 4.0,
+		"reward_bloc": "admiralty",
+		"failure_hook": "scar",
+		"brief": "ONI hyper-footprints place a lightly escorted {enemy} ordnance convoy crossing the frontier near this system. Strike the escort screen, scatter the freighters, and disrupt enemy war logistics.",
+		"stakes_win": "+210 Cr · +40 Spares · +4% Admiralty · Officer Renown",
+		"stakes_fail": "Scar — Heavy counter-fire on the bridge; officer survives battle-scarred ([SCARRED])",
+	},
+	{
+		"kind": "wartime_blockade_runner",
+		"title": "Blockade Runner Intercept",
+		"short_title": "Blockade Runner",
+		"friendly_label": "Close Blockade Picket",
+		"hostile_label": "{enemy} Fast Dispatch Squadron",
+		"friendly_classes": ["falcon", "pegasus"],
+		"hostile_classes": ["pegasus", "falcon"],
+		"auto_odds": 66,
+		"reward_cr": 190,
+		"reward_spares": 30,
+		"reward_approval": 3.5,
+		"reward_bloc": "merchants",
+		"failure_hook": "scandal",
+		"brief": "A high-acceleration {enemy} dispatch squadron is attempting to run our cordon with encrypted fleet codes and critical missile components. Cut them off before they reach the hyper-limit.",
+		"stakes_win": "+190 Cr · +30 Spares · +3.5% Commerce · Officer Renown",
+		"stakes_fail": "Scandal — Enemy couriers pierce the cordon (-6% Commerce, Political Fallout)",
+	},
+	{
+		"kind": "wartime_picket_ambush",
+		"title": "Forward Picket Ambush",
+		"short_title": "Picket Ambush",
+		"friendly_label": "Reconnaissance-in-Force Cell",
+		"hostile_label": "{enemy} Forward Sensor Picket",
+		"friendly_classes": ["courageous", "basic_lac"],
+		"hostile_classes": ["courageous", "basic_lac"],
+		"auto_odds": 63,
+		"reward_cr": 200,
+		"reward_spares": 35,
+		"reward_approval": 4.0,
+		"reward_bloc": "admiralty",
+		"failure_hook": "scar",
+		"brief": "Forward {enemy} picket cruisers have established an observation screen along our approach vector. Roll in under stealth, blind their telemetry array, and shatter the screen.",
+		"stakes_win": "+200 Cr · +35 Spares · +4% Admiralty · Officer Renown",
+		"stakes_fail": "Scar — Ambush sprung into counter-salvo; officer survives battle-scarred ([SCARRED])",
+	},
+	{
+		"kind": "wartime_rescue_convoy",
+		"title": "Merchant Convoy Rescue",
+		"short_title": "Convoy Rescue",
+		"friendly_label": "Emergency Escort Detachment",
+		"hostile_label": "{enemy} Commerce Raiders",
+		"friendly_classes": ["courageous", "falcon"],
+		"hostile_classes": ["falcon", "gryf"],
+		"auto_odds": 67,
+		"reward_cr": 185,
+		"reward_spares": 35,
+		"reward_approval": 4.5,
+		"reward_bloc": "public",
+		"failure_hook": "scandal",
+		"brief": "Civilian freighters flying our colors are under fire from {enemy} commerce raiders just inside the hyper-limit. Interpose your detachment and drive the raiders off the shipping lane.",
+		"stakes_win": "+185 Cr · +35 Spares · +4.5% Public · Officer Renown",
+		"stakes_fail": "Scandal — Freighters lost to enemy raiders (-6% Public, Political Fallout)",
 	},
 ]
 
@@ -245,8 +323,25 @@ static func _pick_starring_officer(state, ch: Dictionary) -> Dictionary:
 
 
 static func _spawn_flashpoint(state, ch: Dictionary) -> void:
-	var s_idx: int = int(state.rng.randi_range(0, SCENARIOS.size() - 1))
-	var sc: Dictionary = SCENARIOS[s_idx]
+	var pf: String = str(state.player_faction)
+	var war_enemies: Array = []
+	for other_v in state.PLAYABLE_FACTIONS:
+		var os: String = str(other_v)
+		if os != pf and DiplomacySystemType.get_treaty(state, pf, os) == "war":
+			war_enemies.append(os)
+	var sc: Dictionary = {}
+	var hostile_fac: String = "pirates"
+	var enemy_short: String = "Corsair"
+	if not war_enemies.is_empty() and state.rng.randf() < 0.50:
+		var w_idx: int = int(state.rng.randi_range(0, WARTIME_SCENARIOS.size() - 1))
+		sc = WARTIME_SCENARIOS[w_idx]
+		hostile_fac = str(war_enemies[state.rng.randi_range(0, war_enemies.size() - 1)])
+		var hdef: Dictionary = state.FACTION_DEFS.get(hostile_fac, {})
+		enemy_short = str(hdef.get("short", hostile_fac.capitalize()))
+	else:
+		var s_idx: int = int(state.rng.randi_range(0, SCENARIOS.size() - 1))
+		sc = SCENARIOS[s_idx]
+		hostile_fac = str(sc.get("hostile_faction", "pirates"))
 	var sys_id: String = _pick_target_system(state, str(sc["kind"]))
 	if sys_id == "":
 		ch["next_flashpoint_day"] = float(state.day_float) + 60.0
@@ -258,10 +353,17 @@ static func _spawn_flashpoint(state, ch: Dictionary) -> void:
 	ch["next_flashpoint_id"] = fid + 1
 	ch["next_flashpoint_day"] = float(state.day_float) + float(state.rng.randf_range(COOLDOWN_MIN_DAYS, COOLDOWN_MAX_DAYS))
 
+	var title_s: String = FactionVoiceType.localize_prose(str(sc["title"]).replace("{enemy}", enemy_short), pf)
+	var friendly_lbl_s: String = FactionVoiceType.localize_prose(str(sc["friendly_label"]), pf)
+	var hostile_lbl_s: String = str(sc["hostile_label"]).replace("{enemy}", enemy_short)
+	var brief_s: String = FactionVoiceType.localize_prose(str(sc["brief"]).replace("{enemy}", enemy_short), pf)
+	var stakes_win_s: String = FactionVoiceType.localize_prose(str(sc["stakes_win"]), pf)
+	var stakes_fail_s: String = FactionVoiceType.localize_prose(str(sc["stakes_fail"]), pf)
+
 	var fp: Dictionary = {
 		"id": "fp_%d" % fid,
 		"kind": str(sc["kind"]),
-		"title": str(sc["title"]),
+		"title": title_s,
 		"short_title": str(sc["short_title"]),
 		"system_id": sys_id,
 		"system_name": sys_name,
@@ -271,20 +373,20 @@ static func _spawn_flashpoint(state, ch: Dictionary) -> void:
 		"officer_ship": str(off.get("ship_name", "Detachment")),
 		"officer_is_spotlight": bool(off.get("is_spotlight", false)),
 		"officer_raw": (off.get("raw_officer", {}) as Dictionary).duplicate(true),
-		"friendly_label": str(sc["friendly_label"]),
-		"hostile_label": str(sc["hostile_label"]),
+		"friendly_label": friendly_lbl_s,
+		"hostile_label": hostile_lbl_s,
 		"friendly_classes": (sc["friendly_classes"] as Array).duplicate(),
 		"hostile_classes": (sc["hostile_classes"] as Array).duplicate(),
-		"hostile_faction": str(sc["hostile_faction"]),
+		"hostile_faction": hostile_fac,
 		"auto_odds": int(sc["auto_odds"]),
 		"reward_cr": int(sc["reward_cr"]),
 		"reward_spares": int(sc["reward_spares"]),
 		"reward_approval": float(sc["reward_approval"]),
 		"reward_bloc": str(sc["reward_bloc"]),
 		"failure_hook": str(sc["failure_hook"]),
-		"brief": str(sc["brief"]),
-		"stakes_win": str(sc["stakes_win"]),
-		"stakes_fail": str(sc["stakes_fail"]),
+		"brief": brief_s,
+		"stakes_win": stakes_win_s,
+		"stakes_fail": stakes_fail_s,
 		"days_left": RESPONSE_WINDOW_DAYS,
 	}
 	ch["flashpoint"] = fp
