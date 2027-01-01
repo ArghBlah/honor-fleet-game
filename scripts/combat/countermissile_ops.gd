@@ -8,11 +8,13 @@ const CmPlannerType = preload("res://scripts/combat/cm_planner.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const ParallelSimKernelsType = preload("res://scripts/combat/parallel_sim_kernels.gd")
 
 const CM_POSTURES := DefenseResolverType.CM_POSTURES
 const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
 
 var g: Control
+var _parallel_kernels: ParallelSimKernelsType = ParallelSimKernelsType.new()
 var _cm_popup: PopupPanel
 var _cm_inline_box: VBoxContainer = null
 var _cm_hdr_lbl: Label = null
@@ -932,16 +934,34 @@ func _step_cms(dt: float) -> void:
 	var active_rows: Array = g.active_rows
 	var cm_intercept: float = float(g.CM_INTERCEPT)
 	var cm_speed: float = float(g.CM_SPEED)
+	# Build 409: Batch CM kinematics & intercept checks via WorkerThreadPool, then resolve hits deterministically on main thread.
+	var live_cms: Array = []
+	var live_salvos: Array = []
 	for i in range(cms_arr.size()):
-		var cm: Dictionary = cms_arr[i]
-		if not cm["alive"]:
+		var cm_p: Dictionary = cms_arr[i]
+		if not bool(cm_p["alive"]):
 			continue
-		var salvo: Dictionary = _find_salvo(int(cm["salvo_id"]))
-		if salvo.is_empty():
+		var salvo_p: Dictionary = _find_salvo(int(cm_p["salvo_id"]))
+		if salvo_p.is_empty():
+			_archive_cm_trail(cm_p)
+			continue
+		live_cms.append(cm_p)
+		live_salvos.append(salvo_p)
+	var live_n: int = live_cms.size()
+	if live_n > 0:
+		_parallel_kernels.prepare_cms(live_n, dt, cm_speed, cm_intercept)
+		for ci in range(live_n):
+			var cm_i: Dictionary = live_cms[ci]
+			var sv_i: Dictionary = live_salvos[ci]
+			_parallel_kernels.set_cm_input(ci, Vector2(cm_i["pos"]), Vector2(cm_i.get("vel", Vector2.ZERO)), Vector2(sv_i["pos"]))
+		_parallel_kernels.run_cms(live_n)
+	for ci in range(live_n):
+		var cm: Dictionary = live_cms[ci]
+		var salvo: Dictionary = live_salvos[ci]
+		if bool(salvo.get("dead", false)):
 			_archive_cm_trail(cm)
 			continue
-		var dist: float = Vector2(cm["pos"]).distance_to(Vector2(salvo["pos"]))
-		if dist <= cm_intercept:
+		if int(_parallel_kernels.c_out_intercept[ci]) != 0:
 			_archive_cm_trail(cm)
 			# Build 70: the array may lose lock on the way in (poor crew, fouled sensors), and only
 			# part of it reaches the salvo.
@@ -984,10 +1004,8 @@ func _step_cms(dt: float) -> void:
 				g._log("[color=#80ff99]Salvo #%d intercepted before impact (%d launched: CM -%d%s => 0 hits, 100%% intercepted).[/color]" % [
 					int(salvo["id"]), n_init, cm_tot, (" · Screen PD -%d" % scr_tot) if scr_tot > 0 else ""])
 			continue
-		var cm_delta: Vector2 = Vector2(salvo["pos"]) - Vector2(cm["pos"])
-		var cm_dir: Vector2 = cm_delta.normalized() if cm_delta.length_squared() > 1e-6 else (Vector2(cm["vel"]).normalized() if Vector2(cm["vel"]).length_squared() > 1e-6 else Vector2.RIGHT)
-		cm["vel"] = cm_dir * cm_speed
-		cm["pos"] = Vector2(cm["pos"]) + Vector2(cm["vel"]) * dt
+		cm["vel"] = _parallel_kernels.c_out_vel[ci]
+		cm["pos"] = _parallel_kernels.c_out_pos[ci]
 		var t_acc: float = float(cm.get("trail_accum", 0.0)) + dt
 		if t_acc >= 0.14:
 			t_acc = 0.0

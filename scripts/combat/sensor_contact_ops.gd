@@ -8,6 +8,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
+const ParallelSimKernelsType = preload("res://scripts/combat/parallel_sim_kernels.gd")
 
 const CONTACT_PULSE_GAP_S := 6.0
 const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
@@ -20,6 +21,7 @@ const SCOUT_STEALTH_PENETRATION := 1.15
 var g: Control
 var _sight_cache_t: float = -999.0
 var _sight_cache: Dictionary = {}
+var _parallel_kernels: ParallelSimKernelsType = ParallelSimKernelsType.new()
 
 
 func _init(host: Control) -> void:
@@ -738,28 +740,46 @@ func _update_contacts(dt: float) -> void:
 	var s_range: float = float(g.SENSOR_RANGE)
 	var bm_range: float = float(g.PASSIVE_BALLISTIC_MISSILE_RANGE)
 	var auto_cm_r: float = float(g.AUTO_CM_RANGE)
+	# Build 409: Batch salvo detection into WorkerThreadPool across contiguous PackedVector2Arrays.
+	var f_obs_pos := PackedVector2Array()
+	f_obs_pos.resize(friendly_eyes.size())
+	for fi in range(friendly_eyes.size()):
+		f_obs_pos[fi] = Vector2((friendly_eyes[fi] as Dictionary)["pos"])
+	var h_obs_pos := PackedVector2Array()
+	h_obs_pos.resize(hostile_eyes.size())
+	for hi in range(hostile_eyes.size()):
+		h_obs_pos[hi] = Vector2((hostile_eyes[hi] as Dictionary)["pos"])
+	var live_salvos: Array = []
+	var live_cids := PackedStringArray()
+	var live_is_f := PackedByteArray()
+	var live_pos := PackedVector2Array()
+	var live_r_sq := PackedFloat32Array()
 	for m_item in (g.missiles as Array):
-		var missile: Dictionary = m_item
-		if bool(missile["dead"]):
+		var missile_p: Dictionary = m_item
+		if bool(missile_p["dead"]):
 			continue
-		var cid: String = "salvo-%d" % int(missile["id"])
-		active_salvo_ids[cid] = true
-		var side_m: String = "friendly" if bool(g._is_hostile_salvo(missile)) else "hostile"
-		var base_det: float = s_range if bool(missile.get("powered", true)) else bm_range
-		var detection_range: float = base_det * MissileTypesType.detect_mult(str(missile.get("missile_type", "standard")))
-		var detected: bool = false
-		var m_pos_v: Vector2 = Vector2(missile["pos"])
-		var obs_grid: SpatialGrid = g.spatial_grid_friendly if side_m == "friendly" else g.spatial_grid_hostile
-		if obs_grid != null and obs_grid.size() > 0:
-			detected = not obs_grid.nearest(m_pos_v, detection_range).is_empty()
-		else:
-			var observers: Array = friendly_eyes if side_m == "friendly" else hostile_eyes
-			var det_r_sq: float = detection_range * detection_range
-			for obs_i in observers:
-				var observer: Dictionary = obs_i
-				if m_pos_v.distance_squared_to(Vector2(observer["pos"])) <= det_r_sq:
-					detected = true
-					break
+		var cid_p: String = "salvo-%d" % int(missile_p["id"])
+		active_salvo_ids[cid_p] = true
+		var watcher_f: bool = bool(g._is_hostile_salvo(missile_p))
+		var base_det: float = s_range if bool(missile_p.get("powered", true)) else bm_range
+		var det_r: float = base_det * MissileTypesType.detect_mult(str(missile_p.get("missile_type", "standard")))
+		live_salvos.append(missile_p)
+		live_cids.append(cid_p)
+		live_is_f.append(1 if watcher_f else 0)
+		live_pos.append(Vector2(missile_p["pos"]))
+		live_r_sq.append(det_r * det_r)
+	var live_n: int = live_salvos.size()
+	if live_n > 0:
+		_parallel_kernels.prepare_salvo_detection(f_obs_pos, h_obs_pos, live_n)
+		for li in range(live_n):
+			_parallel_kernels.set_salvo_detection_input(li, live_pos[li], live_r_sq[li], int(live_is_f[li]) == 1)
+		_parallel_kernels.run_salvo_detection(live_n)
+	for li in range(live_n):
+		var missile: Dictionary = live_salvos[li]
+		var cid: String = live_cids[li]
+		var side_m: String = "friendly" if int(live_is_f[li]) == 1 else "hostile"
+		var m_pos_v: Vector2 = live_pos[li]
+		var detected: bool = int(_parallel_kernels.d_out_detected[li]) != 0
 		if not detected and gt <= float(missile.get("ping_reveal_until_%s" % side_m, -1.0)):
 			detected = true
 		g.contact_manager.update_contact(side_m, cid, detected, m_pos_v, Vector2(missile["vel"]), gt, dt, bool(missile.get("powered", true)))

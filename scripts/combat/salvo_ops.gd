@@ -12,8 +12,10 @@ const FireControlLinksType = preload("res://scripts/combat/fire_control_links.gd
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const SpatialGridType = preload("res://scripts/combat/spatial_grid.gd")
+const ParallelSimKernelsType = preload("res://scripts/combat/parallel_sim_kernels.gd")
 
 var g: Control
+var _parallel_kernels: ParallelSimKernelsType = ParallelSimKernelsType.new()
 var _tick_retarget_active: bool = false
 var _tick_retarget_logs: Dictionary = {}
 var _tick_lost_logs: Dictionary = {}
@@ -276,6 +278,9 @@ func _step_missiles(dt: float) -> void:
 	_tick_lost_logs.clear()
 	_tick_enemies_by_side.clear()
 	var keep: Array = []
+	var step_salvos: Array = []
+	var step_targets: Array = []
+	var step_prev_pos := PackedVector2Array()
 	for m in g.missiles:
 		if bool(m["dead"]):
 			_archive_fading_trail(m)
@@ -383,9 +388,38 @@ func _step_missiles(dt: float) -> void:
 						continue
 					keep.append(m)
 				continue
-		var step_result: Dictionary = MissileControllerType.step_salvo(
-			m, Vector2(target["pos"]), Vector2(target["vel"]), g.game_time, dt, g.MISSILE_SPEED, g.start_range)
-		if bool(step_result["activated"]):
+		step_salvos.append(m)
+		step_targets.append(target)
+		step_prev_pos.append(prev_pos)
+	# Build 409: Run salvo kinematics in parallel across WorkerThreadPool when 16+ salvos are active,
+	# eliminating per-salvo Dictionary allocations and distributing homing math across CPU cores.
+	var n_step: int = step_salvos.size()
+	if n_step > 0:
+		_parallel_kernels.prepare_salvos(n_step, float(g.game_time), dt, float(g.MISSILE_SPEED))
+		for si in range(n_step):
+			var sm: Dictionary = step_salvos[si]
+			var st: Dictionary = step_targets[si]
+			_parallel_kernels.set_salvo_input(
+				si, Vector2(sm["pos"]), Vector2(sm.get("vel", Vector2.ZERO)),
+				Vector2(sm.get("drift_velocity", Vector2.ZERO)), Vector2(st["pos"]), Vector2(st.get("vel", Vector2.ZERO)),
+				float(sm.get("activation_time", g.game_time)), float(sm.get("powered_seconds_remaining", 0.0)),
+				bool(sm.get("powered", true)), bool(sm.get("drive_exhausted", false)))
+		_parallel_kernels.run_salvos(n_step)
+	for si in range(n_step):
+		var m: Dictionary = step_salvos[si]
+		var target: Dictionary = step_targets[si]
+		var prev_pos: Vector2 = step_prev_pos[si]
+		var out_f: int = int(_parallel_kernels.s_out_flags[si])
+		var step_dist: float = float(_parallel_kernels.s_out_dist[si])
+		m["pos"] = _parallel_kernels.s_out_pos[si]
+		m["vel"] = _parallel_kernels.s_out_vel[si]
+		m["powered_seconds_remaining"] = float(_parallel_kernels.s_out_pwr_rem[si])
+		m["powered"] = (out_f & 1) != 0
+		m["drive_exhausted"] = (out_f & 2) != 0
+		var activated_now: bool = (out_f & 4) != 0
+		var exhausted_now: bool = (out_f & 8) != 0
+		var impact_now: bool = (out_f & 16) != 0
+		if activated_now:
 			if bool(m.get("retarget_mql", false)):
 				# An off-bore salvo lying in wait sets up its attack now, preserving launch-time type/scenario/retarget MQL mods.
 				var src: Dictionary = m["shooter"]
@@ -398,28 +432,26 @@ func _step_missiles(dt: float) -> void:
 				m["launch_r"] = r_now
 			g._record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": g.game_time})
 			g._log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), g.game_time, float(m["activation_time"]), g._shown_name(target)])
-		if bool(step_result["exhausted"]):
+		if exhausted_now:
 			m["exhausted_at"] = g.game_time
-			var dist: float = float(step_result["dist"])
-			g._record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
-			g._log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically on its course.[/color]" % [int(m["id"]), dist, g._shown_name(target)])
+			g._record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": step_dist})
+			g._log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically on its course.[/color]" % [int(m["id"]), step_dist, g._shown_name(target)])
 		# Build 99 (Option B): EW / Jammer salvos detonate their EM interference warhead 14 hexes from target.
-		if str(m.get("missile_type", "standard")) == "ew" and bool(m.get("powered", true)) and not g._is_blind_point(target) and float(step_result["dist"]) <= MissileTypesType.EW_BURST_RANGE:
+		if str(m.get("missile_type", "standard")) == "ew" and bool(m.get("powered", true)) and not g._is_blind_point(target) and step_dist <= MissileTypesType.EW_BURST_RANGE:
 			_archive_fading_trail(m)
 			_detonate_ew_salvo(m)
 			continue
 		# Build 296: crisp submarine/CIC warning chime once per detected hostile salvo closing inside 28 hexes of a friendly ship.
-		if not bool(m.get("danger_alerted", false)) and g._is_hostile_salvo(m) and not g._is_blind_point(target) and not g._is_hostile(target) and bool(target.get("alive", false)) and float(step_result["dist"]) <= 28.0 and g._detected(m):
+		if not bool(m.get("danger_alerted", false)) and g._is_hostile_salvo(m) and not g._is_blind_point(target) and not g._is_hostile(target) and bool(target.get("alive", false)) and step_dist <= 28.0 and g._detected(m):
 			m["danger_alerted"] = true
 			if g.tactical_audio != null:
 				g.tactical_audio.play("incoming_alarm", Vector2(m["pos"]), 0.95)
-		var outcome: String = str(step_result["outcome"])
-		if outcome == "impact" and g._is_blind_point(target):
+		if impact_now and g._is_blind_point(target):
 			# A coasting blind salvo drifted through its aim point: there is nothing there to hit.
 			g._blind_lost(m)
 			keep.append(m)
 			continue
-		if outcome == "impact":
+		if impact_now:
 			_archive_fading_trail(m)
 			_resolve_salvo(m)
 			continue
@@ -445,9 +477,6 @@ func _step_missiles(dt: float) -> void:
 			if g.withdraw_ops.edge_margin(m_pos_ex) < 0.0 or ex_age >= 6.0 or (diverging and ex_age >= 1.5):
 				_archive_fading_trail(m)
 				continue
-		if outcome == "drop":
-			_archive_fading_trail(m)
-			continue
 		# Build 91: unthreatened allied ships fire point defense at enemy salvos passing within reach.
 		if not bool(m.get("probe", false)) and not bool(m.get("lost", false)) and not g._is_blind_point(target):
 			_screen_passing_salvo(m)
