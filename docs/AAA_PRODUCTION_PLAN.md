@@ -310,8 +310,8 @@
 
 ---
 
-### [ ] Packet 13 — Asymmetric Ship Tricks & Non-Annihilation Wins
-- **Target Build:** `Build 406` · **Owner:** `[Gemini]` · **Effort:** `M`
+### [x] Done (Build 412) — Packet 13 — Asymmetric Ship Tricks & Non-Annihilation Wins
+- **Target Build:** `Build 406` (Shipped: `Build 412`) · **Owner:** `[Gemini]` · **Effort:** `M`
 - **Goal:** Reward clever multi-axis setups, screening geometry, indirect spotting, subsystem sniping, deception, and surgical raid victories.
 - **Exact Tasks & Files/Line Anchors:**
   1. **Two-Axis Pod Crossfires & Proximity Cold Pods (`scripts/combat/pod_ops.gd`, `scripts/combat/salvo_ops.gd`):**

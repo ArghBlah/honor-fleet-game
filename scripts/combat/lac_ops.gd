@@ -14,21 +14,24 @@ const RECOVERY_RANGE_HEX := 6.0
 const AI_LAUNCH_RANGE_HEX := 135.0
 const DEFAULT_WING := ["shrike_lac", "shrike_lac", "ferret_lac", "ferret_lac", "katana_lac", "katana_lac"]
 
-const WING_DOCTRINES: Array[String] = ["cap_screen", "alpha_strike", "standoff_recon"]
+const WING_DOCTRINES: Array[String] = ["cap_screen", "alpha_strike", "standoff_recon", "hunter_killer"]
 const DOCTRINE_LABELS := {
 	"cap_screen": "CAP Screen",
 	"alpha_strike": "Alpha Strike",
 	"standoff_recon": "Standoff Recon",
+	"hunter_killer": "Hunter-Killer",
 }
 const DOCTRINE_SHORT := {
 	"cap_screen": "CAP",
 	"alpha_strike": "STK",
 	"standoff_recon": "RCN",
+	"hunter_killer": "HK",
 }
 const DOCTRINE_COLORS := {
 	"cap_screen": Color(0.28, 0.94, 0.68, 0.92),
 	"alpha_strike": Color(1.0, 0.56, 0.32, 0.95),
 	"standoff_recon": Color(0.42, 0.86, 1.0, 0.92),
+	"hunter_killer": Color(1.0, 0.82, 0.28, 0.95),
 }
 const RTB_COLOR := Color(1.0, 0.80, 0.28, 0.92)
 
@@ -690,6 +693,10 @@ func _step_wing_formations(dt: float) -> void:
 					if DefenseResolverType.ew_mode(sq) == "passive":
 						sq["ew_mode"] = "jamming"
 
+			# Build 412 (Packet 13): 4th LAC doctrine Hunter-Killer — hunts enemy cold pods, recon probes, satellites & stragglers.
+			if sq_doc == "hunter_killer" and _step_hunter_killer_squadron(sq, cside):
+				continue
+
 			var st := _wing_station_world(carrier, sq, i, wing.size(), sq_doc, carrier_threat_dir, has_carrier_alpha, carrier_alpha_tgt)
 			_steer_squadron_to(sq, Vector2(st["pos"]), Vector2(st["vel"]), float(st["face"]))
 
@@ -711,6 +718,63 @@ func _step_wing_formations(dt: float) -> void:
 			_steer_squadron_to(sq, apos, Vector2(alt_c.get("vel", Vector2.ZERO)), (apos - Vector2(sq.get("pos", Vector2.ZERO))).angle())
 			if apos.distance_to(Vector2(sq.get("pos", Vector2.ZERO))) <= RECOVERY_RANGE_HEX:
 				recover_squadrons(alt_c, 1, true)
+
+
+func _step_hunter_killer_squadron(sq: Dictionary, cside: String) -> bool:
+	var sq_pos: Vector2 = Vector2(sq.get("pos", Vector2.ZERO))
+	var best_pos := Vector2.ZERO
+	var best_d: float = 120.0
+	var best_kind := ""
+	var best_ref: Dictionary = {}
+	# 1. Hunt enemy drifting/cold missile pods.
+	if g.pod_ops != null:
+		for p_raw in g.pod_ops.active_pods:
+			var pod: Dictionary = p_raw
+			if bool(pod.get("dead", false)) or str(pod.get("side", "")) == cside:
+				continue
+			var d: float = sq_pos.distance_to(Vector2(pod["pos"]))
+			if d < best_d:
+				best_d = d
+				best_pos = Vector2(pod["pos"])
+				best_kind = "pod"
+				best_ref = pod
+	# 2. Hunt enemy recon probes.
+	for m_raw in g.missiles:
+		var mp: Dictionary = m_raw
+		if bool(mp.get("dead", false)) or not bool(mp.get("probe", false)) or str(mp.get("side", "")) == cside:
+			continue
+		var dm: float = sq_pos.distance_to(Vector2(mp["pos"]))
+		if dm < best_d:
+			best_d = dm
+			best_pos = Vector2(mp["pos"])
+			best_kind = "probe"
+			best_ref = mp
+	# 3. Hunt enemy sensor satellites.
+	for sat_raw in (g.satellites as Array):
+		var sat: Dictionary = sat_raw
+		if not bool(sat.get("alive", false)) or str(sat.get("side", "")) == cside:
+			continue
+		var ds: float = sq_pos.distance_to(Vector2(sat["pos"]))
+		if ds < best_d:
+			best_d = ds
+			best_pos = Vector2(sat["pos"])
+			best_kind = "sat"
+			best_ref = sat
+	if best_kind == "":
+		return false
+	_steer_squadron_to(sq, best_pos, Vector2.ZERO, (best_pos - sq_pos).angle())
+	if best_d <= 14.0 and float(g.game_time) - float(sq.get("hk_last_shot", -99.0)) >= 2.2:
+		sq["hk_last_shot"] = float(g.game_time)
+		if best_kind == "pod":
+			best_ref["dead"] = true
+			g._log("[color=#ffd24c]HUNTER-KILLER: %s sweeps and destroys enemy missile pod![/color]" % g._shown_name(sq))
+		elif best_kind == "probe":
+			best_ref["dead"] = true
+			g._log("[color=#ffd24c]HUNTER-KILLER: %s shoots down enemy recon probe![/color]" % g._shown_name(sq))
+		elif best_kind == "sat":
+			best_ref["alive"] = false
+			g._log("[color=#ffd24c]HUNTER-KILLER: %s destroys enemy sensor satellite![/color]" % g._shown_name(sq))
+	return true
 
 
 func step(dt: float) -> void:

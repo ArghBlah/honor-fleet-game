@@ -30,8 +30,8 @@ const WEDGE_POSTURES := {
 	"balanced": {"enabled": true, "range": 30.0, "min_salvo": 6},
 	"cautious": {"enabled": true, "range": 40.0, "min_salvo": 3},
 }
-# Build 250: Active Electronic Warfare modes (Passive / Active Jamming / Sensor Burn-Through).
-const EW_MODES := ["passive", "jamming", "burn_through"]
+# Build 250 + Build 412 (Packet 13): Active Electronic Warfare modes (Passive / Active Jamming / Sensor Burn-Through / Signature Spoof).
+const EW_MODES := ["passive", "jamming", "burn_through", "spoof"]
 const EW_MODE_DEFS := {
 	"passive": {
 		"label": "Passive",
@@ -62,6 +62,16 @@ const EW_MODE_DEFS := {
 		"signature_mult": 1.55,
 		"cm_lock_mod": -0.4,
 		"desc": "High-power active radar/gravitic burn-through: +30% passive/track sensor range, -1 outgoing MQL, and -0.4s Auto-CM lock time, but -1 ECM strength and +55% emission signature (breaks Silent Running).",
+	},
+	"spoof": {
+		"label": "Signature Spoof",
+		"short": "SPOOF",
+		"ecm_mod": 1,
+		"mql_mod": 0,
+		"sensor_mult": 0.90,
+		"signature_mult": 2.35,
+		"cm_lock_mod": 0.0,
+		"desc": "Projects a Dreadnought-grade gravitic/impeller signature (+135% signature, +1 ECM) to bait hostile AI focus fire onto this hull beyond 25 hx.",
 	},
 }
 

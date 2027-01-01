@@ -259,7 +259,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "411"
+const BUILD_LABEL := "412"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -836,8 +836,13 @@ func _show_skirmish_after_action_modal(ours: float, theirs: float) -> void:
 	var sc_won := (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won")
 	var sc_lost := (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost")
 	var all_withdrew := (not _any_alive(friendlies)) and friendlies.all(func(s) -> bool: return bool(s.get("withdrawn", false)))
-	var won := sc_won or ((not sc_lost) and (not _any_alive(hostiles)))
-	if won:
+	# Build 412 (Packet 13): Raid & Extract Victory — destroying raid/convoy/fort objectives and extracting cleanly counts as victory.
+	var raid_extract_won := _is_raid_extract_victory(all_withdrew, ours, theirs)
+	var won := sc_won or raid_extract_won or ((not sc_lost) and (not _any_alive(hostiles)))
+	if raid_extract_won and not sc_won:
+		strategic_result_title.text = "RAID & EXTRACT VICTORY — VP %.1f vs %.1f" % [ours, theirs]
+		strategic_result_title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	elif won:
 		strategic_result_title.text = "TACTICAL VICTORY — VP %.1f vs %.1f" % [ours, theirs]
 		strategic_result_title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
 	elif all_withdrew:
@@ -7131,9 +7136,23 @@ func _set_standing_order(order_kind: String) -> void:
 	_update_status()
 
 
-# Build 329: Targeted Subsystem Aim ("", "drive", or "weapons")
+# Build 412 (Packet 13): Raid & Extract Victory helper for convoy/station/raider encounters.
+func _is_raid_extract_victory(all_withdrew: bool, ours_vp: float, theirs_vp: float) -> bool:
+	if not all_withdrew:
+		return false
+	var enc_k: String = str((active_strategic_encounter as Dictionary).get("encounter_kind", "")) if not (active_strategic_encounter as Dictionary).is_empty() else ""
+	var fort_hit := false
+	if scenario_rt != null and not scenario_rt.fort_battle_outcomes().is_empty():
+		fort_hit = true
+	var raid_kind: bool = (enc_k in ["convoy_ambush", "pirate_base", "skirmish"]) or fort_hit
+	if not raid_kind:
+		return false
+	return ours_vp > theirs_vp and ours_vp >= 1.0
+
+
+# Build 329 + Build 412 (Packet 13): Targeted Subsystem Aim ("", "drive", "weapons", or "sensors")
 func _set_aim_mode(mode: String) -> void:
-	var norm: String = mode if mode in ["drive", "weapons"] else ""
+	var norm: String = mode if mode in ["drive", "weapons", "sensors"] else ""
 	var ships: Array = _posture_ships()
 	if ships.is_empty():
 		return
@@ -7144,6 +7163,8 @@ func _set_aim_mode(mode: String) -> void:
 		desc_m = "Drives / Impellers (AIM: DRV — +1 MQL / -1 beam depth)"
 	elif norm == "weapons":
 		desc_m = "Weapons / Broadside (AIM: WPN — +1 MQL / -1 beam depth)"
+	elif norm == "sensors":
+		desc_m = "Bridge / Sensors / FC (AIM: SEN — +1 MQL / -1 beam depth)"
 	_log("[color=#ffd27a]%s fire-control aim: %s.[/color]" % [_ship_names(ships), desc_m])
 	_update_status()
 	queue_redraw()

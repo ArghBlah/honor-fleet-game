@@ -998,6 +998,11 @@ func _is_battle_victory() -> bool:
 		return true
 	if g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won":
 		return true
+	var all_withdrew: bool = (not g._any_alive(g.friendlies)) and g.friendlies.all(func(s) -> bool: return bool(s.get("withdrawn", false)))
+	if all_withdrew and g.has_method("_is_raid_extract_victory"):
+		var vp_d: Dictionary = g._vp_totals()
+		if bool(g._is_raid_extract_victory(true, float(vp_d.get("friendly", 0.0)), float(vp_d.get("hostile", 0.0)))):
+			return true
 	return _is_diplomatic_extraction_win()
 
 

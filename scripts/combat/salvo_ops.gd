@@ -873,8 +873,47 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		combined_tubes.append_array(loaded_off.slice(0, n_off))
 	var off_penalty: int = 0 if (ballistic or n_off <= 0) else roundi(float(g.OFF_BORE_MQL_PENALTY) * float(n_off) / float(maxi(1, n)))
 	var off_only: bool = n_arc == 0 and n_off > 0
-	var type_mql: int = MissileTypesType.mql_mod(missile_type) + (g.scenario_rt.missile_mql_mod(Vector2(shooter["pos"]), Vector2(target["pos"])) if g.scenario_rt != null else 0) + (g.scenario_rt.fort_mql_bonus(Vector2(shooter["pos"]), "hostile" if g._is_hostile(shooter) else "friendly") if g.scenario_rt != null else 0)
+	var terrain_mql: int = g.scenario_rt.missile_mql_mod(Vector2(shooter["pos"]), Vector2(target["pos"])) if g.scenario_rt != null else 0
+	# Build 412 (Packet 13): Ghost Rider Over-the-Horizon Spotting — stealthed SC, Recon Probe, or Standoff Recon LAC with clear LOS relays normal-MQL target data.
+	if terrain_mql > 0 and _has_ghost_rider_spotter(shooter, target):
+		terrain_mql = 0
+		if float(g.game_time) - float(shooter.get("last_ghost_rider_log", -99.0)) >= 12.0:
+			shooter["last_ghost_rider_log"] = float(g.game_time)
+			g._log("[color=#66f2ff]GHOST RIDER SPOTTER: Forward recon relays over-the-horizon target solution to %s (terrain MQL penalty negated)![/color]" % g._shown_name(shooter))
+	var type_mql: int = MissileTypesType.mql_mod(missile_type) + terrain_mql + (g.scenario_rt.fort_mql_bonus(Vector2(shooter["pos"]), "hostile" if g._is_hostile(shooter) else "friendly") if g.scenario_rt != null else 0)
 	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type, type_mql)
+
+
+func _has_ghost_rider_spotter(shooter: Dictionary, target: Dictionary) -> bool:
+	var sh_side: String = "hostile" if g._is_hostile(shooter) else "friendly"
+	var tpos: Vector2 = Vector2(target["pos"])
+	var allies: Array = g.hostiles if sh_side == "hostile" else g.friendlies
+	for a_raw in allies:
+		var a: Dictionary = a_raw
+		if not bool(a.get("alive", false)) or str(a.get("id", "")) == str(shooter.get("id", "")):
+			continue
+		var a_data: Dictionary = a.get("data", {}) as Dictionary
+		var is_sc: bool = bool(a_data.get("is_manned_scout", false)) or str(a_data.get("type", "")) == "SC"
+		var is_recon_lac: bool = bool(a.get("is_lac_squadron", false)) and g.LacOpsType.wing_doctrine(a) == "standoff_recon"
+		if not is_sc and not is_recon_lac:
+			continue
+		var apos: Vector2 = Vector2(a["pos"])
+		var s_rng: float = g.sensor_contact_ops.effective_sensor_range(a) if g.sensor_contact_ops != null else float(g.PASSIVE_SHIP_RANGE)
+		if apos.distance_to(tpos) > s_rng * 1.15:
+			continue
+		var occ_a: bool = (g.terrain_ops != null and bool(g.terrain_ops.is_los_blocked(apos, tpos))) or (g.scenario_rt != null and bool(g.scenario_rt.is_terrain_los_blocked(apos, tpos)))
+		if not occ_a:
+			return true
+	for m_raw in g.missiles:
+		var mp: Dictionary = m_raw
+		if bool(mp.get("dead", false)) or not bool(mp.get("probe", false)) or str(mp.get("side", "")) != sh_side:
+			continue
+		var ppos: Vector2 = Vector2(mp["pos"])
+		if ppos.distance_to(tpos) <= float(g.PASSIVE_SHIP_RANGE) * 0.85:
+			var occ_p: bool = (g.terrain_ops != null and bool(g.terrain_ops.is_los_blocked(ppos, tpos))) or (g.scenario_rt != null and bool(g.scenario_rt.is_terrain_los_blocked(ppos, tpos)))
+			if not occ_p:
+				return true
+	return false
 
 
 # The tubes in a list that still have enough ammo in their mount's magazine for m_cost rounds per tube.
@@ -1245,6 +1284,25 @@ func _resolve_salvo(m: Dictionary) -> void:
 			var sat_col: String = "#7cf0ff" if is_friendly_wave else "#ff9966"
 			g._log("[color=%s]ToT SATURATION (Wave %d): %s's point defense overloaded (-%d%% PD%s)![/color]" % [
 				sat_col, prior_waves + 1, g._shown_name(target), sat_pct, ", -1 MQL" if prior_waves >= 2 else ""])
+	# Build 412 (Packet 13): Two-Axis Crossfire Bonus (+15% leakers & bypasses wedge when waves hit >90 deg apart within 4 s).
+	var crossfire_triggered := false
+	if not bool(m.get("probe", false)) and from_point != null and n > 0:
+		var now_cf: float = float(g.game_time)
+		var cur_brg: float = (Vector2(from_point) - Vector2(target["pos"])).angle()
+		var prev_cf: Array = target.get("_crossfire_hits", []) as Array
+		var fresh_cf: Array = []
+		for c_raw in prev_cf:
+			var cd: Dictionary = c_raw as Dictionary
+			if now_cf - float(cd.get("t", -99.0)) <= 4.0:
+				fresh_cf.append(cd)
+				if absf(wrapf(cur_brg - float(cd.get("b", 0.0)), -PI, PI)) > PI * 0.5:
+					crossfire_triggered = true
+		fresh_cf.append({"t": now_cf, "b": cur_brg})
+		target["_crossfire_hits"] = fresh_cf
+		if crossfire_triggered:
+			on_wedge = false
+			var cf_col: String = "#ffd24c" if not g._is_hostile_salvo(m) else "#ff7855"
+			g._log("[color=%s]CROSSFIRE! Dual-axis waves (>90° apart) catch %s out of wedge (+15%% leakers)![/color]" % [cf_col, g._shown_name(target)])
 	var pd_result: Dictionary = {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point, false, pd_sat_scale, pd_closing)
 	var ship_pd: int = int(pd_result["kills"])
 	n -= ship_pd
@@ -1254,6 +1312,9 @@ func _resolve_salvo(m: Dictionary) -> void:
 		n -= escort_pd
 	var pd: int = ship_pd + escort_pd
 	var hits: int = maxi(0, n)
+	if crossfire_triggered and (hits > 0 or (arrived >= 4 and pd > 0)):
+		var bonus_leakers: int = maxi(1, roundi(float(hits) * 0.15))
+		hits = mini(arrived, hits + bonus_leakers)
 	# Build 329: Wedge Interposition — screening ally with rolled wedge deflects ~35% of arriving warheads.
 	var interpose_k: int = 0
 	if hits >= 2 and not target_combat_dead:

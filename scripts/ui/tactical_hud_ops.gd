@@ -884,6 +884,25 @@ func _build_ui() -> void:
 		g._refresh_pod_controls()
 	)
 	g.pod_box.add_child(g.pod_hold_check)
+	# Build 412 (Packet 13): Proximity Ambush Trigger toggle on HOLD cold pods (auto-ignite at 45 hx).
+	var pod_prox_cb := CheckBox.new()
+	pod_prox_cb.text = "Prox 45hx"
+	pod_prox_cb.button_pressed = false
+	pod_prox_cb.tooltip_text = "Proximity Ambush Trigger: HOLD cold pods automatically ignite when any hostile warship enters 45 hexes."
+	pod_prox_cb.toggled.connect(func(on: bool) -> void:
+		var sids: Array = []
+		for sh_p in g._posture_ships():
+			(sh_p as Dictionary)["pod_proximity_ambush"] = on
+			sids.append(str((sh_p as Dictionary)["id"]))
+		if g.pod_ops != null:
+			for p_raw in g.pod_ops.active_pods:
+				var pd: Dictionary = p_raw as Dictionary
+				if not bool(pd.get("dead", false)) and str(pd.get("side", "")) == "friendly" and bool(pd.get("hold_fire", false)) and (sids.is_empty() or str(pd.get("ship_id", "")) in sids):
+					pd["proximity_ambush"] = on
+		g._log("[color=#ffd24c]Cold-pod Proximity Ambush (45 hx): %s.[/color]" % ("ARMED" if on else "DISARMED"))
+		g.queue_redraw()
+	)
+	g.pod_box.add_child(pod_prox_cb)
 	g.pod_auto_check = CheckBox.new()
 	g.pod_auto_check.text = "Auto"
 	g.pod_auto_check.button_pressed = false

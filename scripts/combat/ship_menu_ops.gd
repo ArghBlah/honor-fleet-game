@@ -22,6 +22,7 @@ const EMENU_PING := 7
 const EMENU_CLEAR := 8
 const EMENU_AIM_DRIVE := 9
 const EMENU_AIM_WEAPONS := 10
+const EMENU_AIM_SENSORS := 11
 
 var g: Control
 var enemy_menu: PopupMenu
@@ -174,13 +175,14 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	wedge_sub.set_item_disabled(wedge_sub.get_item_index(g.MENU_WEDGE_INTERPOSE), alive_fr_cnt < 2)
 	g.ship_menu.add_submenu_node_item("Wedge: %s" % current_wedge_label, wedge_sub)
 
-	# Build 329: Targeted Subsystem Aim submenu (AIM: DRV / AIM: WPN)
+	# Build 329 + Build 412 (Packet 13): Targeted Subsystem Aim submenu (AIM: DRV / AIM: WPN / AIM: SEN)
 	var cur_aim: String = str(active.get("aim_mode", ""))
-	var aim_ids: Array[String] = ["", "drive", "weapons"]
+	var aim_ids: Array[String] = ["", "drive", "weapons", "sensors"]
 	var aim_labels: Array[String] = [
 		"Standard (center-mass)",
 		"Target Drives — AIM: DRV (+1 MQL / -1 beam depth)",
 		"Target Weapons — AIM: WPN (+1 MQL / -1 beam depth)",
+		"Target Bridge/Sensors/FC — AIM: SEN (+1 MQL / -1 beam depth)",
 	]
 	var aim_short: String = "Standard"
 	for ai in range(aim_ids.size()):
@@ -188,7 +190,7 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 		var is_ai: bool = (cur_aim == aim_ids[ai])
 		aim_sub.set_item_checked(aim_sub.get_item_index(g.MENU_AIM_MODE + ai), is_ai)
 		if is_ai:
-			aim_short = ["Standard", "Drives (DRV)", "Weapons (WPN)"][ai]
+			aim_short = ["Standard", "Drives (DRV)", "Weapons (WPN)", "Sensors/FC (SEN)"][ai]
 	g.ship_menu.add_submenu_node_item("Target aim: %s" % aim_short, aim_sub)
 
 	var aw_cur = str(active.get("auto_wedge", "manual"))
@@ -333,6 +335,7 @@ func _open_enemy_target_menu(enemy: Dictionary, screen_pos: Vector2, global_at: 
 		enemy_menu.add_separator("Tactical Actions")
 		enemy_menu.add_item("Aim at Drives (AIM: DRV — +1 MQL / -1 beam depth)", EMENU_AIM_DRIVE)
 		enemy_menu.add_item("Aim at Weapons (AIM: WPN — +1 MQL / -1 beam depth)", EMENU_AIM_WEAPONS)
+		enemy_menu.add_item("Aim at Bridge/Sensors/FC (AIM: SEN — +1 MQL / -1 beam depth)", EMENU_AIM_SENSORS)
 		enemy_menu.add_item("Demand Surrender (light-speed ultimatum)", EMENU_DEMAND)
 		enemy_menu.add_item("Active Ping / Illuminate Target", EMENU_PING)
 
@@ -404,6 +407,9 @@ func _on_enemy_menu(id: int) -> void:
 	elif id == EMENU_AIM_WEAPONS:
 		g.player_target_id = e_id
 		g._set_aim_mode("weapons")
+	elif id == EMENU_AIM_SENSORS:
+		g.player_target_id = e_id
+		g._set_aim_mode("sensors")
 	elif id == EMENU_DEMAND:
 		g.player_target_id = e_id
 		g.strike_ops._on_demand_pressed()
@@ -503,7 +509,7 @@ func _on_ship_menu(id: int) -> void:
 		g._toggle_wedge_interpose()
 	elif id >= g.MENU_AIM_MODE:
 		var a_idx: int = id - g.MENU_AIM_MODE
-		var a_modes: Array[String] = ["", "drive", "weapons"]
+		var a_modes: Array[String] = ["", "drive", "weapons", "sensors"]
 		if a_idx >= 0 and a_idx < a_modes.size():
 			g._set_aim_mode(a_modes[a_idx])
 	elif id >= g.MENU_FLAGSHIP_SIGNAL:

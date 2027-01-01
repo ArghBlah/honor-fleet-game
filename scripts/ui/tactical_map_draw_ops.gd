@@ -3203,9 +3203,20 @@ func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
 		else:
 			g.draw_arc(sc, arc_r + 2.5, centre - half, centre + half, 24, Color(1.0, 0.86, 0.36, 0.24), 6.8, true)
 			g.draw_arc(sc, arc_r + 2.5, centre - half, centre + half, 24, Color(1.0, 0.95, 0.62, 0.92), 3.0, true)
-		# Forward tie-in: Wedge Interposition double deflection arc
+		# Forward tie-in + Build 412 (Packet 13): Wedge Interposition double deflection arc + crisp cyan +/-35 deg Wedge Shadow Cone.
 		if bool(sh.get("wedge_interpose", false)) or str(sh.get("interpose_target_id", "")) != "":
 			g.draw_arc(sc, arc_r + 8.0, centre - half * 0.82, centre + half * 0.82, 20, Color(0.55, 0.96, 1.0, 0.72), 1.8, true)
+			var shadow_dir: float = wrapf(centre + PI, -PI, PI)
+			var cone_h: float = deg_to_rad(35.0)
+			var cone_len: float = maxf(arc_r + 18.0, 6.0 * float(g.last_px))
+			var c_pts := PackedVector2Array([sc])
+			for ci in range(9):
+				var ca: float = shadow_dir - cone_h + (2.0 * cone_h) * float(ci) / 8.0
+				c_pts.append(sc + Vector2.from_angle(ca) * cone_len)
+			g.draw_colored_polygon(c_pts, Color(0.28, 0.92, 1.0, 0.11))
+			g.draw_line(sc, c_pts[1], Color(0.45, 0.96, 1.0, 0.55), 1.2, true)
+			g.draw_line(sc, c_pts[c_pts.size() - 1], Color(0.45, 0.96, 1.0, 0.55), 1.2, true)
+			g.draw_arc(sc, cone_len, shadow_dir - cone_h, shadow_dir + cone_h, 14, Color(0.45, 0.96, 1.0, 0.42), 1.2, true)
 	# Build 331: Broken magenta-violet static interference ring on EW-fouled ships
 	if float(sh.get("sensors_fouled_until", -1.0)) > float(g.game_time):
 		var ew_t: float = float(g.game_time)
@@ -3315,6 +3326,22 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		return
 	var use_facing: float = float(s["facing"]) if is_nan(facing_override) else facing_override
 	var lag_note: String = " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
+	# Build 412 (Packet 13): High-contrast THROAT OPEN badge when selected friendly sits inside enemy's unshielded +/-30 deg bow/stern cone.
+	if bool(s.get("alive", false)) and g._is_hostile(s) and g._detected_ship(s):
+		var sel_f: Dictionary = g._active_friendly()
+		if not sel_f.is_empty() and bool(sel_f.get("alive", false)):
+			var to_sel: Vector2 = Vector2(sel_f["pos"]) - Vector2(s["pos"])
+			if to_sel.length_squared() > 1.0:
+				var rel_a: float = absf(wrapf(to_sel.angle() - use_facing, -PI, PI))
+				var bow_open: bool = rel_a <= deg_to_rad(30.0) and not bool(s.get("bow_wall", false))
+				var stern_open: bool = rel_a >= deg_to_rad(150.0) and not bool(s.get("stern_wall", false))
+				if bow_open or stern_open:
+					var t_lbl: String = "THROAT OPEN (BOW)" if bow_open else "THROAT OPEN (STERN)"
+					var t_sz: Vector2 = font.get_string_size(t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+					var t_pos: Vector2 = sc + Vector2(-t_sz.x * 0.5, -24.0)
+					g.draw_rect(Rect2(t_pos.x - 4.0, t_pos.y - 10.0, t_sz.x + 8.0, 14.0), Color(0.28, 0.04, 0.02, 0.90), true)
+					g.draw_rect(Rect2(t_pos.x - 4.0, t_pos.y - 10.0, t_sz.x + 8.0, 14.0), Color(1.0, 0.78, 0.24, 0.96), false, 1.2)
+					g.draw_string(font, t_pos, t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.90, 0.36, 0.98))
 	var ship_mode: String = GameSettingsType.ship_render_mode()
 	var use_cad: bool = (ship_mode == "cad")
 	var use_sprite: bool = GameSettingsType.uses_sprite_assets()

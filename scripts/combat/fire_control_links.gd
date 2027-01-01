@@ -29,7 +29,7 @@ const CLASS_BASE_LINKS := {
 }
 
 
-static func has_apollo(ship: Dictionary) -> bool:
+static func _is_apollo_fitted(ship: Dictionary) -> bool:
 	var st_tech: Dictionary = ship.get("strategic_tech", {}) if typeof(ship.get("strategic_tech", {})) == TYPE_DICTIONARY else {}
 	if bool(st_tech.get("apollo", false)):
 		return true
@@ -39,6 +39,20 @@ static func has_apollo(ship: Dictionary) -> bool:
 	if st_tech.is_empty() and ((bool(ship.get("pod_layer", false)) and int(ship.get("pods_max", 0)) >= 20) or bool(ship.get("clac_carrier", false))):
 		return true
 	return false
+
+
+static func _apollo_fc_wrecked(ship: Dictionary) -> bool:
+	var ds = ship.get("damage_state", null)
+	return (ds != null and ds.has_method("fire_control_penalty") and int(ds.fire_control_penalty()) >= 2) or bool(ship.get("bridge_destroyed", false))
+
+
+static func has_apollo(ship: Dictionary) -> bool:
+	if not _is_apollo_fitted(ship):
+		return false
+	# Build 412 (Packet 13): Mission-Kill Cascade — wrecked fire control/bridge knocks Apollo relay offline.
+	if _apollo_fc_wrecked(ship):
+		return false
+	return true
 
 
 static func fleet_has_apollo(ships: Array) -> bool:
@@ -159,6 +173,7 @@ static func pooled_link_budget(anchor: Dictionary, all_friendly_ships: Array, mi
 static func mql_modifier(shooter: Dictionary, all_friendly_ships: Array, missiles: Array, range_hex: int, launching_count: int = 0) -> Dictionary:
 	var budget := pooled_link_budget(shooter, all_friendly_ships, missiles)
 	var apollo_bonus := 0
+	var apollo_collapse_penalty := 0
 	if bool(budget["apollo"]):
 		if range_hex >= 140:
 			apollo_bonus = -3
@@ -166,6 +181,9 @@ static func mql_modifier(shooter: Dictionary, all_friendly_ships: Array, missile
 			apollo_bonus = -2
 		else:
 			apollo_bonus = -1
+	elif _is_apollo_fitted(shooter) and _apollo_fc_wrecked(shooter):
+		# Build 412 (Packet 13): Wrecking an Apollo ship's FC collapses its pooled link budget (+3 MQL).
+		apollo_collapse_penalty = 3
 	var sat_penalty := 0
 	var pool_cap := maxi(1, int(budget["pool_cap"]))
 	var projected := int(budget["used"]) + maxi(0, launching_count)
@@ -178,8 +196,9 @@ static func mql_modifier(shooter: Dictionary, all_friendly_ships: Array, missile
 		else:
 			sat_penalty = 1
 	return {
-		"total_mod": apollo_bonus + sat_penalty,
+		"total_mod": apollo_bonus + sat_penalty + apollo_collapse_penalty,
 		"apollo_bonus": apollo_bonus,
+		"apollo_collapse_penalty": apollo_collapse_penalty,
 		"sat_penalty": sat_penalty,
 		"budget": budget,
 	}

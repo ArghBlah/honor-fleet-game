@@ -134,7 +134,17 @@ func _ai_spread_fire() -> void:
 		return
 	var lead_doc: Dictionary = _ai_doctrine((volley[0] as Dictionary)["ship"] as Dictionary)
 	var chosen: Dictionary = g._ship(str(g.commander_plan.get("focus_id", "")))
-	if bool(lead_doc.get("prefer_crippled", false)):
+	# Build 412 (Packet 13): EWO Signature Spoof baits hostile AI focus fire onto the spoofing hull beyond 25 hx.
+	var lead_pos: Vector2 = Vector2(((volley[0] as Dictionary)["ship"] as Dictionary).get("pos", Vector2.ZERO))
+	var spoofer: Dictionary = {}
+	for kf_sp in known:
+		var ksd: Dictionary = kf_sp as Dictionary
+		if DefenseResolverType.ew_mode(ksd) == "spoof" and lead_pos.distance_to(Vector2(ksd["pos"])) > 25.0:
+			spoofer = ksd
+			break
+	if not spoofer.is_empty():
+		chosen = spoofer
+	elif bool(lead_doc.get("prefer_crippled", false)):
 		# Raiders & pirates opportunistically focus the most damaged detected target
 		var weakest_hp: float = 2.0
 		for kf in known:

@@ -76,9 +76,10 @@ const DEFAULT_END_ARMOR := 1
 # Build 92 (HOUSE): -1 penetration depth on missile warheads so exteriors, weapons and hull get
 # chewed up before core SI kills destroy nearly-intact ships.
 const MISSILE_DEPTH_MOD := -1
-# Build 329: Targeted Subsystem Aim hit-table code sets.
+# Build 329 + Build 412 (Packet 13): Targeted Subsystem Aim hit-table code sets (DRV / WPN / SEN).
 const DRIVE_AIM_CODES := ["fwd", "2fwd", "aft", "2aft", "piv", "rol"]
 const WEAPON_AIM_CODES := ["M", "MB", "L", "G", "ET", "pod", "mag"]
+const SENSOR_AIM_CODES := ["B", "C", "FC", "S", "EW"]
 
 
 static func _path_has_aim_code(path: Array, codes: Array) -> bool:
@@ -558,7 +559,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 	var pending_burns := 0
 	var penetrating: Array = []
 	var norm_aim: String = aim_mode.strip_edges().to_lower()
-	var aim_active: bool = norm_aim in ["drive", "weapons"]
+	var aim_active: bool = norm_aim in ["drive", "weapons", "sensors"]
 	var depth_mod: int = MISSILE_DEPTH_MOD if kind == "missile" else (-1 if aim_active else 0)
 	for hit in hits:
 		var hd: Dictionary = hit as Dictionary
@@ -634,7 +635,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 		var can_take := func(code: String) -> bool: return _can_take(ship, code, eff_mount, eff_side)
 		# Build 329: Targeted Subsystem Aim (best-of-2 lane roll + +/-1 nudge toward desired system codes)
 		if aim_active:
-			var aim_codes: Array = DRIVE_AIM_CODES if norm_aim == "drive" else WEAPON_AIM_CODES
+			var aim_codes: Array = DRIVE_AIM_CODES if norm_aim == "drive" else (SENSOR_AIM_CODES if norm_aim == "sensors" else WEAPON_AIM_CODES)
 			if not _path_has_aim_code(grid.path(eff_side, lane, 0), aim_codes):
 				var alt_lane: int = roll_2d10_plus(rng)
 				if _path_has_aim_code(grid.path(eff_side, alt_lane, 0), aim_codes):
@@ -847,8 +848,8 @@ static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_si
 		if grid != null and grid.has_method("roll_location"):
 			rolled = grid.roll_location(rng)
 		var code := str(rolled["code"])
-		if not (code in ShipDamageStateType.CORE_CODES) and norm_aim_m in ["drive", "weapons"] and rng.randf() < 0.35:
-			code = ("fwd" if rng.randf() < 0.5 else "aft") if norm_aim_m == "drive" else ("M" if rng.randf() < 0.6 else "L")
+		if not (code in ShipDamageStateType.CORE_CODES) and norm_aim_m in ["drive", "weapons", "sensors"] and rng.randf() < 0.35:
+			code = ("fwd" if rng.randf() < 0.5 else "aft") if norm_aim_m == "drive" else (("FC" if rng.randf() < 0.6 else "B") if norm_aim_m == "sensors" else ("M" if rng.randf() < 0.6 else "L"))
 		var damage := per_hit * (2 if code in ShipDamageStateType.CORE_CODES else 1)
 		state.record_hit(code, int(rolled["roll"]), damage)
 		result["hull_damage"] += damage
@@ -902,8 +903,8 @@ static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumbe
 		var code := "hull"
 		if grid != null and grid.has_method("roll_location"):
 			code = str(grid.roll_location(rng)["code"])
-		if not (code in ShipDamageStateType.CORE_CODES) and norm_aim_b in ["drive", "weapons"] and rng.randf() < 0.35:
-			code = ("fwd" if rng.randf() < 0.5 else "aft") if norm_aim_b == "drive" else ("M" if rng.randf() < 0.6 else "L")
+		if not (code in ShipDamageStateType.CORE_CODES) and norm_aim_b in ["drive", "weapons", "sensors"] and rng.randf() < 0.35:
+			code = ("fwd" if rng.randf() < 0.5 else "aft") if norm_aim_b == "drive" else (("FC" if rng.randf() < 0.6 else "B") if norm_aim_b == "sensors" else ("M" if rng.randf() < 0.6 else "L"))
 		if code in ShipDamageStateType.CORE_CODES:
 			boxes *= 2
 			result["core_hits"] += 1

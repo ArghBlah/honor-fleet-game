@@ -328,6 +328,7 @@ var start_bookmark: String = "1905_haven_war"
 var start_year: int = START_YEAR
 var player_faction := "manticore"
 var day_float := 0.0
+var captured_intel_reveal_until: Dictionary = {} # Build 412 (Packet 13): faction -> day_float until 60d fleet route reveal expires
 var last_month_tick := 0
 var last_year_tick := 0
 var next_fleet_id := 1
@@ -3114,6 +3115,13 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		prize_note = " CAPTURED PRIZE(S): %s joined %s!" % [", ".join(p_n_list), str(dest_pf["name"])]
 		add_log("PRIZE CAPTURED: Marines seized %s — escorted into %s (+%.1f%% Gov Approval)!" % [
 			", ".join(p_n_list), str(dest_pf["name"]), float(captured_prizes.size()) * 3.5], "econ")
+		# Build 412 (Packet 13): Capture-for-Intel on war-fleet flagships/couriers grants 60d enemy fleet route reveal in 4X.
+		var hf_fac_ci: String = str(enc_d.get("hostile_faction", ""))
+		if hf_fac_ci != "" and hf_fac_ci != "pirates":
+			var cur_until: float = float(captured_intel_reveal_until.get(hf_fac_ci, 0.0))
+			captured_intel_reveal_until[hf_fac_ci] = maxf(cur_until, float(day_float) + 60.0)
+			prize_note += " CAPTURE-FOR-INTEL: Decrypted astrogation & fleet routes for %s revealed for 60 days!" % hf_fac_ci.capitalize()
+			add_log("CAPTURE-FOR-INTEL: Boarding parties recovered encrypted dispatch logs from %s — %s fleet routes revealed for 60 days!" % [", ".join(p_n_list), hf_fac_ci.capitalize()], "intel")
 		if str(enc_d.get("hostile_faction", "")) == "pirates":
 			for pr_i in captured_prizes:
 				var pr_d: Dictionary = pr_i as Dictionary

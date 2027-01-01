@@ -27,6 +27,7 @@ const POD_CLUSTER_MAX_SPAN := 14.0    # Build 319: max 2D span of a single wave 
 const POD_BADGE_CLUSTER_RADIUS := 18.0
 const MAX_STAGED_PER_SHIP := 60       # performance safety cap per ship for cold-staged pod stacks
 const MINEFIELD_STOP_SPEED := 0.15    # speed (hex/s) below which a cold pod cloud counts as a stationary minefield
+const PROXIMITY_AMBUSH_RANGE := 45.0  # Build 412 (Packet 13): auto-ignite cold pods when a hostile enters 45 hx
 const AI_POD_MAX_RANGE := 148.0
 
 var g: Control
@@ -320,6 +321,40 @@ func cancel_pod_ignition(order_id: int) -> Dictionary:
 
 
 # Build 125: Immediately ignite all matching cold-staged pods onto `target` (or fallback target).
+func toggle_proximity_ambush(side: String, ship_ids: Array = []) -> Dictionary:
+	var any_off := false
+	var affected_pods: int = 0
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)) or str(pod.get("side", "")) != side or not bool(pod.get("hold_fire", false)):
+			continue
+		if not ship_ids.is_empty() and not (str(pod.get("ship_id", "")) in ship_ids):
+			continue
+		if not bool(pod.get("proximity_ambush", false)):
+			any_off = true
+	var target_state: bool = any_off
+	if not any_off and g != null:
+		for sid_s in ship_ids:
+			var sh_s: Dictionary = g._ship(str(sid_s))
+			if not sh_s.is_empty() and not bool(sh_s.get("pod_proximity_ambush", false)):
+				target_state = true
+				break
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)) or str(pod.get("side", "")) != side or not bool(pod.get("hold_fire", false)):
+			continue
+		if not ship_ids.is_empty() and not (str(pod.get("ship_id", "")) in ship_ids):
+			continue
+		pod["proximity_ambush"] = target_state
+		affected_pods += 1
+	if g != null:
+		for sid_s in ship_ids:
+			var sh_s: Dictionary = g._ship(str(sid_s))
+			if not sh_s.is_empty():
+				sh_s["pod_proximity_ambush"] = target_state
+	return {"enabled": target_state, "pods": affected_pods}
+
+
 func ignite_staged_pods_now(side: String, ship_ids: Array, target: Dictionary = {}, all_fleet: bool = false) -> int:
 	var sel_set: Dictionary = {}
 	for raw_id in ship_ids:
@@ -457,6 +492,7 @@ func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile
 			"missiles": mpp,
 			"link_id": link_id,
 			"hold_fire": hold_fire,
+			"proximity_ambush": hold_fire and bool(ship.get("pod_proximity_ambush", false)),
 			"state": "ejecting",
 			"pos": ship_pos + bay_off,
 			"bay_off": bay_off,
@@ -737,6 +773,33 @@ func step(dt: float, sim_t: float) -> void:
 				var tgt_p: Vector2 = _pod_target_pos(pod)
 				var want_ang: float = (tgt_p - Vector2(pod["pos"])).angle()
 				pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), want_ang, clampf(dt * 3.4, 0.0, 1.0))
+
+		# Build 412 (Packet 13): Proximity Ambush Trigger on HOLD cold pods (auto-ignite when a hostile enters 45 hx).
+		if bool(pod.get("hold_fire", false)) and bool(pod.get("proximity_ambush", false)) and g != null:
+			var p_side: String = str(pod.get("side", "friendly"))
+			var foes: Array = g.hostiles if p_side == "friendly" else g.friendlies
+			var best_foe: Dictionary = {}
+			var best_d2: float = PROXIMITY_AMBUSH_RANGE * PROXIMITY_AMBUSH_RANGE
+			var ppos: Vector2 = Vector2(pod["pos"])
+			for f_raw in foes:
+				var f_sh: Dictionary = f_raw
+				if not bool(f_sh.get("alive", false)):
+					continue
+				var d2: float = ppos.distance_squared_to(Vector2(f_sh["pos"]))
+				if d2 <= best_d2:
+					best_d2 = d2
+					best_foe = f_sh
+			if not best_foe.is_empty():
+				pod["hold_fire"] = false
+				pod["proximity_ambush"] = false
+				pod["target_id"] = str(best_foe["id"])
+				pod["target_pos"] = Vector2(best_foe["pos"])
+				pod["ignite_at"] = sim_t
+				var gkey_p: String = _pod_group_key(pod)
+				igniting_trigger_keys[gkey_p] = true
+				if not bool(pod.get("prox_logged", false)):
+					pod["prox_logged"] = true
+					g._log("[color=#ffd24c]PROXIMITY AMBUSH: Cold pods auto-ignite on %s entering %.0f hx![/color]" % [g._shown_name(best_foe), PROXIMITY_AMBUSH_RANGE])
 
 		if not bool(pod.get("hold_fire", false)) and sim_t >= float(pod.get("ignite_at", INF)):
 			var gkey: String = _pod_group_key(pod)
@@ -1113,9 +1176,15 @@ func draw_pods(canvas: CanvasItem) -> void:
 		else:
 			var is_hold_p: bool = bool(pod.get("hold_fire", false))
 			if is_hold_p:
+				var is_prox_p: bool = bool(pod.get("proximity_ambush", false))
 				var slow_p: float = 0.55 + 0.25 * sin(vis_t * 2.2 + float(int(pod.get("id", 0))) * 0.7)
-				fill_col = Color(0.10, 0.45, 0.62, 0.45 + 0.15 * slow_p) if not is_hostile_p else Color(0.65, 0.24, 0.18, 0.50)
-				edge_col = Color(0.45, 0.88, 1.0, 0.86) if not is_hostile_p else Color(1.0, 0.52, 0.30, 0.85)
+				if is_prox_p and not is_hostile_p:
+					fill_col = Color(0.85, 0.62, 0.16, 0.52 + 0.18 * slow_p)
+					edge_col = Color(1.0, 0.86, 0.38, 0.92)
+					canvas.draw_arc(sp, PROXIMITY_AMBUSH_RANGE * px, 0.0, TAU, 36, Color(1.0, 0.82, 0.32, 0.11), 1.0, true)
+				else:
+					fill_col = Color(0.10, 0.45, 0.62, 0.45 + 0.15 * slow_p) if not is_hostile_p else Color(0.65, 0.24, 0.18, 0.50)
+					edge_col = Color(0.45, 0.88, 1.0, 0.86) if not is_hostile_p else Color(1.0, 0.52, 0.30, 0.85)
 				draw_nose = false
 			else:
 				var pulse: float = 0.55 + 0.45 * sin(vis_t * 6.5 + float(int(pod.get("id", 0))) * 0.9)
