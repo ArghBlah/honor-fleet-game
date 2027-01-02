@@ -164,9 +164,8 @@ static func reset_host(g: Control) -> void:
 	g.approach_cycles = 0
 	g.approach_prev_speed = 1.0
 	g.status_refresh_accum = 0.0
-	g._audio_threat_accum = 0.0
-	g._cached_live_msl_n = 0
-	g._cached_threat_close = false
+	if g.audio_orchestrator != null:
+		g.audio_orchestrator.reset_battle_threat_cache()
 	g.event_sample_accum = 0.0
 	g.cm_decision_accum = g.CM_DECISION_INTERVAL
 	g.contact_update_accum = g.CONTACT_UPDATE_INTERVAL

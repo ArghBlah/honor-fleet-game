@@ -7,34 +7,47 @@ const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
+const BalanceDataType = preload("res://scripts/strategic/strategic_balance_data.gd")
 
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
 const SHIP_TECH_FIELDS := ["propulsion", "missiles", "energy", "defenses", "sensors"]
-const MAX_LEVEL := 5
-const REPEATABLE_MAX_LEVEL := 20
-const REPEATABLE_BONUS_PER_LV := 0.02
 const MIN_RD_BUDGET_PCT := 0.0
 const MAX_RD_BUDGET_PCT := 35.0
-const BASE_MONTHLY_LAB_FLOOR := 18.0
 
-const FACTION_RP_MULT := {
-	"manticore": 1.28,
-	"andermani": 1.08,
-	"silesia": 0.94,
-	"haven": 0.80,
-}
+# Build 419 (Packet 20): BuRes balance parameters loaded from data/strategic/bures_balance.json.
+static var MAX_LEVEL: int = 5
+static var REPEATABLE_MAX_LEVEL: int = 20
+static var REPEATABLE_BONUS_PER_LV: float = 0.02
+static var BASE_MONTHLY_LAB_FLOOR: float = 18.0
+static var FACTION_RP_MULT: Dictionary = {}
+static var CAMPAIGN_SCALE_RP_MULT: Dictionary = {}
+static var DIFFICULTY_AI_RD_MULT: Dictionary = {}
+static var FACTION_DOCTRINE_ALLOC: Dictionary = {}
 
-const CAMPAIGN_SCALE_RP_MULT := {
-	"quick": 1.65,
-	"standard": 1.25,
-	"grand": 1.00,
-}
 
-const DIFFICULTY_AI_RD_MULT := {
-	"ensign": 0.80,
-	"commodore": 1.00,
-	"admiral": 1.20,
-}
+static func _static_init() -> void:
+	reload_balance_data()
+
+
+static func reload_balance_data() -> void:
+	var cfg: Dictionary = BalanceDataType.get_bures_balance({})
+	MAX_LEVEL = int(cfg.get("max_level", 5))
+	REPEATABLE_MAX_LEVEL = int(cfg.get("repeatable_max_level", 20))
+	REPEATABLE_BONUS_PER_LV = float(cfg.get("repeatable_bonus_per_lv", 0.02))
+	BASE_MONTHLY_LAB_FLOOR = float(cfg.get("base_monthly_lab_floor", 18.0))
+	var f_rp: Dictionary = cfg.get("faction_rp_mult", {}) as Dictionary
+	FACTION_RP_MULT = f_rp if not f_rp.is_empty() else {"manticore": 1.28, "andermani": 1.08, "silesia": 0.94, "haven": 0.80}
+	var c_rp: Dictionary = cfg.get("campaign_scale_rp_mult", {}) as Dictionary
+	CAMPAIGN_SCALE_RP_MULT = c_rp if not c_rp.is_empty() else {"quick": 1.65, "standard": 1.25, "grand": 1.00}
+	var d_rd: Dictionary = cfg.get("difficulty_ai_rd_mult", {}) as Dictionary
+	DIFFICULTY_AI_RD_MULT = d_rd if not d_rd.is_empty() else {"ensign": 0.80, "commodore": 1.00, "admiral": 1.20}
+	var f_doc: Dictionary = cfg.get("faction_doctrine_alloc", {}) as Dictionary
+	FACTION_DOCTRINE_ALLOC = f_doc if not f_doc.is_empty() else {
+		"manticore": {"propulsion": 14.0, "missiles": 24.0, "energy": 14.0, "defenses": 22.0, "sensors": 14.0, "logistics": 12.0},
+		"haven": {"propulsion": 20.0, "missiles": 18.0, "energy": 16.0, "defenses": 14.0, "sensors": 10.0, "logistics": 22.0},
+		"andermani": {"propulsion": 22.0, "missiles": 16.0, "energy": 22.0, "defenses": 14.0, "sensors": 12.0, "logistics": 14.0},
+		"silesia": {"propulsion": 16.0, "missiles": 14.0, "energy": 14.0, "defenses": 16.0, "sensors": 18.0, "logistics": 22.0},
+	}
 
 const FIELD_DEFS := {
 	"propulsion": {
@@ -67,13 +80,6 @@ const FIELD_DEFS := {
 		"short": "Logistics",
 		"summary": "+8% yard speed, +6% yield & +1 Command Span/lv; Lv 1 (+Def Lv 1) unlocks Era II BB & SD; Lv 2 (+Prop Lv 3) unlocks CLACs",
 	},
-}
-
-const FACTION_DOCTRINE_ALLOC := {
-	"manticore": {"propulsion": 14.0, "missiles": 24.0, "energy": 14.0, "defenses": 22.0, "sensors": 14.0, "logistics": 12.0},
-	"haven": {"propulsion": 20.0, "missiles": 18.0, "energy": 16.0, "defenses": 14.0, "sensors": 10.0, "logistics": 22.0},
-	"andermani": {"propulsion": 22.0, "missiles": 16.0, "energy": 22.0, "defenses": 14.0, "sensors": 12.0, "logistics": 14.0},
-	"silesia": {"propulsion": 16.0, "missiles": 14.0, "energy": 14.0, "defenses": 16.0, "sensors": 18.0, "logistics": 22.0},
 }
 
 const BREAKTHROUGHS := {

@@ -42,6 +42,7 @@ const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_de
 const MonopoleSystemType = preload("res://scripts/strategic/monopole_system.gd")
 const GunboatDiplomacyType = preload("res://scripts/strategic/gunboat_diplomacy.gd")
 const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
+const BalanceDataType = preload("res://scripts/strategic/strategic_balance_data.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -63,146 +64,36 @@ const HYPER_UNITS_PER_DAY := 24.0
 
 const PLAYABLE_FACTIONS := ["manticore", "haven", "andermani", "silesia"]
 
-const FACTION_DEFS := {
-	"manticore": {
-		"name": "Star Kingdom of Manticore",
-		"short": "RMN",
-		"prefix": "HMS",
-		"color": Color(0.28, 0.86, 1.0),
-		"pros": "Coalition Diplomat (-25% envoy time/polity cost, +16% trade pacts, +10 Cabinet)  ·  Junction Trade (+35%)  ·  Elite Academy",
-		"cons": "Small starting fleet  ·  +8% hull cost  ·  +35% Parliamentary casualty scrutiny",
-		"annual_budget": 1800,
-		"start_treasury": 900,
-		"start_missiles": 2400,
-		"start_spares": 420,
-		"start_approval": 72.0,
-		"trade_mult": 1.35,
-		"yard_mult": 1.0,
-		"upkeep_mult": 1.05,
-		"crew_bonus": 1.15,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "pathfinder", "daedalus", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
-	},
-	"haven": {
-		"name": "People's Republic of Haven",
-		"short": "PN",
-		"prefix": "PNS",
-		"color": Color(1.0, 0.34, 0.30),
-		"pros": "Industrial Mass (+35% yard speed, -12% hull cost)  ·  StatSec ONI (-22% cost, +8% odds)  ·  Conquest Spoils & Debt Relief",
-		"cons": "Strained economy (-15% trade)  ·  High fleet upkeep  ·  Restless domestic politics",
-		"annual_budget": 3850,
-		"start_treasury": 750,
-		"start_missiles": 3200,
-		"start_spares": 520,
-		"start_approval": 58.0,
-		"trade_mult": 0.85,
-		"yard_mult": 1.35,
-		"upkeep_mult": 1.15,
-		"crew_bonus": 0.95,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "pathfinder", "vauban_minelayer", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
-	},
-	"andermani": {
-		"name": "Andermani Empire",
-		"short": "IAN",
-		"prefix": "SMS",
-		"color": Color(0.96, 0.74, 0.26),
-		"pros": "Staff Logistics (-25% depot cost/upkeep, +1 supply reach, -35% wear)  ·  Realpolitik Ultimatums  ·  Officer Growth (+1 XP)",
-		"cons": "No native Wormhole Junction  ·  +15% minor-polity wooing cost  ·  Moderate capital tonnage",
-		"annual_budget": 2350,
-		"start_treasury": 850,
-		"start_missiles": 2200,
-		"start_spares": 440,
-		"start_approval": 68.0,
-		"trade_mult": 1.05,
-		"yard_mult": 1.10,
-		"upkeep_mult": 0.95,
-		"crew_bonus": 1.05,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "mendelssohn", "emden", "nachtschatten", "dolch", "pathfinder", "vulcan_tender", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
-	},
-	"silesia": {
-		"name": "Silesian Confederacy",
-		"short": "SCN",
-		"prefix": "SCS",
-		"color": Color(0.38, 0.88, 0.54),
-		"pros": "Free-Port Transit (+15% border econ)  ·  -30% Charters & Privateer Squadrons  ·  Foreign Tech Licensing (+45 RP)",
-		"cons": "Heavy pirate infestation  ·  Decentralized government  ·  Lighter ship classes",
-		"annual_budget": 1600,
-		"start_treasury": 820,
-		"start_missiles": 1900,
-		"start_spares": 380,
-		"start_approval": 54.0,
-		"trade_mult": 1.20,
-		"yard_mult": 0.95,
-		"upkeep_mult": 0.85,
-		"crew_bonus": 0.92,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "pathfinder", "korsarz_minelayer", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
-	},
-	"neutral": {
-		"name": "Independent Star Polities",
-		"short": "IND",
-		"prefix": "INS",
-		"color": Color(0.72, 0.76, 0.84),
-		"pros": "Local system defense forces",
-		"cons": "Single-system reach",
-		"annual_budget": 400,
-		"start_treasury": 300,
-		"start_missiles": 600,
-		"start_spares": 150,
-		"start_approval": 70.0,
-		"trade_mult": 1.0,
-		"yard_mult": 0.8,
-		"upkeep_mult": 1.0,
-		"crew_bonus": 1.0,
-		"ship_pool": ["courageous", "falcon", "liberator"],
-	},
-	"pirates": {
-		"name": "Silesian Corsairs",
-		"short": "PIR",
-		"prefix": "CRS",
-		"color": Color(0.95, 0.42, 0.85),
-		"pros": "Hidden frontier bases & hit-and-run raiders",
-		"cons": "No formal shipyards",
-		"annual_budget": 0,
-		"start_treasury": 0,
-		"start_missiles": 1200,
-		"start_spares": 200,
-		"start_approval": 50.0,
-		"trade_mult": 1.0,
-		"yard_mult": 0.5,
-		"upkeep_mult": 0.5,
-		"crew_bonus": 0.88,
-		"ship_pool": ["liberator", "gryf", "cheslav", "bastogne"],
-	},
-	"solarian": {
-		"name": "Solarian League Navy",
-		"short": "SLN",
-		"prefix": "SLNS",
-		"color": Color(1.0, 0.72, 0.24),
-		"pros": "Vast Battle Fleet wallers & OFS Frontier Fleet task forces",
-		"cons": "Rigid Old Chicago bureaucracy & outdated pre-pod doctrine",
-		"annual_budget": 0,
-		"start_treasury": 0,
-		"start_missiles": 3000,
-		"start_spares": 500,
-		"start_approval": 60.0,
-		"trade_mult": 1.0,
-		"yard_mult": 1.0,
-		"upkeep_mult": 0.5,
-		"crew_bonus": 0.96,
-		"ship_pool": ["medusa_sdp", "conqueror", "prince_consort", "apollo", "courageous", "falcon"],
-	},
-}
+# Build 419 (Packet 20): 4X balance tables loaded from data/strategic/*.json via StrategicBalanceData.
+static var FACTION_DEFS: Dictionary = {}
+static var CLASS_POWER: Dictionary = {}
+static var COMMAND_SPAN_BASE: int = 7
+static var COMMAND_SPAN_BURES_PCT_PER_EXCESS: float = 0.08
+static var COMMAND_SPAN_ADMIN_CR_BASE: float = 45.0
+static var COMMAND_SPAN_ADMIN_CR_HIGH: float = 65.0
+static var FORT_TIERS: Dictionary = {}
 
-const CLASS_POWER := {
-	"basic_lac": 14.0, "shrike_lac": 24.0, "ferret_lac": 25.0, "katana_lac": 22.0,
-	"falcon": 18.0, "bastogne": 19.0, "dolch": 19.0, "gryf": 17.0, "liberator": 20.0,
-	"courageous": 28.0, "brilliance": 28.0, "nachtschatten": 29.0, "cheslav": 26.0, "wroclaw": 28.0,
-	"apollo": 36.0, "crusader": 42.0, "prince_consort": 44.0, "conqueror": 40.0, "telmach": 38.0, "emden": 42.0,
-	"star_knight": 62.0, "sword": 58.0, "jarmon": 55.0,
-	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
-	"astra": 130.0, "minotaur_clac": 142.0, "medusa_sdp": 165.0, "roland_ddp": 46.0,
-	"wayfarer_q": 28.0, "pathfinder": 15.0,
-	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 16.0, "vauban_minelayer": 16.0, "vulcan_tender": 16.0, "korsarz_minelayer": 15.0, "schronienie": 92.0,
-}
+
+static func _static_init() -> void:
+	reload_balance_data()
+
+
+static func reload_balance_data() -> void:
+	FACTION_DEFS = BalanceDataType.get_faction_defs({
+		"manticore": {"name": "Star Kingdom of Manticore", "short": "RMN", "prefix": "HMS", "color": Color(0.28, 0.86, 1.0), "pros": "", "cons": "", "annual_budget": 1800, "start_treasury": 900, "start_missiles": 2400, "start_spares": 420, "start_approval": 72.0, "trade_mult": 1.35, "yard_mult": 1.0, "upkeep_mult": 1.05, "crew_bonus": 1.15, "ship_pool": ["falcon"]},
+		"neutral": {"name": "Independent Star Polities", "short": "IND", "prefix": "INS", "color": Color(0.72, 0.76, 0.84), "pros": "", "cons": "", "annual_budget": 400, "start_treasury": 300, "start_missiles": 600, "start_spares": 150, "start_approval": 70.0, "trade_mult": 1.0, "yard_mult": 0.8, "upkeep_mult": 1.0, "crew_bonus": 1.0, "ship_pool": ["falcon"]},
+	})
+	CLASS_POWER = BalanceDataType.get_class_power({"falcon": 18.0})
+	var cs: Dictionary = BalanceDataType.get_command_span({})
+	COMMAND_SPAN_BASE = int(cs.get("base", 7))
+	COMMAND_SPAN_BURES_PCT_PER_EXCESS = float(cs.get("bures_pct_per_excess", 0.08))
+	COMMAND_SPAN_ADMIN_CR_BASE = float(cs.get("admin_cr_base", 45.0))
+	COMMAND_SPAN_ADMIN_CR_HIGH = float(cs.get("admin_cr_high", 65.0))
+	FORT_TIERS = BalanceDataType.get_fort_tiers({
+		1: {"cr": 140.0, "spares": 35, "upkeep_cr": 20.0, "label": "Orbital Fort T1"},
+		2: {"cr": 240.0, "spares": 60, "upkeep_cr": 45.0, "label": "Orbital Fort T2"},
+		3: {"cr": 380.0, "spares": 95, "upkeep_cr": 80.0, "label": "Orbital Fort T3"},
+	})
 
 const ROLE_FULL_LABELS := {
 	"LAC": "Light Attack Craft (LAC)",
@@ -283,10 +174,6 @@ const SHIP_NAMES := {
 	],
 }
 
-const COMMAND_SPAN_BASE := 7
-const COMMAND_SPAN_BURES_PCT_PER_EXCESS := 0.08
-const COMMAND_SPAN_ADMIN_CR_BASE := 45.0
-const COMMAND_SPAN_ADMIN_CR_HIGH := 65.0
 const GALAXY_SYSTEMS_MIN := 24
 const GALAXY_SYSTEMS_MAX := 80
 const GALAXY_SYSTEMS_DEFAULT_RANDOM := 50
@@ -295,11 +182,6 @@ const ROE_ORDER := ["weapons_free", "defensive", "shadow", "inspect"]
 const CAMPAIGN_SCALE_ORDER := ["quick", "standard", "grand"]
 const DIFFICULTY_ORDER := ["ensign", "commodore", "admiral"]
 const MAX_FORT_TIER := 3
-const FORT_TIERS := {
-	1: {"cr": 140.0, "spares": 35, "upkeep_cr": 20.0, "label": "Orbital Fort T1"},
-	2: {"cr": 240.0, "spares": 60, "upkeep_cr": 45.0, "label": "Orbital Fort T2"},
-	3: {"cr": 380.0, "spares": 95, "upkeep_cr": 80.0, "label": "Orbital Fort T3"},
-}
 const MINE_POSTURE_ORDER := ["none", "guarded", "mined"]
 const MINE_POSTURES := {
 	"none": {"label": "None", "fields": 0, "pods": 0, "upkeep_cr": 0.0, "setup_cr": 0.0, "setup_spares": 0},

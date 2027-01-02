@@ -1,0 +1,29 @@
+{
+	"schema_version": 1,
+	"command_span": {
+		"base": 7,
+		"bures_pct_per_excess": 0.08,
+		"admin_cr_base": 45.0,
+		"admin_cr_high": 65.0
+	},
+	"fort_tiers": {
+		"1": {
+			"cr": 140.0,
+			"spares": 35,
+			"upkeep_cr": 20.0,
+			"label": "Orbital Fort T1"
+		},
+		"2": {
+			"cr": 240.0,
+			"spares": 60,
+			"upkeep_cr": 45.0,
+			"label": "Orbital Fort T2"
+		},
+		"3": {
+			"cr": 380.0,
+			"spares": 95,
+			"upkeep_cr": 80.0,
+			"label": "Orbital Fort T3"
+		}
+	}
+}

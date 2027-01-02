@@ -1,0 +1,29 @@
+{
+	"schema_version": 1,
+	"max_level": 5,
+	"repeatable_max_level": 20,
+	"repeatable_bonus_per_lv": 0.02,
+	"base_monthly_lab_floor": 18.0,
+	"faction_rp_mult": {
+		"manticore": 1.28,
+		"andermani": 1.08,
+		"silesia": 0.94,
+		"haven": 0.80
+	},
+	"campaign_scale_rp_mult": {
+		"quick": 1.65,
+		"standard": 1.25,
+		"grand": 1.00
+	},
+	"difficulty_ai_rd_mult": {
+		"ensign": 0.80,
+		"commodore": 1.00,
+		"admiral": 1.20
+	},
+	"faction_doctrine_alloc": {
+		"manticore": {"propulsion": 14.0, "missiles": 24.0, "energy": 14.0, "defenses": 22.0, "sensors": 14.0, "logistics": 12.0},
+		"haven": {"propulsion": 20.0, "missiles": 18.0, "energy": 16.0, "defenses": 14.0, "sensors": 10.0, "logistics": 22.0},
+		"andermani": {"propulsion": 22.0, "missiles": 16.0, "energy": 22.0, "defenses": 14.0, "sensors": 12.0, "logistics": 14.0},
+		"silesia": {"propulsion": 16.0, "missiles": 14.0, "energy": 14.0, "defenses": 16.0, "sensors": 18.0, "logistics": 22.0}
+	}
+}

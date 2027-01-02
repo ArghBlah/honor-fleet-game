@@ -10,6 +10,7 @@ const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
+const BalanceDataType = preload("res://scripts/strategic/strategic_balance_data.gd")
 
 const MAX_SLIPS_PER_YARD := 6
 const UPGRADE_TIER2_CR := 650
@@ -43,47 +44,18 @@ const DIFFICULTY_AI_BUILD_SPEED := {
 	"admiral": 1.15,
 }
 
-# Catalog derived from data/ships.tsv & data/class_mass.tsv for all playable/pirate warship classes.
-# Build 237: Era I-III hull progression gates + canonical Roland DD(P) & Medusa SD(P) pod-layers.
-const SHIP_CATALOG := {
-	"falcon": {"role": "DD", "tons": 70500, "cost_cr": 280, "cost_spares": 56, "crew_req": 45, "build_days": 295.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"bastogne": {"role": "DD", "tons": 88500, "cost_cr": 270, "cost_spares": 56, "crew_req": 45, "build_days": 290.0, "upkeep_cr": 41, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"dolch": {"role": "DD", "tons": 92750, "cost_cr": 300, "cost_spares": 60, "crew_req": 48, "build_days": 305.0, "upkeep_cr": 44, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"gryf": {"role": "FG", "tons": 53500, "cost_cr": 240, "cost_spares": 48, "crew_req": 38, "build_days": 255.0, "upkeep_cr": 36, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"cheslav": {"role": "DD", "tons": 95750, "cost_cr": 280, "cost_spares": 58, "crew_req": 46, "build_days": 295.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"liberator": {"role": "Q-Ship", "label": "Liberator Q-Ship", "tons": 96750, "cost_cr": 330, "cost_spares": 68, "crew_req": 55, "build_days": 330.0, "upkeep_cr": 45, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"courageous": {"role": "CL", "tons": 88250, "cost_cr": 420, "cost_spares": 86, "crew_req": 75, "build_days": 430.0, "upkeep_cr": 57, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"brilliance": {"role": "CL", "tons": 120000, "cost_cr": 410, "cost_spares": 88, "crew_req": 78, "build_days": 430.0, "upkeep_cr": 57, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"nachtschatten": {"role": "CL", "tons": 135750, "cost_cr": 450, "cost_spares": 94, "crew_req": 82, "build_days": 450.0, "upkeep_cr": 62, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"wroclaw": {"role": "CL", "tons": 140250, "cost_cr": 430, "cost_spares": 90, "crew_req": 80, "build_days": 435.0, "upkeep_cr": 59, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"apollo": {"role": "CL", "label": "Apollo CL (Legacy)", "tons": 126000, "cost_cr": 495, "cost_spares": 102, "crew_req": 88, "build_days": 470.0, "upkeep_cr": 66, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"conqueror": {"role": "Heavy CL", "label": "Conqueror Heavy CL", "tons": 145000, "cost_cr": 510, "cost_spares": 108, "crew_req": 92, "build_days": 480.0, "upkeep_cr": 69, "min_yard_tier": 2, "slip_weight": 1, "era_tier": 2, "unlock_gate": "era2_bc"},
-	"crusader": {"role": "CA", "tons": 246500, "cost_cr": 675, "cost_spares": 138, "crew_req": 125, "build_days": 600.0, "upkeep_cr": 87, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"prince_consort": {"role": "CA", "tons": 246500, "cost_cr": 710, "cost_spares": 145, "crew_req": 130, "build_days": 625.0, "upkeep_cr": 90, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"telmach": {"role": "CA", "tons": 225750, "cost_cr": 650, "cost_spares": 135, "crew_req": 120, "build_days": 585.0, "upkeep_cr": 83, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"emden": {"role": "CA", "tons": 284750, "cost_cr": 740, "cost_spares": 152, "crew_req": 135, "build_days": 645.0, "upkeep_cr": 93, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
-	"star_knight": {"role": "BC", "tons": 305250, "cost_cr": 880, "cost_spares": 185, "crew_req": 155, "build_days": 715.0, "upkeep_cr": 108, "min_yard_tier": 2, "slip_weight": 1, "era_tier": 2, "unlock_gate": "era2_bc"},
-	"sword": {"role": "BC", "tons": 286250, "cost_cr": 815, "cost_spares": 168, "crew_req": 145, "build_days": 680.0, "upkeep_cr": 102, "min_yard_tier": 2, "slip_weight": 1, "era_tier": 2, "unlock_gate": "era2_bc"},
-	"jarmon": {"role": "BC", "tons": 268250, "cost_cr": 780, "cost_spares": 160, "crew_req": 140, "build_days": 660.0, "upkeep_cr": 98, "min_yard_tier": 2, "slip_weight": 1, "era_tier": 2, "unlock_gate": "era2_bc"},
-	"mars_b": {"role": "BB", "tons": 477250, "cost_cr": 1200, "cost_spares": 250, "crew_req": 210, "build_days": 880.0, "upkeep_cr": 138, "min_yard_tier": 2, "slip_weight": 2, "era_tier": 2, "unlock_gate": "era2_bb"},
-	"silesia": {"role": "BB", "tons": 613750, "cost_cr": 1240, "cost_spares": 260, "crew_req": 215, "build_days": 910.0, "upkeep_cr": 143, "min_yard_tier": 2, "slip_weight": 2, "era_tier": 2, "unlock_gate": "era2_bb"},
-	"reliant": {"role": "BB", "tons": 881250, "cost_cr": 1400, "cost_spares": 290, "crew_req": 235, "build_days": 980.0, "upkeep_cr": 158, "min_yard_tier": 2, "slip_weight": 2, "era_tier": 2, "unlock_gate": "era2_bb"},
-	"mendelssohn": {"role": "BB", "tons": 896250, "cost_cr": 1360, "cost_spares": 285, "crew_req": 230, "build_days": 960.0, "upkeep_cr": 153, "min_yard_tier": 2, "slip_weight": 2, "era_tier": 2, "unlock_gate": "era2_bb"},
-	"astra": {"role": "SD", "label": "Astra SD (Heavy Auxiliary)", "tons": 7579500, "cost_cr": 2100, "cost_spares": 460, "crew_req": 380, "build_days": 1200.0, "upkeep_cr": 218, "min_yard_tier": 2, "slip_weight": 2, "era_tier": 2, "unlock_gate": "era2_bb"},
-	"roland_ddp": {"role": "DD(P)", "label": "Roland DD(P)", "tons": 115000, "cost_cr": 395, "cost_spares": 82, "crew_req": 58, "build_days": 360.0, "upkeep_cr": 54, "min_yard_tier": 1, "slip_weight": 1, "pod_layer": true, "era_tier": 3, "unlock_gate": "pod"},
-	"medusa_sdp": {"role": "SD(P)", "label": "Medusa SD(P)", "tons": 8200000, "cost_cr": 2350, "cost_spares": 520, "crew_req": 360, "build_days": 1280.0, "upkeep_cr": 240, "min_yard_tier": 2, "slip_weight": 2, "pod_layer": true, "era_tier": 3, "unlock_gate": "pod"},
-	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 340, "cost_spares": 80, "crew_req": 90, "build_days": 190.0, "upkeep_cr": 26, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true, "clac_carrier": true, "lac_bays_max": 2, "lac_launch_rate": 2, "default_lac_wing": ["basic_lac", "basic_lac"], "era_tier": 1, "unlock_gate": ""},
-	"basic_lac": {"role": "LAC", "label": "Patrol LAC Sqn (6x)", "tons": 18000, "cost_cr": 90, "cost_spares": 18, "crew_req": 12, "build_days": 75.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "era_tier": 1, "unlock_gate": ""},
-	"shrike_lac": {"role": "LAC", "label": "Shrike Assault LAC Sqn", "tons": 22000, "cost_cr": 125, "cost_spares": 26, "crew_req": 16, "build_days": 96.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true, "era_tier": 3, "unlock_gate": "clac"},
-	"ferret_lac": {"role": "LAC", "label": "Ferret Missile LAC Sqn", "tons": 22500, "cost_cr": 130, "cost_spares": 28, "crew_req": 16, "build_days": 100.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true, "era_tier": 3, "unlock_gate": "clac"},
-	"katana_lac": {"role": "LAC", "label": "Katana Escort LAC Sqn", "tons": 21500, "cost_cr": 120, "cost_spares": 26, "crew_req": 16, "build_days": 92.0, "upkeep_cr": 17, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true, "era_tier": 3, "unlock_gate": "clac"},
-	"pathfinder": {"role": "SC", "label": "Pathfinder Manned Scout", "tons": 42000, "cost_cr": 215, "cost_spares": 42, "crew_req": 28, "build_days": 195.0, "upkeep_cr": 30, "min_yard_tier": 1, "slip_weight": 1, "is_manned_scout": true, "era_tier": 1, "unlock_gate": ""},
-	"daedalus": {"role": "AUX", "label": "Daedalus Tender (Eng)", "tons": 1900000, "cost_cr": 360, "cost_spares": 85, "crew_req": 72, "build_days": 220.0, "upkeep_cr": 34, "min_yard_tier": 1, "slip_weight": 1, "engineering": true, "era_tier": 1, "unlock_gate": ""},
-	"vauban_minelayer": {"role": "AUX", "label": "Vauban Minelayer (Eng)", "tons": 1920000, "cost_cr": 370, "cost_spares": 88, "crew_req": 74, "build_days": 225.0, "upkeep_cr": 35, "min_yard_tier": 1, "slip_weight": 1, "engineering": true, "era_tier": 1, "unlock_gate": ""},
-	"vulcan_tender": {"role": "AUX", "label": "Vulcan Tender (Eng)", "tons": 1910000, "cost_cr": 365, "cost_spares": 86, "crew_req": 73, "build_days": 222.0, "upkeep_cr": 34, "min_yard_tier": 1, "slip_weight": 1, "engineering": true, "era_tier": 1, "unlock_gate": ""},
-	"korsarz_minelayer": {"role": "AUX", "label": "Korsarz Minelayer (Eng)", "tons": 1820000, "cost_cr": 345, "cost_spares": 80, "crew_req": 68, "build_days": 212.0, "upkeep_cr": 32, "min_yard_tier": 1, "slip_weight": 1, "engineering": true, "era_tier": 1, "unlock_gate": ""},
-	"minotaur_clac": {"role": "CLAC", "label": "Minotaur CLAC", "tons": 7800000, "cost_cr": 1800, "cost_spares": 390, "crew_req": 310, "build_days": 1120.0, "upkeep_cr": 192, "min_yard_tier": 2, "slip_weight": 2, "clac_carrier": true, "lac_bays_max": 6, "lac_launch_rate": 3, "requires_clac": true, "era_tier": 3, "unlock_gate": "clac"},
-}
+# Build 419 (Packet 20): Ship catalog loaded from data/strategic/ship_catalog.json via StrategicBalanceData.
+static var SHIP_CATALOG: Dictionary = {}
+
+
+static func _static_init() -> void:
+	reload_balance_data()
+
+
+static func reload_balance_data() -> void:
+	SHIP_CATALOG = BalanceDataType.get_ship_catalog({
+		"falcon": {"role": "DD", "tons": 70500, "cost_cr": 280, "cost_spares": 56, "crew_req": 45, "build_days": 295.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1, "era_tier": 1, "unlock_gate": ""},
+	})
 
 
 static func effective_build_days(state, base_days: float) -> float:

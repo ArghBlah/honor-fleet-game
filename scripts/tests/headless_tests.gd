@@ -182,6 +182,7 @@ func _initialize() -> void:
 	_test_build_391_music_shuffle_and_courier_docking()
 	_test_build_392_officer_morale_and_counterintel()
 	_test_build_393_tactical_mutiny_and_tribunal()
+	_test_build_419_packet20_data_driven_and_decomp()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -4590,6 +4591,61 @@ func _test_build_393_tactical_mutiny_and_tribunal() -> void:
 	var treas_after: float = float((st.empires["manticore"] as Dictionary).get("treasury", 0.0))
 	_check(str(c_spy.get("kind", "")) == "spy" and bool(xchg_res.get("ok", false)) and absf(treas_after - (treas_before + 120.0)) < 0.01 and OfficerMoraleType.pending_mutiny_cases(st).is_empty(),
 		"Build 393 Tribunal Spy Exchange: strips spy CO, credits +120 Cr treasury, and clears tribunal queue")
+
+
+func _test_build_419_packet20_data_driven_and_decomp() -> void:
+	# 1. Data-Driven 4X Balance Tables (data/strategic/*.json + StrategicBalanceData)
+	var BalanceDataScript = load("res://scripts/strategic/strategic_balance_data.gd")
+	_check(BalanceDataScript != null, "Build 419 BalanceData: script loads cleanly")
+	var val_rep: Dictionary = BalanceDataScript.validate_all()
+	_check(bool(val_rep.get("ok", false)) and (val_rep.get("errors", []) as Array).is_empty(),
+		"Build 419 BalanceData: validate_all() passes with 0 errors (%s)" % [str(val_rep.get("errors", []))])
+	_check(int(val_rep.get("faction_count", 0)) == 7 and int(val_rep.get("class_power_count", 0)) == 40 and int(val_rep.get("fort_tier_count", 0)) == 3 and int(val_rep.get("ship_catalog_count", 0)) == 37 and bool(val_rep.get("bures_loaded", false)),
+		"Build 419 BalanceData: exact JSON table counts (7 factions, 40 class_power, 3 fort_tiers, 37 ship_catalog)")
+	var facs: Dictionary = BalanceDataScript.get_faction_defs()
+	_check(facs.has("manticore") and (facs["manticore"] as Dictionary).get("color") is Color,
+		"Build 419 BalanceData: faction colors parsed into Godot Color")
+	var forts: Dictionary = BalanceDataScript.get_fort_tiers()
+	_check(forts.has(1) and forts.has(2) and forts.has(3),
+		"Build 419 BalanceData: fort_tiers keys converted to int 1/2/3")
+	var bures_bal: Dictionary = BalanceDataScript.get_bures_balance()
+	_check(int(bures_bal.get("max_level", 0)) == 5 and (bures_bal.get("faction_rp_mult", {}) as Dictionary).has("manticore"),
+		"Build 419 BalanceData: bures_balance.json loaded with max_level=5 and faction_rp_mult")
+
+	# 2. Backward-compatible statics wired onto StrategicState, BuShips, and BuRes
+	var StratScript = load("res://scripts/strategic/strategic_state.gd")
+	var BuShipsScript = load("res://scripts/strategic/buships_system.gd")
+	var BuResScript = load("res://scripts/strategic/bures_system.gd")
+	_check(StratScript.FACTION_DEFS.size() == 7 and StratScript.CLASS_POWER.size() == 40 and StratScript.FORT_TIERS.size() == 3,
+		"Build 419 BalanceData: StrategicState static tables populated from JSON")
+	_check(BuShipsScript.SHIP_CATALOG.size() == 37 and BuResScript.MAX_LEVEL == 5 and BuResScript.FACTION_RP_MULT.size() == 4,
+		"Build 419 BalanceData: BuShips and BuRes static tables populated from JSON")
+
+	# 3. Extracted Monolith Modules: TacticalAudioOrchestrator, TacticalSimLoop, GalaxyCanvasRenderer
+	var AudioOrchScript = load("res://scripts/audio/tactical_audio_orchestrator.gd")
+	var SimLoopScript = load("res://scripts/combat/tactical_sim_loop.gd")
+	var GalaxyRendererScript = load("res://scripts/strategic/ui/galaxy_canvas_renderer.gd")
+	_check(AudioOrchScript != null and SimLoopScript != null and GalaxyRendererScript != null,
+		"Build 419 Decomp: TacticalAudioOrchestrator, TacticalSimLoop, and GalaxyCanvasRenderer load cleanly")
+	var audio_orch = AudioOrchScript.new(null)
+	audio_orch.notify_capital_lost(true)
+	audio_orch.notify_battle_ended(false)
+	var snap: Dictionary = audio_orch.get_state_snapshot()
+	_check(bool(snap.get("capital_lost", false)) and bool(snap.get("recent_4x_defeat", false)),
+		"Build 419 TacticalAudioOrchestrator: tracks capital_lost and recent_4x_defeat state cleanly")
+	var sim_lp = SimLoopScript.new(null)
+	sim_lp.step_frame_exec(0.016)
+	sim_lp.run_cycle_end_periodic(10.0)
+	_check(sim_lp.has_signal("cycle_periodic_ticked") and sim_lp.has_signal("continuous_plan_paused"),
+		"Build 419 TacticalSimLoop: exposes clean cycle_periodic_ticked and continuous_plan_paused signals")
+	var map_ui: Control = load("res://scripts/strategic/strategic_map_ui.gd").new()
+	var gal_ren = GalaxyRendererScript.new(map_ui)
+	_check(gal_ren != null and gal_ren.has_method("draw") and gal_ren.host == map_ui,
+		"Build 419 GalaxyCanvasRenderer: binds cleanly to StrategicMapUI host")
+	map_ui.free()
+	var PlaytestScript = load("res://scripts/playtest.gd")
+	_check(str(PlaytestScript.BUILD_LABEL) == "419",
+		"Build 419 Version: BUILD_LABEL bumped to 419")
 
 
 

@@ -35,6 +35,8 @@ const ShowcaseDirectorType = preload("res://scripts/scenarios/showcase_director.
 const ShowcaseOverlayType = preload("res://scripts/ui/showcase_overlay.gd") # Build 341
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
+const TacticalAudioOrchestratorType = preload("res://scripts/audio/tactical_audio_orchestrator.gd") # Build 419
+const TacticalSimLoopType = preload("res://scripts/combat/tactical_sim_loop.gd") # Build 419
 const UiAudioType = preload("res://scripts/audio/ui_audio.gd")           # Build 405
 const TacticalLodClusterType = preload("res://scripts/ui/tactical_lod_cluster.gd") # Build 384/405
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
@@ -159,6 +161,8 @@ var showcase_overlay: ShowcaseOverlayType
 var vector_vfx: VectorVfxType
 var tactical_audio: TacticalAudioType
 var music_manager: MusicManagerType
+var audio_orchestrator: TacticalAudioOrchestratorType
+var sim_loop: TacticalSimLoopType
 var beam_ops: BeamOpsType
 var pod_ops: PodOpsType
 var lac_ops: LacOpsType
@@ -259,7 +263,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "418"
+const BUILD_LABEL := "419"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -519,16 +523,6 @@ var last_click_ship_id := ""              # Build 124: double-click whole-group 
 var last_click_ship_ms := 0
 var sync_launch_enabled := true
 var status_refresh_accum := 0.0
-var _audio_threat_accum: float = 0.0
-var _cached_live_msl_n: int = 0
-# Build 387: Adaptive music sub-state & stinger tracking.
-var _music_battle_shots_fired: bool = false
-var _music_battle_capital_lost: bool = false
-var _music_battle_capital_lost_sec: float = 0.0
-var _music_last_game_time: float = -1.0
-var _music_recent_4x_defeat: bool = false
-var _music_recent_4x_defeat_sec: float = 0.0
-var _cached_threat_close: bool = false
 var _boot_initializing: bool = false
 var battle_end_pending := false
 var stand_down_resolve_until := -1.0
@@ -935,6 +929,8 @@ func _ready() -> void:
 	add_child(titanic_vfx_layer)
 	tactical_audio = TacticalAudioType.new(self)
 	music_manager = MusicManagerType.new(self)
+	audio_orchestrator = TacticalAudioOrchestratorType.new(self)
+	sim_loop = TacticalSimLoopType.new(self)
 	beam_ops = BeamOpsType.new(self)
 	pod_ops = PodOpsType.new(self)
 	lac_ops = LacOpsType.new(self)
@@ -3483,72 +3479,13 @@ func _on_drop_to_planning_now() -> void:
 
 
 func _run_cycle_end_periodic(elapsed: float) -> void:
-	_continuous_periodic_accum += maxf(0.0, elapsed)
-	while _continuous_periodic_accum >= CYCLE_SECONDS - 0.001:
-		_continuous_periodic_accum = maxf(0.0, _continuous_periodic_accum - CYCLE_SECONDS)
-		for s in fleet:
-			engineering_ops._resolve_overthrust_burnout(s)
-			damage_control_ops._damage_control(s)
-			_update_stamina(s)
-		if pod_ops != null:
-			pod_ops.on_cycle_end(CYCLE_SECONDS)
-		QShipOpsType.tick_cycle_end(fleet)
-		if mutiny_ops != null:
-			mutiny_ops.tick_cycle_end()
-		for s in hostiles:
-			strike_ops._ai_consider_surrender(s)
-		strike_ops._ai_consider_fleet_surrender()
-		if GameSettingsType.is_continuous_mode():
-			_escort_checks()
-			_last_escort_check_gt = game_time
-		if scenario_rt != null:
-			scenario_rt.on_cycle_end()
+	if sim_loop != null:
+		sim_loop.run_cycle_end_periodic(elapsed)
 
 
 func _enter_continuous_plan_pause(reason: String = "Manual pause") -> void:
-	if replay_mode or (state != "exec" and state != "pause"):
-		return
-	var elapsed: float = clampf(cycle_t, 0.0, CYCLE_SECONDS)
-	if cycle_event_log != null and not cycle_event_log.sealed:
-		cycle_event_log.duration = maxf(0.1, elapsed)
-		cycle_event_log.finish(_battle_snapshot())
-		if elapsed >= 0.25:
-			replay_history.append(cycle_event_log)
-			if replay_ops != null:
-				replay_ops.cache_sealed_cycle(cycle_event_log)
-			if replay_history.size() > 40:
-				replay_history.remove_at(0)
-				if replay_cycle_option != null and replay_cycle_option.item_count > 0:
-					replay_cycle_option.remove_item(0)
-			if replay_cycle_option != null:
-				if replay_cycle_option.item_count == 0:
-					replay_cycle_option.clear()
-				replay_cycle_option.add_item("Cycle %d (%.1fs)" % [int(cycle_event_log.cycle_number), elapsed])
-				replay_cycle_option.select(replay_cycle_option.item_count - 1)
-				replay_cycle_option.disabled = false
-	var carry: Array = []
-	for q in queue:
-		var qt: float = float(q.get("t", 0.0))
-		if qt > elapsed - QUEUE_EPSILON:
-			q["t"] = maxf(0.0, qt - elapsed)
-			carry.append(q)
-	queue = carry
-	_run_cycle_end_periodic(elapsed)
-	if battle_end_pending:
-		_end_game()
-		return
-	_sim_accum = 0.0
-	state = "plan"
-	pause_reason = reason
-	turn += 1
-	cycle_t = 0.0
-	if time_slider != null:
-		time_slider.value = 0.0
-	_sync_launch_spin(_current_launch_capacity(), launch_spin_auto_full)
-	if tactical_audio != null:
-		tactical_audio.play("ui_click")
-	_update_status()
-	queue_redraw()
+	if sim_loop != null:
+		sim_loop.enter_continuous_plan_pause(reason)
 
 
 func _on_commit(silent_auto: bool = false) -> void:
@@ -4765,88 +4702,8 @@ func _prewarm_fleet_3d_models(ships: Array) -> void:
 
 func _process(delta: float) -> void:
 	var overlay_blocks_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
-	if tactical_audio != null:
-		var in_tac_audio: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario" and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
-		_audio_threat_accum += delta
-		if not in_tac_audio:
-			_cached_live_msl_n = 0
-			_cached_threat_close = false
-		elif _audio_threat_accum >= 0.20:
-			_audio_threat_accum = 0.0
-			var live_msl_n_scan: int = 0
-			var threat_close_scan: bool = false
-			const THREAT_R2: float = 35.0 * 35.0
-			for m_a in missiles:
-				var ma: Dictionary = m_a as Dictionary
-				if bool(ma["dead"]):
-					continue
-				live_msl_n_scan += 1
-				if not threat_close_scan and _is_hostile_salvo(ma):
-					var mt: Dictionary = ma.get("target", {}) as Dictionary
-					if not mt.is_empty() and not _is_hostile(mt) and Vector2(ma["pos"]).distance_squared_to(Vector2(mt.get("pos", Vector2.ZERO))) <= THREAT_R2:
-						threat_close_scan = true
-			_cached_live_msl_n = live_msl_n_scan
-			_cached_threat_close = threat_close_scan
-		var live_msl_n: int = _cached_live_msl_n
-		var threat_close: bool = _cached_threat_close
-		var combat_heat: float = 0.0
-		if in_tac_audio and state == "exec":
-			combat_heat = 0.25
-			if live_msl_n > 0:
-				combat_heat += 0.35
-			if threat_close:
-				combat_heat += 0.35
-			for f_ot in friendlies:
-				if bool((f_ot as Dictionary).get("alive", false)) and bool((f_ot as Dictionary).get("overthrust", false)):
-					combat_heat += 0.25
-					break
-			combat_heat = clampf(combat_heat, 0.0, 1.0)
-		var in_strat_audio: bool = (strategic_ui != null and strategic_ui.visible) and not (main_menu_ui != null and main_menu_ui.visible) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
-		var zoom_meter_a: float = TacticalLodClusterType.zoom_to_meter(zoom, ZOOM_MIN, ZOOM_MAX) if in_tac_audio else 50.0
-		var bd_spec_a: Dictionary = tactical_map_draw_ops.get_backdrop_spec() if tactical_map_draw_ops != null else {}
-		var amb_biome_a: String = TacticalAudioType.resolve_ambient_biome(in_tac_audio, in_strat_audio, strategic_ui != null and bool(strategic_ui.system_view_active), bd_spec_a)
-		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta, in_strat_audio, amb_biome_a, zoom_meter_a)
-		tactical_audio.step_cic_chatter(delta, in_tac_audio, state == "exec", live_msl_n)
-		var in_battle_mix: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario"
-		var tac_paused_mix: bool = ((state != "exec" and state != "over") or PauseMenuOverlayType.is_open()) and not SettingsOverlayType.is_open()
-		tactical_audio.step_mix(delta, tac_paused_mix, in_battle_mix, zoom_meter_a)
-	if music_manager != null:
-		var music_ctx: String = "intro"
-		var music_sub: String = "intro_main"
-		if main_menu_ui != null and main_menu_ui.visible:
-			music_ctx = "intro"
-			music_sub = "intro_main"
-		elif strategic_ui != null and strategic_ui.visible:
-			music_ctx = "4x"
-			if _music_recent_4x_defeat_sec > 0.0:
-				_music_recent_4x_defeat_sec = maxf(0.0, _music_recent_4x_defeat_sec - delta)
-			_music_recent_4x_defeat = _music_recent_4x_defeat_sec > 0.0
-			var at_war_m: bool = false
-			var crisis_m: bool = false
-			if strategic_state != null:
-				var pf_m: String = str(strategic_state.player_faction)
-				at_war_m = DiplomacySystemType.is_at_war_with_any_major(strategic_state, pf_m)
-				crisis_m = DiplomacySystemType.get_war_exhaustion(strategic_state, pf_m) >= 45.0
-			music_sub = MusicManagerType.resolve_4x_substate(at_war_m, crisis_m, _music_recent_4x_defeat)
-		else:
-			music_ctx = "battle"
-			if game_time < _music_last_game_time or state == "place":
-				_music_battle_shots_fired = false
-				_music_battle_capital_lost = false
-				_music_battle_capital_lost_sec = 0.0
-			elif state == "exec" and _music_battle_capital_lost_sec > 0.0:
-				_music_battle_capital_lost_sec = maxf(0.0, _music_battle_capital_lost_sec - delta)
-				_music_battle_capital_lost = _music_battle_capital_lost_sec > 0.0
-			_music_last_game_time = game_time
-			if not _music_battle_shots_fired and (not missiles.is_empty() or not beam_effects.is_empty()):
-				_music_battle_shots_fired = true
-				music_manager.play_stinger("first_salvo")
-			var has_contact_m: bool = (not hostiles.is_empty() and _any_alive(hostiles))
-			var close_energy_m: bool = (not beam_effects.is_empty()) or _cached_threat_close
-			var heat_m: float = clampf((0.25 if state == "exec" else 0.12) + (0.35 if _cached_live_msl_n > 0 else 0.0) + (0.35 if _cached_threat_close else 0.0), 0.0, 1.0)
-			music_sub = MusicManagerType.resolve_battle_substate(has_contact_m, _music_battle_shots_fired, heat_m, _music_battle_capital_lost, close_energy_m)
-		var music_fac: String = str(strategic_state.player_faction) if strategic_state != null else _side_faction(false)
-		music_manager.step(delta, music_ctx, music_sub, music_fac)
+	if audio_orchestrator != null:
+		audio_orchestrator.step(delta, overlay_blocks_tac)
 	if tactical_header != null:
 		tactical_header.visible = not overlay_blocks_tac
 	if overlay_blocks_tac and estimate_strip != null:
@@ -4934,60 +4791,8 @@ func _process(delta: float) -> void:
 			_refresh_tactical_radar()
 			queue_redraw()
 	_flush_log()
-	if replay_mode:
-		if vector_vfx != null:
-			vector_vfx.step(delta, 0.0, false)
-		if replay_playing:
-			_set_replay_time(replay_time + delta * replay_speed)
-			queue_redraw()
-		return
-	if state != "exec":
-		if vector_vfx != null:
-			vector_vfx.step(delta, 0.0, false)
-		return
-	# Build 401 (Packet 08): Dramatic real-time micro-hitstop on onscreen capital detonations
-	if _hitstop_left > 0.0:
-		_hitstop_left = maxf(0.0, _hitstop_left - minf(delta, 0.05))
-		if vector_vfx != null:
-			vector_vfx.step(delta, 0.0, false)
-		queue_redraw()
-		return
-	var exec_dt: float = minf(delta, 0.1) * TIME_SCALE * sim_speed
-	_sim_accum = minf(_sim_accum + exec_dt, SIM_STEP * 32.0)
-	var frame_sim_start: int = Time.get_ticks_usec()
-	var steps_run: int = 0
-	const MAX_STEPS_PER_FRAME: int = 24
-	while _sim_accum >= SIM_STEP and state == "exec" and steps_run < MAX_STEPS_PER_FRAME:
-		if steps_run > 0 and Time.get_ticks_usec() - frame_sim_start >= FRAME_SIM_BUDGET_US:
-			break
-		var step_start: int = Time.get_ticks_usec()
-		_step(SIM_STEP)
-		perf_sim_ms = lerpf(perf_sim_ms, float(Time.get_ticks_usec() - step_start) / 1000.0, 0.1)
-		_sim_accum -= SIM_STEP
-		steps_run += 1
-	var actual_exec_dt: float = float(steps_run) * SIM_STEP
-	var vfx_dt: float = actual_exec_dt / maxf(0.001, TIME_SCALE)
-	if vector_vfx != null:
-		vector_vfx.step(delta, vfx_dt, state == "exec")
-	if actual_exec_dt > 0.0:
-		_step_timed_effects(flash, actual_exec_dt, 2.5)
-		_step_timed_effects(ew_burst_effects, vfx_dt)
-		_step_timed_effects(shimmer_effects, vfx_dt)
-		_step_timed_effects(explosion_effects, vfx_dt)
-		_step_timed_effects(beam_effects, vfx_dt)
-		_step_timed_effects(laser_head_effects, vfx_dt)
-		_step_timed_effects(ecm_effects, vfx_dt)
-		_step_timed_effects(pd_effects, vfx_dt)
-		light_show_ops._fx_step(vfx_dt)
-		if showcase_director != null and showcase_director.is_active():
-			var sc_tick: String = showcase_director.tick_guidance(self, vfx_dt)
-			if sc_tick == "pause_beat":
-				state = "pause"
-				if showcase_overlay != null:
-					showcase_overlay.sync(showcase_director.status(), sim_speed)
-				_update_status()
-	_flush_log()
-	queue_redraw()
+	if sim_loop != null:
+		sim_loop.step_frame_exec(delta)
 
 
 func _sync_speed_buttons() -> void:
@@ -7832,10 +7637,8 @@ func _end_game() -> void:
 	launch_btn.disabled = true
 	boarding_ops._secure_boardings()
 	var _won_music: bool = (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won") or (not (scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost") and not _any_alive(hostiles))
-	_music_recent_4x_defeat_sec = 0.0 if _won_music else 240.0
-	_music_recent_4x_defeat = not _won_music
-	if music_manager != null:
-		music_manager.play_stinger("battle_victory" if _won_music else "battle_defeat")
+	if audio_orchestrator != null:
+		audio_orchestrator.notify_battle_ended(_won_music)
 	if scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won":
 		_log("[color=green]Scenario Victory! %s[/color]" % scenario_rt.scenario_end_reason)
 	elif scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost":
@@ -8442,13 +8245,8 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 
 # Build 121 / Build 337: 4-Channel Audio Volume Sync & Q-Ship Unmask / Ambush AI Helpers.
 func _sync_audio_volume_from_settings() -> void:
-	var vol := GameSettingsType.sfx_volume()
-	if tactical_audio != null:
-		tactical_audio.sync_volumes_from_settings()
-	if music_manager != null:
-		music_manager.sync_volume_from_settings()
-	if audio_vol_slider != null:
-		audio_vol_slider.set_value_no_signal(roundf(vol * 100.0))
+	if audio_orchestrator != null:
+		audio_orchestrator.sync_volumes_from_settings()
 
 
 func _refresh_qship_controls() -> void:
@@ -9218,10 +9016,8 @@ func _ship_explodes(s: Dictionary) -> void:
 	if tons >= 450000:
 		if scenario_rt != null:
 			scenario_rt.spawn_wreck_cloud(Vector2(s["pos"]), _shown_name(s))
-		_music_battle_capital_lost_sec = 75.0
-		_music_battle_capital_lost = true
-		if music_manager != null:
-			music_manager.play_stinger("capital_loss_hostile" if _is_hostile(s) else "capital_loss_friendly")
+		if audio_orchestrator != null:
+			audio_orchestrator.notify_capital_lost(_is_hostile(s))
 		if GameSettingsType.screen_shake_enabled() and not replay_mode and DisplayServer.get_name() != "headless" and last_px > 0.001:
 			var exp_sp: Vector2 = last_mid_screen + (Vector2(s["pos"]) - last_mid_world) * last_px
 			if Rect2(Vector2.ZERO, size).has_point(exp_sp):

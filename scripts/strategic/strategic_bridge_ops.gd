@@ -38,8 +38,8 @@ func _open_main_menu() -> void:
 
 
 func _on_menu_new_strategic_campaign(faction_id: String, galaxy_opts: Dictionary = {}) -> void:
-	g._music_recent_4x_defeat_sec = 0.0
-	g._music_recent_4x_defeat = false
+	if g.audio_orchestrator != null:
+		g.audio_orchestrator.clear_recent_4x_defeat()
 	g.strategic_state.new_campaign(faction_id, int(galaxy_opts.get("seed", 0)), galaxy_opts)
 	g.strategic_state.save_to_disk()
 	g.main_menu_ui.visible = false
@@ -50,8 +50,8 @@ func _on_menu_new_strategic_campaign(faction_id: String, galaxy_opts: Dictionary
 
 
 func _on_menu_continue_strategic_campaign() -> void:
-	g._music_recent_4x_defeat_sec = 0.0
-	g._music_recent_4x_defeat = false
+	if g.audio_orchestrator != null:
+		g.audio_orchestrator.clear_recent_4x_defeat()
 	if not g.strategic_state.load_from_disk():
 		var err_s: String = str(g.strategic_state.last_load_error)
 		if err_s == "":
