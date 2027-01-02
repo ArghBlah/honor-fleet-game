@@ -56,6 +56,7 @@ var _window_mode_btns: Dictionary = {}
 var _vsync_check: CheckBox
 var _max_fps_btns: Dictionary = {}
 var _msaa_btns: Dictionary = {}
+var _hdr_bloom_check: CheckBox
 var _edge_scroll_check: CheckBox
 var _invert_wheel_check: CheckBox
 var _pan_speed_slider: HSlider
@@ -603,6 +604,18 @@ func _build_ui() -> void:
 		)
 		msaa_row.add_child(mbtn)
 		_msaa_btns[mval] = mbtn
+
+	_hdr_bloom_check = CheckBox.new()
+	_hdr_bloom_check.text = "HDR 2D / Neon Glow (Off = Faster 1080p SDR)"
+	_hdr_bloom_check.tooltip_text = "Optional HDR 2D bloom & neon glow pass. Leaving this OFF (default) keeps 1080p SDR crisp and saves ~6 ms GPU and ~500 MB RAM on Apple Silicon M3."
+	_hdr_bloom_check.toggled.connect(func(pressed: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_hdr_bloom_enabled(pressed, true)
+		video_settings_changed.emit()
+		refresh()
+	)
+	_video_page.add_child(_hdr_bloom_check)
 
 	_video_page.add_child(HSeparator.new())
 
@@ -1286,6 +1299,7 @@ func _build_ui() -> void:
 		GameSettingsType.set_invert_zoom_wheel(GameSettingsType.DEFAULT_INVERT_ZOOM_WHEEL, false)
 		GameSettingsType.set_screen_shake_enabled(GameSettingsType.DEFAULT_SCREEN_SHAKE_ENABLED, false)
 		GameSettingsType.set_reduce_flashes(GameSettingsType.DEFAULT_REDUCE_FLASHES, false)
+		GameSettingsType.set_hdr_bloom_enabled(GameSettingsType.DEFAULT_HDR_BLOOM_ENABLED, false)
 		var def_tfm: String = GameSettingsType.set_tactical_flow_mode(GameSettingsType.DEFAULT_TACTICAL_FLOW_MODE, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		video_settings_changed.emit()
@@ -1912,6 +1926,8 @@ func refresh() -> void:
 		_screen_shake_check.set_pressed_no_signal(GameSettingsType.screen_shake_enabled())
 	if _reduce_flashes_check != null:
 		_reduce_flashes_check.set_pressed_no_signal(GameSettingsType.reduce_flashes())
+	if _hdr_bloom_check != null:
+		_hdr_bloom_check.set_pressed_no_signal(GameSettingsType.hdr_bloom_enabled())
 	var cur_sm: String = GameSettingsType.ship_render_mode()
 	for smid in ship_mode_btns.keys():
 		var sb: Button = ship_mode_btns[smid]

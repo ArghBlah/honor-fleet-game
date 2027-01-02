@@ -263,7 +263,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "420"
+const BUILD_LABEL := "421"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1071,8 +1071,13 @@ func _ready() -> void:
 	settings_ui.tactical_flow_changed.connect(_on_tactical_flow_changed)
 	settings_ui.video_settings_changed.connect(func() -> void:
 		GameSettingsType.apply_video_settings()
-		if vector_vfx != null and vector_vfx.ship_3d_layer != null:
-			vector_vfx.ship_3d_layer.set_msaa_level(GameSettingsType.msaa_3d())
+		var hdr_on: bool = GameSettingsType.hdr_bloom_enabled()
+		if vector_vfx != null:
+			vector_vfx.set_bloom_enabled(hdr_on)
+			if vector_vfx.ship_3d_layer != null:
+				vector_vfx.ship_3d_layer.set_msaa_level(GameSettingsType.msaa_3d())
+		if bloom_check != null:
+			bloom_check.set_pressed_no_signal(hdr_on)
 		queue_redraw()
 	)
 	settings_ui.export_debug_replay_requested.connect(_on_export_debug_replay_requested)

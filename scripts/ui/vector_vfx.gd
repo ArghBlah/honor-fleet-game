@@ -127,6 +127,10 @@ var warp_waves: Array = []              # Geometry Wars space-time ripple impuls
 var impact_puffs: Array = []            # tactile contained dust/vapor puffs + core flash on hull impact
 var puff_cursor := 0
 var vfx_rng := RandomNumberGenerator.new()
+# Build 421 (Phase 1): Reusable indexed-triangle batch buffers for zero-alloc ship contrail ribbons.
+var _ct_pts := PackedVector2Array()
+var _ct_cols := PackedColorArray()
+var _ct_idx := PackedInt32Array()
 
 static var _unit_circle_cache: Dictionary = {}
 
@@ -255,6 +259,7 @@ func set_nebula_visible(on: bool) -> void:
 func setup_gpu_bloom() -> void:
 	if g == null:
 		return
+	bloom_enabled = GameSettingsType.hdr_bloom_enabled()
 	var vp: Viewport = g.get_viewport()
 	if vp != null:
 		vp.use_hdr_2d = bloom_enabled
@@ -1403,23 +1408,23 @@ func sync_gpu_vfx(titanic_layer: Node, mid_world: Vector2, mid_screen: Vector2, 
 			var t_f: float = clampf(float(fb["age"]) / maxf(0.05, float(fb["life"])), 0.0, 1.0)
 			var r_f: float = minf(max_fb_r, lerpf(float(fb["r0"]), float(fb["r1"]), 1.0 - pow(1.0 - t_f, 2.4)) * px)
 			titanic_layer.add_fireball(f_pos, r_f, float(fb["rot"]), fb["col"] as Color, t_f, float(fb["seed"]), float(fb["hdr"]), float(fb["mode"]))
-	# 2. Update screen-space shockwave refraction overlay (0 GPU cost when calm)
-	if back_buffer_copy == null or shockwave_canvas == null or shockwave_mat == null:
+	# 2. Zero-copy additive shockwave rings (Build 421: eliminates mid-frame BackBufferCopy HDR resolve)
+	if back_buffer_copy != null:
+		back_buffer_copy.visible = false
+	if shockwave_canvas != null:
+		shockwave_canvas.visible = false
+	if titanic_layer == null:
 		return
 	var hide_sw: bool = breakup_vfx.shockwaves.is_empty() or bool(g.replay_mode) or str(g.state) == "edit_scenario" or (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible))
 	if hide_sw:
-		back_buffer_copy.visible = false
-		shockwave_canvas.visible = false
 		return
 	var vp: Viewport = g.get_viewport()
 	var vp_sz: Vector2 = vp.get_visible_rect().size if vp != null else g.size
 	if vp_sz.y <= 1.0:
 		return
-	var aspect_val: float = vp_sz.x / vp_sz.y
-	var arr_waves: Array[Vector4] = []
-	var arr_cols: Array[Vector4] = []
 	var max_n: int = mini(ShipBreakupVfxType.MAX_SHOCKWAVES, breakup_vfx.shockwaves.size())
-	var active_n: int = 0
+	var sw_hdr: float = 1.65 if bloom_enabled else 1.0
+	var rf_mult: float = 0.45 if GameSettingsType.reduce_flashes() else 1.0
 	for wi in range(max_n):
 		var sw: Dictionary = breakup_vfx.shockwaves[wi] as Dictionary
 		var t_w: float = clampf(float(sw["age"]) / maxf(0.1, float(sw["duration"])), 0.0, 1.0)
@@ -1427,28 +1432,12 @@ func sync_gpu_vfx(titanic_layer: Node, mid_world: Vector2, mid_screen: Vector2, 
 		if sc_w.x < -vp_sz.x * 0.5 or sc_w.x > vp_sz.x * 1.5 or sc_w.y < -vp_sz.y * 0.5 or sc_w.y > map_h + vp_sz.y * 0.5:
 			continue
 		var grow_w: float = 1.0 - pow(1.0 - t_w, 2.3)
-		var r_uv: float = (float(sw["max_radius"]) * px * grow_w) / vp_sz.y
-		var str_w: float = float(sw["strength"]) * pow(1.0 - t_w, 1.25) * (0.45 if GameSettingsType.reduce_flashes() else 1.0)
-		var wc: Color = sw["col"] as Color
-		var thick_uv: float = maxf(0.014, r_uv * float(sw.get("thickness_frac", 0.22)))
-		arr_waves.append(Vector4(sc_w.x / vp_sz.x, sc_w.y / vp_sz.y, r_uv, str_w))
-		arr_cols.append(Vector4(wc.r, wc.g, wc.b, thick_uv))
-		active_n += 1
-	if active_n <= 0:
-		back_buffer_copy.visible = false
-		shockwave_canvas.visible = false
-		return
-	while arr_waves.size() < 8:
-		arr_waves.append(Vector4.ZERO)
-		arr_cols.append(Vector4.ZERO)
-	shockwave_mat.set_shader_parameter("wave_count", active_n)
-	shockwave_mat.set_shader_parameter("waves", arr_waves)
-	shockwave_mat.set_shader_parameter("wave_colors", arr_cols)
-	shockwave_mat.set_shader_parameter("aspect", aspect_val)
-	shockwave_canvas.vp_size = Vector2(vp_sz.x, maxf(vp_sz.y, map_h))
-	back_buffer_copy.visible = true
-	shockwave_canvas.visible = true
-	shockwave_canvas.queue_redraw()
+		var r_px: float = minf(vp_sz.y * 0.55, float(sw["max_radius"]) * px * grow_w)
+		var str_w: float = float(sw["strength"]) * pow(1.0 - t_w, 1.25) * rf_mult
+		if r_px > 4.0 and str_w > 0.01:
+			var wc: Color = sw["col"] as Color
+			var thick_norm: float = clampf(float(sw.get("thickness_frac", 0.22)), 0.06, 0.42)
+			titanic_layer.add_shockwave_ring(sc_w, r_px, wc, thick_norm, str_w, sw_hdr)
 
 
 func draw_impact_puffs(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2) -> void:
@@ -2046,7 +2035,8 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		pd_e["neon_total_us"] = int(pd_e.get("neon_total_us", 0)) + (_prof_t_end - _prof_t_start)
 
 
-# Build 399 (Packet 06): Homeworld-style tapered HDR stern engine contrails reacting to thrust/overthrust/stealth.
+# Build 399 / Build 421 (Phase 1): Single batched indexed-triangle ribbon for all stern engine contrails.
+# Zero per-ship temp arrays, zero draw_polygon()/draw_line() spam, zero triangulation failures!
 func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, hdr_boost: float) -> void:
 	if g == null or px < 1.5:
 		return
@@ -2056,8 +2046,13 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 	var now_t: float = float(g.game_time)
 	var trail_life: float = maxf(1.0, float(g.TRAIL_MAX) * float(g.TRAIL_STEP))
 	var vis_life: float = maxf(1.0, trail_life * 0.62)
+	var inv_vis_life: float = 1.0 / vis_life
 	var core_hdr: float = minf(2.0, hdr_boost * 1.12)
 	var base_w_scale: float = clampf(px * 0.22, 1.4, 5.2)
+	_ct_pts.clear()
+	_ct_cols.clear()
+	_ct_idx.clear()
+	var v_base: int = 0
 	for s_raw in (g.fleet as Array):
 		var s: Dictionary = s_raw as Dictionary
 		if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
@@ -2070,82 +2065,119 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		if n < 1:
 			continue
 		var is_alive_s: bool = bool(s.get("alive", false)) and not bool(s.get("withdrawn", false))
-		var pts: Array[Vector2] = []
-		var ws: PackedFloat32Array = PackedFloat32Array()
-		var ts: PackedFloat32Array = PackedFloat32Array()
-		var pstates: Array[String] = []
-		for i in range(n):
-			var raw_pt: Variant = t_arr[i]
+		var add_live: bool = is_alive_s and not StealthType.is_dark(s)
+		var total: int = n + (1 if add_live else 0)
+		if total < 2:
+			continue
+		var ship_c: Color = Color(g._ship_color(s))
+		var coast_rgb: Color = ship_c.lerp(Color(0.32, 0.44, 0.62), 0.55)
+		var ot_rgb := Color(1.0, 0.72, 0.26)
+		var inv_tot: float = 1.0 / float(maxi(1, total - 1))
+		var prev_w_pt := Vector2.INF
+		var prev_w_m: float = 1.0
+		var prev_t_s: float = -1.0
+		var prev_dark: bool = true
+		var prev_s := Vector2.ZERO
+		var prev_f: float = 0.0
+		var tons_s: float = 0.0
+		var live_stern := Vector2.ZERO
+		var live_wm: float = 1.0
+		var live_pst: String = "drive"
+		if add_live:
+			tons_s = float(g._ship_tons(s))
+			var world_hl: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
+			live_stern = Vector2(s["pos"]) - Vector2.from_angle(float(s["facing"])) * world_hl
+			var is_ot_s: bool = bool(s.get("overthrust", false))
+			var is_c_s: bool = bool(s.get("coast", false)) or float(s.get("plan_thrust", 0.0)) <= 0.04
+			live_pst = "overthrust" if is_ot_s else ("coast" if is_c_s else "drive")
+			live_wm = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_s else (0.58 if is_c_s else 1.0))
+		for i in range(total):
 			var wp := Vector2.INF
 			var wm: float = 1.0
 			var ps: String = "drive"
 			var pt_t: float = -1.0
-			if raw_pt is Dictionary:
-				var pd: Dictionary = raw_pt as Dictionary
-				var pv: Variant = pd.get("pos", Vector2.INF)
-				wp = pv as Vector2 if pv is Vector2 else Vector2.INF
-				wm = float(pd.get("w", 1.0))
-				ps = str(pd.get("p", "drive"))
-				if pd.has("t"):
-					pt_t = float(pd["t"])
-			elif raw_pt is Vector2:
-				wp = raw_pt as Vector2
-			pts.append(wp)
-			ws.append(wm)
-			ts.append(pt_t)
-			pstates.append(ps)
-		# Attach live stern point flush to ship engines so ribbons never lag behind hulls
-		if is_alive_s and not StealthType.is_dark(s):
-			var tons_s: float = float(g._ship_tons(s))
-			var world_hl: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
-			var live_stern: Vector2 = Vector2(s["pos"]) - Vector2.from_angle(float(s["facing"])) * world_hl
-			var is_ot_s: bool = bool(s.get("overthrust", false))
-			var is_c_s: bool = bool(s.get("coast", false)) or float(s.get("plan_thrust", 0.0)) <= 0.04
-			var pst_s: String = "overthrust" if is_ot_s else ("coast" if is_c_s else "drive")
-			var wm_s: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_s else (0.58 if is_c_s else 1.0))
-			pts.append(live_stern)
-			ws.append(wm_s)
-			ts.append(now_t)
-			pstates.append(pst_s)
-		var total: int = pts.size()
-		if total < 2:
-			continue
-		var ship_c: Color = Color(g._ship_color(s))
-		var inv_tot: float = 1.0 / float(maxi(1, total - 1))
-		for i in range(total - 1):
-			var p0_w: Vector2 = pts[i]
-			var p1_w: Vector2 = pts[i + 1]
-			if not p0_w.is_finite() or not p1_w.is_finite() or pstates[i] == "dark" or pstates[i + 1] == "dark":
-				continue
-			if p0_w.distance_squared_to(p1_w) > 1600.0:
-				continue
-			var s0: Vector2 = mid_screen + (p0_w - mid_world) * px
-			var s1: Vector2 = mid_screen + (p1_w - mid_world) * px
-			if not view.has_point(s0) and not view.has_point(s1):
-				continue
-			var seg_d: Vector2 = s1 - s0
-			if seg_d.length_squared() < 0.25:
-				continue
-			var t0: float = float(i) * inv_tot
-			var t1: float = float(i + 1) * inv_tot
-			var age0: float = clampf(1.0 - (now_t - ts[i]) / vis_life, 0.0, 1.0) if ts[i] >= 0.0 else (t0 if is_alive_s else 0.0)
-			var age1: float = clampf(1.0 - (now_t - ts[i + 1]) / vis_life, 0.0, 1.0) if ts[i + 1] >= 0.0 else (t1 if is_alive_s else 0.0)
-			var f0: float = minf(t0, age0)
-			var f1: float = minf(t1, age1)
-			if f0 <= 0.005 and f1 <= 0.005:
-				continue
-			var nrm: Vector2 = Vector2(-seg_d.y, seg_d.x).normalized()
-			var w0: float = base_w_scale * ws[i] * pow(f0, 2.35)
-			var w1: float = base_w_scale * ws[i + 1] * pow(f1, 2.35)
-			var p_cur: String = pstates[i + 1]
-			var glow_rgb: Color = Color(1.0, 0.72, 0.26) if p_cur == "overthrust" else (ship_c.lerp(Color(0.32, 0.44, 0.62), 0.55) if p_cur == "coast" else ship_c)
-			var a_mult: float = 0.54 if p_cur == "overthrust" else (0.16 if p_cur == "coast" else 0.34)
-			var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * pow(f0, 2.6))
-			var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * pow(f1, 2.6))
-			var quad := PackedVector2Array([s0 + nrm * w0, s1 + nrm * w1, s1 - nrm * w1, s0 - nrm * w0])
-			var qcols := PackedColorArray([c0, c1, c1, c0])
-			canvas.draw_polygon(quad, qcols)
-			if f1 > 0.05:
-				var core_a: float = (0.78 if p_cur == "overthrust" else (0.22 if p_cur == "coast" else 0.52)) * pow(f1, 3.2)
-				var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), core_a)
-				canvas.draw_line(s0, s1, core_c, clampf(w1 * 0.24, 0.35, 2.2), true)
+			if i < n:
+				var raw_pt: Variant = t_arr[i]
+				if raw_pt is Dictionary:
+					var pd: Dictionary = raw_pt as Dictionary
+					var pv: Variant = pd.get("pos", Vector2.INF)
+					wp = pv as Vector2 if pv is Vector2 else Vector2.INF
+					wm = float(pd.get("w", 1.0))
+					ps = str(pd.get("p", "drive"))
+					if pd.has("t"):
+						pt_t = float(pd["t"])
+				elif raw_pt is Vector2:
+					wp = raw_pt as Vector2
+			else:
+				wp = live_stern
+				wm = live_wm
+				ps = live_pst
+				pt_t = now_t
+			var cur_dark: bool = (ps == "dark") or (not wp.is_finite())
+			var cur_s: Vector2 = mid_screen + (wp - mid_world) * px if not cur_dark else Vector2.ZERO
+			var t_frac: float = float(i) * inv_tot
+			var age_f: float = clampf(1.0 - (now_t - pt_t) * inv_vis_life, 0.0, 1.0) if pt_t >= 0.0 else (t_frac if is_alive_s else 0.0)
+			var cur_f: float = minf(t_frac, age_f)
+			if i > 0 and not prev_dark and not cur_dark and (prev_f > 0.005 or cur_f > 0.005):
+				if prev_w_pt.distance_squared_to(wp) <= 1600.0 and (view.has_point(prev_s) or view.has_point(cur_s)):
+					var dx: float = cur_s.x - prev_s.x
+					var dy: float = cur_s.y - prev_s.y
+					var len_sq: float = dx * dx + dy * dy
+					if len_sq >= 0.25:
+						var f0_sq: float = prev_f * prev_f
+						var f1_sq: float = cur_f * cur_f
+						var w0: float = base_w_scale * prev_w_m * (f0_sq * sqrt(prev_f))
+						var w1: float = base_w_scale * wm * (f1_sq * sqrt(cur_f))
+						if w0 >= 0.08 or w1 >= 0.08:
+							var inv_l: float = 1.0 / sqrt(len_sq)
+							var nx: float = -dy * inv_l
+							var ny: float = dx * inv_l
+							var glow_rgb: Color = ot_rgb if ps == "overthrust" else (coast_rgb if ps == "coast" else ship_c)
+							var a_mult: float = 0.54 if ps == "overthrust" else (0.16 if ps == "coast" else 0.34)
+							var a0: float = a_mult * (f0_sq * prev_f)
+							var a1: float = a_mult * (f1_sq * cur_f)
+							var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a0)
+							var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a1)
+							_ct_pts.append(Vector2(prev_s.x + nx * w0, prev_s.y + ny * w0))
+							_ct_pts.append(Vector2(cur_s.x + nx * w1, cur_s.y + ny * w1))
+							_ct_pts.append(Vector2(cur_s.x - nx * w1, cur_s.y - ny * w1))
+							_ct_pts.append(Vector2(prev_s.x - nx * w0, prev_s.y - ny * w0))
+							_ct_cols.append(c0)
+							_ct_cols.append(c1)
+							_ct_cols.append(c1)
+							_ct_cols.append(c0)
+							_ct_idx.append(v_base)
+							_ct_idx.append(v_base + 1)
+							_ct_idx.append(v_base + 2)
+							_ct_idx.append(v_base)
+							_ct_idx.append(v_base + 2)
+							_ct_idx.append(v_base + 3)
+							v_base += 4
+							if cur_f > 0.05 and w1 >= 0.35:
+								var cw: float = clampf(w1 * 0.12, 0.25, 1.1)
+								var core_a: float = (0.78 if ps == "overthrust" else (0.22 if ps == "coast" else 0.52)) * (f1_sq * cur_f)
+								var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), core_a)
+								var core_c0 := Color(core_c.r, core_c.g, core_c.b, core_a * (prev_f / maxf(0.01, cur_f)))
+								_ct_pts.append(Vector2(prev_s.x + nx * cw, prev_s.y + ny * cw))
+								_ct_pts.append(Vector2(cur_s.x + nx * cw, cur_s.y + ny * cw))
+								_ct_pts.append(Vector2(cur_s.x - nx * cw, cur_s.y - ny * cw))
+								_ct_pts.append(Vector2(prev_s.x - nx * cw, prev_s.y - ny * cw))
+								_ct_cols.append(core_c0)
+								_ct_cols.append(core_c)
+								_ct_cols.append(core_c)
+								_ct_cols.append(core_c0)
+								_ct_idx.append(v_base)
+								_ct_idx.append(v_base + 1)
+								_ct_idx.append(v_base + 2)
+								_ct_idx.append(v_base)
+								_ct_idx.append(v_base + 2)
+								_ct_idx.append(v_base + 3)
+								v_base += 4
+			prev_w_pt = wp
+			prev_w_m = wm
+			prev_t_s = pt_t
+			prev_dark = cur_dark
+			prev_s = cur_s
+			prev_f = cur_f
+	if not _ct_idx.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), _ct_idx, _ct_pts, _ct_cols)

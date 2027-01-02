@@ -724,9 +724,10 @@ func _build_ui() -> void:
 	opt_ship_vis.add_child(g.decoy_mode_option)
 	g.bloom_check = CheckBox.new()
 	g.bloom_check.text = "Neon Glow"
-	g.bloom_check.button_pressed = false
+	g.bloom_check.button_pressed = GameSettingsType.hdr_bloom_enabled()
 	g.bloom_check.tooltip_text = "Enable optional GPU HDR 2D Bloom & additive neon vector lighting (off by default for 1080p SDR performance)."
 	g.bloom_check.toggled.connect(func(on: bool) -> void:
+		GameSettingsType.set_hdr_bloom_enabled(on, true)
 		if g.vector_vfx != null:
 			g.vector_vfx.set_bloom_enabled(on)
 	)

@@ -33,6 +33,7 @@ const DEFAULT_SHIP_RENDER_MODE := "roll3d"
 const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "roll3d", "legacy"]
 const DEFAULT_BACKDROP_INTENSITY := "standard"
 const VALID_BACKDROP_INTENSITIES := ["subtle", "standard", "vivid"]
+const DEFAULT_HDR_BLOOM_ENABLED := false
 const BASE_THEME_FONT_SIZE := 14
 
 const DEFAULT_DISPATCH_FILTERS := {
@@ -127,6 +128,7 @@ static var _camera_zoom_speed := DEFAULT_CAMERA_ZOOM_SPEED
 static var _invert_zoom_wheel := DEFAULT_INVERT_ZOOM_WHEEL
 static var _screen_shake_enabled := DEFAULT_SCREEN_SHAKE_ENABLED
 static var _reduce_flashes := DEFAULT_REDUCE_FLASHES
+static var _hdr_bloom_enabled := DEFAULT_HDR_BLOOM_ENABLED
 
 
 static func load_settings() -> void:
@@ -168,6 +170,7 @@ static func load_settings() -> void:
 	_invert_zoom_wheel = DEFAULT_INVERT_ZOOM_WHEEL
 	_screen_shake_enabled = DEFAULT_SCREEN_SHAKE_ENABLED
 	_reduce_flashes = DEFAULT_REDUCE_FLASHES
+	_hdr_bloom_enabled = DEFAULT_HDR_BLOOM_ENABLED
 	CicThemeType.set_active_palette(_ui_palette)
 	CicThemeType.set_colorblind_mode(_colorblind_mode)
 	if not FileAccess.file_exists(SETTINGS_PATH):
@@ -256,6 +259,8 @@ static func load_settings() -> void:
 	_screen_shake_enabled = bool(raw_ss) if typeof(raw_ss) == TYPE_BOOL else DEFAULT_SCREEN_SHAKE_ENABLED
 	var raw_rf = d.get("reduce_flashes", DEFAULT_REDUCE_FLASHES)
 	_reduce_flashes = bool(raw_rf) if typeof(raw_rf) == TYPE_BOOL else DEFAULT_REDUCE_FLASHES
+	var raw_hdr = d.get("hdr_bloom_enabled", DEFAULT_HDR_BLOOM_ENABLED)
+	_hdr_bloom_enabled = bool(raw_hdr) if typeof(raw_hdr) == TYPE_BOOL else DEFAULT_HDR_BLOOM_ENABLED
 	# One-time migration to v13 Frontier CIC Slate palette & starkly lit top-down ship sprites
 	if saved_ver < 13:
 		_ui_palette = DEFAULT_UI_PALETTE
@@ -317,6 +322,7 @@ static func save_settings() -> bool:
 		"invert_zoom_wheel": _invert_zoom_wheel,
 		"screen_shake_enabled": _screen_shake_enabled,
 		"reduce_flashes": _reduce_flashes,
+		"hdr_bloom_enabled": _hdr_bloom_enabled,
 	}))
 	f.close()
 	return true
@@ -979,6 +985,21 @@ static func set_reduce_flashes(enabled: bool, persist: bool = true) -> bool:
 	if persist:
 		save_settings()
 	return _reduce_flashes
+
+
+static func hdr_bloom_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _hdr_bloom_enabled
+
+
+static func set_hdr_bloom_enabled(enabled: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_hdr_bloom_enabled = enabled
+	if persist:
+		save_settings()
+	return _hdr_bloom_enabled
 
 
 static func apply_video_settings() -> void:

@@ -60,6 +60,59 @@ var _lod_last_ms: int = 0
 var _zoom_meter_val: float = 39.0
 var _frame_clusters: Array = []
 var _hovered_cluster: Dictionary = {}
+# Build 421 (Phase 1): Reusable ribbon batch buffers, string-width cache & 10 Hz label layout cache.
+var _ribbon_pts := PackedVector2Array()
+var _ribbon_cols := PackedColorArray()
+var _ribbon_idx := PackedInt32Array()
+var _trail_smoke_puffs: int = 0
+var _str_width_cache: Dictionary = {}
+var _lbl_cache_ms: int = -1
+var _lbl_cache_key: String = ""
+var _lbl_cache_mid_world := Vector2.ZERO
+var _lbl_cache_mid_screen := Vector2.ZERO
+var _lbl_cache_px: float = -1.0
+var _lbl_cache_placed: Dictionary = {}
+var _lbl_cache_items: Array = []
+const MAX_EXEC_LABELS_LARGE := 24
+const MAX_TRAIL_SMOKE_PUFFS := 192
+const MAX_FLASH_TEXTS := 24
+
+
+func _cached_str_width(font: Font, txt: String, fsize: int) -> float:
+	var key: String = "%d:%s" % [fsize, txt]
+	if _str_width_cache.has(key):
+		return float(_str_width_cache[key])
+	if _str_width_cache.size() > 512:
+		_str_width_cache.clear()
+	var w: float = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+	_str_width_cache[key] = w
+	return w
+
+
+func _append_ribbon_seg(p0: Vector2, p1: Vector2, half_w: float, col: Color) -> void:
+	var dx: float = p1.x - p0.x
+	var dy: float = p1.y - p0.y
+	var lsq: float = dx * dx + dy * dy
+	if lsq < 0.25:
+		return
+	var inv_l: float = half_w / sqrt(lsq)
+	var nx: float = -dy * inv_l
+	var ny: float = dx * inv_l
+	var vb: int = _ribbon_pts.size()
+	_ribbon_pts.append(Vector2(p0.x + nx, p0.y + ny))
+	_ribbon_pts.append(Vector2(p1.x + nx, p1.y + ny))
+	_ribbon_pts.append(Vector2(p1.x - nx, p1.y - ny))
+	_ribbon_pts.append(Vector2(p0.x - nx, p0.y - ny))
+	_ribbon_cols.append(col)
+	_ribbon_cols.append(col)
+	_ribbon_cols.append(col)
+	_ribbon_cols.append(col)
+	_ribbon_idx.append(vb)
+	_ribbon_idx.append(vb + 1)
+	_ribbon_idx.append(vb + 2)
+	_ribbon_idx.append(vb)
+	_ribbon_idx.append(vb + 2)
+	_ribbon_idx.append(vb + 3)
 
 
 func _init(host: Control) -> void:
@@ -481,15 +534,16 @@ func draw_map() -> void:
 	var tri_pts: PackedVector2Array = g._batch_tri_pts
 	var tri_cols: PackedColorArray = g._batch_tri_cols
 	var tri_idx: PackedInt32Array = g._batch_tri_idx
+	_ribbon_pts.clear()
+	_ribbon_cols.clear()
+	_ribbon_idx.clear()
+	_trail_smoke_puffs = 0
+	var use_ordnance_atlas: bool = use_ordnance_sprites and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and bool(g.titanic_vfx_layer.has_ordnance_atlas())
+	var cm_smoke_outer_hw: float = clampf(1.9 + px * 0.0375, 1.9, 4.1)
+	var cm_smoke_core_hw: float = clampf(0.9 + px * 0.02, 0.9, 2.1)
+	var cm_wake_hw: float = 0.725
 	if not cms_arr.is_empty():
-		var cm_trail_pts := PackedVector2Array()
-		var cm_smoke_pts := PackedVector2Array()
-		var cm_smoke_cols := PackedColorArray()
-		var cm_trail_cols := PackedColorArray()
-		var cm_cross_pts := PackedVector2Array()
-		var cm_cross_cols := PackedColorArray()
-		var cm_halo_pts := PackedVector2Array()
-		var cm_halo_cols := PackedColorArray()
+		var cm_crowd: bool = cms_arr.size() > 24
 		tri_pts.clear()
 		tri_cols.clear()
 		tri_idx.clear()
@@ -500,6 +554,7 @@ func draw_map() -> void:
 		var now_cm_t: float = float(g.game_time)
 		var host_cm_col: Color = g.HOSTILE_CM_COL
 		var frnd_cm_col: Color = g.FRIENDLY_CM_COL
+		var cm_atlas_w: float = maxf(2.5, (cm_len * 1.25) / OrdnanceSpriteLibraryType.kind_aspect(OrdnanceSpriteLibraryType.KIND_CM))
 		for cm_item in cms_arr:
 			var cm: Dictionary = cm_item
 			var cs: Vector2 = mid_screen + (Vector2(cm["pos"]) - mid_world) * px
@@ -510,7 +565,6 @@ func draw_map() -> void:
 			var cm_vel: Vector2 = Vector2(cm["vel"])
 			var cm_dir: Vector2 = cm_vel.normalized() if cm_vel.length_squared() > 0.0001 else Vector2.RIGHT
 			var cm_perp := Vector2(-cm_dir.y, cm_dir.x)
-			# Build 331: Curled smoke plume + bright wake trail along CM flight path
 			var cm_tr: Array = cm.get("trail", []) as Array
 			var cm_ts: Array = cm.get("trail_times", []) as Array
 			var cm_tc: int = cm_tr.size()
@@ -522,26 +576,21 @@ func draw_map() -> void:
 					var c_age: float = clampf(1.0 - (now_cm_t - float(cm_ts[cti])) / cm_trail_life, 0.0, 1.0) if cm_ts.size() == cm_tc else (float(cti) / float(cm_tc))
 					var c_fade: float = c_age * c_age
 					var cur_ct: Vector2 = mid_screen + (Vector2(cm_tr[cti]) - mid_world) * px
-					if c_fade > 0.01:
-						cm_trail_pts.append(prev_ct)
-						cm_trail_pts.append(cur_ct)
-						cm_trail_cols.append(Color(cm_col, 0.50 * c_fade))
+					if c_fade > 0.02:
+						_append_ribbon_seg(prev_ct, cur_ct, cm_wake_hw, Color(cm_col, 0.50 * c_fade))
 						var curl_c: float = (1.0 - c_age) * clampf(1.5 + px * 0.05, 1.2, 4.2)
 						var cur_csm: Vector2 = cur_ct + cm_perp * (sin(float(cti) * 1.65 + cm_seed) * curl_c)
-						cm_smoke_pts.append(prev_csm)
-						cm_smoke_pts.append(cur_csm)
-						cm_smoke_cols.append(Color(0.86, 0.91, 0.95, 0.34 * c_fade))
+						_append_ribbon_seg(prev_csm, cur_csm, cm_smoke_outer_hw, Color(0.86, 0.91, 0.95, 0.136 * c_fade))
+						_append_ribbon_seg(prev_csm, cur_csm, cm_smoke_core_hw, Color(0.86, 0.91, 0.95, 0.34 * c_fade))
 						prev_csm = cur_csm
 					prev_ct = cur_ct
-				cm_trail_pts.append(prev_ct)
-				cm_trail_pts.append(cs)
-				cm_trail_cols.append(Color(cm_col, 0.65))
-				cm_smoke_pts.append(prev_csm)
-				cm_smoke_pts.append(cs - cm_dir * (cm_len * 0.45))
-				cm_smoke_cols.append(Color(0.92, 0.96, 0.99, 0.38))
-				if use_realistic_missiles and px >= 2.0:
-					var cp_step: int = maxi(1, int(cm_tc / 4))
+				_append_ribbon_seg(prev_ct, cs, cm_wake_hw, Color(cm_col, 0.65))
+				_append_ribbon_seg(prev_csm, cs - cm_dir * (cm_len * 0.45), cm_smoke_core_hw, Color(0.92, 0.96, 0.99, 0.38))
+				if use_realistic_missiles and px >= 2.0 and _trail_smoke_puffs < MAX_TRAIL_SMOKE_PUFFS:
+					var cp_step: int = maxi(1, int(cm_tc / 3))
 					for cpi in range(0, cm_tc, cp_step):
+						if _trail_smoke_puffs >= MAX_TRAIL_SMOKE_PUFFS:
+							break
 						var cp_age: float = clampf(1.0 - (now_cm_t - float(cm_ts[cpi])) / cm_trail_life, 0.0, 1.0) if cm_ts.size() == cm_tc else (float(cpi + 1) / float(cm_tc + 1))
 						var cp_fade: float = cp_age * cp_age
 						if cp_fade > 0.05:
@@ -549,25 +598,29 @@ func draw_map() -> void:
 							var cp_r: float = clampf((1.15 - cp_age * 0.55) * (1.4 + px * 0.038), 1.3, 6.8)
 							var cp_seed: float = float(int(cm.get("id", 0)) * 7 + cpi * 3) * 0.49
 							g.titanic_vfx_layer.add_smoke_puff(cpt_s, cp_r * 1.4, cp_seed, Color(0.84, 0.90, 0.95, 0.28 * cp_fade), clampf(1.0 - cp_age * 0.72, 0.16, 0.88), cp_seed, 0.20 * cp_fade)
+							_trail_smoke_puffs += 1
 			elif cm_vel.length_squared() > 0.0001:
-				cm_trail_pts.append(cs)
-				cm_trail_pts.append(cs - cm_dir * 12.0)
-				cm_trail_cols.append(Color(cm_col, 0.55))
-			# Build 331 / Build 376: Proportional multi-CM volley in staggered V-chevron intercept formation
+				_append_ribbon_seg(cs, cs - cm_dir * 12.0, cm_wake_hw, Color(cm_col, 0.55))
+			# Build 331 / Build 376 / Build 421: Proportional multi-CM volley via bulk MultiMesh atlas
 			var vis_n: int = clampi(int(cm.get("visual_count", mini(6, maxi(2, int(cm.get("n", 4)))))), 1, 12)
-			if px < 1.6:
+			if cm_crowd:
 				vis_n = mini(vis_n, 4)
+			elif px < 1.6:
+				vis_n = mini(vis_n, 3)
 			var spread_cm: float = clampf(2.8 + px * 0.075, 2.8, 9.5)
+			var cm_ang: float = cm_dir.angle()
 			for ci in range(vis_n):
 				var row_i: int = int(ceil(float(ci) * 0.5))
 				var side_s: float = 0.0 if ci == 0 else (-1.0 if (ci % 2 == 1) else 1.0)
 				var sub_off: Vector2 = (-cm_dir * (float(row_i) * spread_cm * 0.85)) + (cm_perp * (side_s * float(row_i) * spread_cm * 0.62))
 				var sub_cs: Vector2 = cs + sub_off
-				if use_ordnance_sprites and OrdnanceSpriteLibraryType.draw_missile(g, "cm", sub_cs, cm_dir.angle(), cm_len * 1.25, cm_col, true, now_cm_t + float(ci) * 0.27):
+				if use_ordnance_atlas:
+					g.titanic_vfx_layer.add_ordnance(sub_cs, cm_ang, cm_len * 1.25, cm_atlas_w, cm_col, OrdnanceSpriteLibraryType.KIND_CM, true, now_cm_t + float(ci) * 0.27, cm_hdr)
+				elif use_ordnance_sprites and OrdnanceSpriteLibraryType.draw_missile(g, "cm", sub_cs, cm_ang, cm_len * 1.25, cm_col, true, now_cm_t + float(ci) * 0.27):
 					if use_realistic_missiles:
 						g.titanic_vfx_layer.add_salvo_glow(sub_cs - cm_dir * (cm_len * 0.5), cm_len * 0.58, Color(cm_col.r, cm_col.g, cm_col.b, 0.19))
 				elif use_realistic_missiles:
-					g.titanic_vfx_layer.add_missile_body(sub_cs, cm_dir.angle(), cm_len, cm_w, cm_col, true, now_cm_t + float(ci) * 0.27, 1.0, cm_hdr)
+					g.titanic_vfx_layer.add_missile_body(sub_cs, cm_ang, cm_len, cm_w, cm_col, true, now_cm_t + float(ci) * 0.27, 1.0, cm_hdr)
 				else:
 					var dart_l: float = clampf(3.6 + px * 0.09, 3.6, 8.2)
 					var dart_w: float = dart_l * 0.42
@@ -588,22 +641,8 @@ func draw_map() -> void:
 				var cm_tag: String = str(cm.get("label_override", "CM ×%d" % vis_n))
 				if cm_tag != "":
 					g.draw_string(font, cs + Vector2(8.0, -5.0), cm_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(cm_col.r, cm_col.g, cm_col.b, 0.78))
-		if not cm_smoke_pts.is_empty():
-			var cm_smoke_outer := PackedColorArray()
-			cm_smoke_outer.resize(cm_smoke_cols.size())
-			for csi in range(cm_smoke_cols.size()):
-				var csc: Color = cm_smoke_cols[csi]
-				cm_smoke_outer[csi] = Color(csc.r, csc.g, csc.b, csc.a * 0.40)
-			g.draw_multiline_colors(cm_smoke_pts, cm_smoke_outer, clampf(3.8 + px * 0.075, 3.8, 8.2))
-			g.draw_multiline_colors(cm_smoke_pts, cm_smoke_cols, clampf(1.8 + px * 0.04, 1.8, 4.2))
-		if not cm_halo_pts.is_empty():
-			g.draw_multiline_colors(cm_halo_pts, cm_halo_cols, 10.0)
-		if not cm_trail_pts.is_empty():
-			g.draw_multiline_colors(cm_trail_pts, cm_trail_cols, 1.45)
 		if not tri_idx.is_empty():
 			RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
-		if not cm_cross_pts.is_empty():
-			g.draw_multiline_colors(cm_cross_pts, cm_cross_cols, 1.0)
 
 	var missiles_arr: Array = g.missiles
 	var salvos_in_view: int = 0
@@ -614,13 +653,14 @@ func draw_map() -> void:
 	var label_cap: int = maxi(8, int(g.map_overlay.salvo_label_limit()))
 	var crowded: bool = salvos_in_view > label_cap
 	var heavy_crowd: bool = salvos_in_view > label_cap * 2
+	var extreme_crowd: bool = salvos_in_view > 60
 	var tel_paths_drawn: int = 0
-	var msl_smoke_pts := PackedVector2Array()
-	var msl_smoke_cols := PackedColorArray()
-	var msl_trail_pts := PackedVector2Array()
-	var msl_trail_cols := PackedColorArray()
 	var msl_outline_pts := PackedVector2Array()
 	var msl_outline_cols := PackedColorArray()
+	var msl_smoke_outer_hw: float = clampf(3.1 + px * 0.055, 3.1, 6.75)
+	var msl_smoke_core_hw: float = clampf(1.4 + px * 0.0275, 1.4, 3.4)
+	var msl_halo_hw: float = clampf(2.1 + px * 0.03, 2.1, 4.4)
+	var msl_core_hw: float = clampf(0.725 + px * 0.0125, 0.725, 1.5)
 	tri_pts.clear()
 	tri_cols.clear()
 	tri_idx.clear()
@@ -691,35 +731,33 @@ func draw_map() -> void:
 				var age_frac: float = clampf(1.0 - (now_t - float(trail_times[ti])) / trail_life, 0.0, 1.0) if has_t_times else (float(ti) / float(t_count))
 				var seg_fade: float = age_frac * age_frac
 				var cur_tp: Vector2 = mid_screen + (Vector2(trail[ti]) - mid_world) * px
-				if seg_fade > 0.004:
-					msl_trail_pts.append(prev_tp)
-					msl_trail_pts.append(cur_tp)
-					msl_trail_cols.append(Color(trail_base_col, 0.56 * seg_fade))
+				if seg_fade > 0.02:
+					_append_ribbon_seg(prev_tp, cur_tp, msl_halo_hw, Color(trail_base_col, 0.19 * seg_fade))
+					_append_ribbon_seg(prev_tp, cur_tp, msl_core_hw, Color(minf(1.0, trail_base_col.r + 0.25), minf(1.0, trail_base_col.g + 0.25), minf(1.0, trail_base_col.b + 0.20), minf(1.0, 0.64 * seg_fade)))
 				if m_powered or age_frac > 0.08:
 					var curl_amp: float = (1.0 - age_frac) * clampf(2.0 + px * 0.065, 1.6, 5.4)
 					var cur_sm: Vector2 = cur_tp + missile_perp * (sin(float(ti) * 1.45 + m_seed) * curl_amp)
-					if seg_fade > 0.004:
-						msl_smoke_pts.append(prev_sm)
-						msl_smoke_pts.append(cur_sm)
-						msl_smoke_cols.append(Color(0.86, 0.90, 0.92, (0.38 if m_powered else 0.24) * seg_fade))
+					if seg_fade > 0.02:
+						var sm_a: float = (0.38 if m_powered else 0.24) * seg_fade
+						_append_ribbon_seg(prev_sm, cur_sm, msl_smoke_outer_hw, Color(0.86, 0.90, 0.92, sm_a * 0.42))
+						_append_ribbon_seg(prev_sm, cur_sm, msl_smoke_core_hw, Color(0.86, 0.90, 0.92, sm_a))
 					prev_sm = cur_sm
 				prev_tp = cur_tp
 				last_age_frac = age_frac
 			var head_fade: float = 1.0 if m_powered else (last_age_frac * last_age_frac)
-			if head_fade > 0.004:
-				msl_trail_pts.append(prev_tp)
-				msl_trail_pts.append(ms)
-				msl_trail_cols.append(Color(trail_base_col, 0.72 * head_fade))
+			if head_fade > 0.02:
+				_append_ribbon_seg(prev_tp, ms, msl_halo_hw, Color(trail_base_col, 0.24 * head_fade))
+				_append_ribbon_seg(prev_tp, ms, msl_core_hw, Color(minf(1.0, trail_base_col.r + 0.25), minf(1.0, trail_base_col.g + 0.25), minf(1.0, trail_base_col.b + 0.20), minf(1.0, 0.82 * head_fade)))
 			if m_powered:
-				msl_smoke_pts.append(prev_sm)
-				msl_smoke_pts.append(ms - missile_dir * (missile_len * 0.45))
-				msl_smoke_cols.append(Color(0.92, 0.95, 0.97, 0.44))
+				_append_ribbon_seg(prev_sm, ms - missile_dir * (missile_len * 0.45), msl_smoke_core_hw, Color(0.92, 0.95, 0.97, 0.44))
 		var launch_age: float = maxf(0.0, now_t - float(m.get("launch_time", 0.0)))
 		if m_powered and launch_age < 2.6 and (px >= 1.2 or (bool(m.get("pod_wave", false)) and px >= 0.45)):
 			_draw_missile_launch_eruption(m, ms, missile_dir, mid_world, mid_screen, px, launch_age, col)
-		if px >= 2.2 and t_count > 0 and (not heavy_crowd or int(m["n"]) >= 12):
-			var puff_step: int = maxi(1, int(t_count / (4 if heavy_crowd else 6)))
+		if px >= 2.2 and t_count > 0 and _trail_smoke_puffs < MAX_TRAIL_SMOKE_PUFFS and (not heavy_crowd or int(m["n"]) >= 12):
+			var puff_step: int = maxi(1, int(t_count / (3 if heavy_crowd else 5)))
 			for pi in range(0, t_count, puff_step):
+				if _trail_smoke_puffs >= MAX_TRAIL_SMOKE_PUFFS:
+					break
 				var p_age: float = clampf(1.0 - (now_t - float(trail_times[pi])) / trail_life, 0.0, 1.0) if has_t_times else (float(pi + 1) / float(t_count + 1))
 				if not m_powered and p_age <= 0.12:
 					continue
@@ -731,6 +769,7 @@ func draw_map() -> void:
 				if use_realistic_missiles:
 					var p_seed: float = float(int(m["id"]) * 11 + pi * 5) * 0.63
 					g.titanic_vfx_layer.add_smoke_puff(pt_s, puff_r * 1.45, p_seed, Color(0.84, 0.88, 0.92, (0.34 if m_powered else 0.22) * p_fade), clampf(1.0 - p_age * 0.72, 0.14, 0.92), p_seed, 0.25 * p_fade)
+					_trail_smoke_puffs += 1
 				else:
 					g.draw_circle(pt_s, puff_r, Color(0.84, 0.88, 0.92, (0.16 if m_powered else 0.10) * p_fade))
 		if use_ordnance_sprites:
@@ -745,6 +784,8 @@ func draw_map() -> void:
 				else:
 					cluster_n = 7
 			if px < 1.8:
+				cluster_n = 1
+			elif extreme_crowd:
 				cluster_n = mini(cluster_n, 3)
 			var m_ang: float = missile_dir.angle()
 			var r_len: float = clampf(12.0 + px * 0.22, 12.0, 34.0)
@@ -752,6 +793,8 @@ func draw_map() -> void:
 			var m_hdr: float = 1.35 if msl_bloom else 1.08
 			var m_var: float = 2.0 if is_probe_m else 0.0
 			var m_kind: String = "probe" if is_probe_m else "antiship"
+			var m_kind_idx: int = OrdnanceSpriteLibraryType.KIND_PROBE if is_probe_m else OrdnanceSpriteLibraryType.KIND_ANTISHIP
+			var m_atlas_w: float = maxf(2.5, (r_len * 1.15) / OrdnanceSpriteLibraryType.kind_aspect(m_kind_idx))
 			var spread_lat: float = clampf(3.2 + px * 0.08, 3.2, 11.0)
 			var spread_back: float = clampf(3.6 + px * 0.09, 3.6, 12.5)
 			for ci in range(cluster_n):
@@ -761,7 +804,9 @@ func draw_map() -> void:
 					var side_s: float = 1.0 if (ci % 2 == 1) else -1.0
 					sub_off = missile_perp * (side_s * float(rank) * spread_lat) - missile_dir * (float(rank) * spread_back)
 				var sub_pos: Vector2 = ms + sub_off
-				if OrdnanceSpriteLibraryType.draw_missile(g, m_kind, sub_pos, m_ang, r_len * 1.15, col, m_powered, now_t + float(int(m["id"]) + ci) * 0.37):
+				if use_ordnance_atlas:
+					g.titanic_vfx_layer.add_ordnance(sub_pos, m_ang, r_len * 1.15, m_atlas_w, col, m_kind_idx, m_powered, now_t + float(int(m["id"]) + ci) * 0.37, m_hdr)
+				elif OrdnanceSpriteLibraryType.draw_missile(g, m_kind, sub_pos, m_ang, r_len * 1.15, col, m_powered, now_t + float(int(m["id"]) + ci) * 0.37):
 					if use_realistic_missiles and m_powered:
 						g.titanic_vfx_layer.add_salvo_glow(sub_pos - missile_dir * (r_len * 0.46), r_len * 0.50, Color(col.r, col.g, col.b, 0.18))
 				elif use_realistic_missiles:
@@ -913,36 +958,16 @@ func draw_map() -> void:
 			var f_cur: Vector2 = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
 			var f_seg: Vector2 = f_cur - f_prev
 			var f_perp: Vector2 = Vector2(-f_seg.y, f_seg.x).normalized() if f_seg.length_squared() > 0.01 else Vector2.UP
-			msl_trail_pts.append(f_prev)
-			msl_trail_pts.append(f_cur)
-			msl_trail_cols.append(Color(f_base_col, 0.44 * f_fade))
+			_append_ribbon_seg(f_prev, f_cur, msl_core_hw, Color(f_base_col, 0.44 * f_fade))
 			var f_curl: float = (1.0 - f_age) * clampf(2.0 + px * 0.065, 1.6, 5.4)
 			var f_sm: Vector2 = f_cur + f_perp * (sin(float(fi) * 1.45 + f_seed) * f_curl)
-			msl_smoke_pts.append(f_prev_sm)
-			msl_smoke_pts.append(f_sm)
-			msl_smoke_cols.append(Color(0.84, 0.88, 0.92, (0.30 if f_pow else 0.18) * f_fade))
+			var f_sm_a: float = (0.30 if f_pow else 0.18) * f_fade
+			_append_ribbon_seg(f_prev_sm, f_sm, msl_smoke_outer_hw, Color(0.84, 0.88, 0.92, f_sm_a * 0.42))
+			_append_ribbon_seg(f_prev_sm, f_sm, msl_smoke_core_hw, Color(0.84, 0.88, 0.92, f_sm_a))
 			f_prev = f_cur
 			f_prev_sm = f_sm
-	if not msl_smoke_pts.is_empty():
-		var outer_smoke_cols := PackedColorArray()
-		outer_smoke_cols.resize(msl_smoke_cols.size())
-		for sm_i in range(msl_smoke_cols.size()):
-			var sc_c: Color = msl_smoke_cols[sm_i]
-			outer_smoke_cols[sm_i] = Color(sc_c.r, sc_c.g, sc_c.b, sc_c.a * 0.42)
-		g.draw_multiline_colors(msl_smoke_pts, outer_smoke_cols, clampf(6.2 + px * 0.11, 6.2, 13.5))
-		g.draw_multiline_colors(msl_smoke_pts, msl_smoke_cols, clampf(2.8 + px * 0.055, 2.8, 6.8))
-	if not msl_trail_pts.is_empty():
-		# Build 326 (Pass D): Luminous halo pass beneath crisp core missile salvo trails
-		var halo_cols := PackedColorArray()
-		var core_cols := PackedColorArray()
-		halo_cols.resize(msl_trail_cols.size())
-		core_cols.resize(msl_trail_cols.size())
-		for ti_h in range(msl_trail_cols.size()):
-			var tc_h: Color = msl_trail_cols[ti_h]
-			halo_cols[ti_h] = Color(tc_h.r, tc_h.g, tc_h.b, tc_h.a * 0.34)
-			core_cols[ti_h] = Color(minf(1.0, tc_h.r + 0.25), minf(1.0, tc_h.g + 0.25), minf(1.0, tc_h.b + 0.20), minf(1.0, tc_h.a * 1.15))
-		g.draw_multiline_colors(msl_trail_pts, halo_cols, clampf(4.2 + px * 0.06, 4.2, 8.8))
-		g.draw_multiline_colors(msl_trail_pts, core_cols, clampf(1.45 + px * 0.025, 1.45, 3.0))
+	if not _ribbon_idx.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), _ribbon_idx, _ribbon_pts, _ribbon_cols)
 	if not tri_idx.is_empty():
 		RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
 	if not msl_outline_pts.is_empty():
@@ -1180,8 +1205,7 @@ func draw_map() -> void:
 					g.draw_line(lost_screen + g_dir * dr, lost_screen + g_dir * (dr + 10.0), ghost_col, 1.3)
 				var los_hid: bool = (not active.is_empty()) and is_los_blocked(Vector2(active["pos"]), est_w)
 				var lost_lbl: String = "GHOST: %s (-%ds · ±%d hx)%s" % [g._shown_name(e), g_age_s, roundi(g_unc_hx), " [LOS SHADOW]" if los_hid else ""]
-				var g_lsz: Vector2 = font.get_string_size(lost_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
-				var g_bw: float = g_lsz.x + 10.0
+				var g_bw: float = _cached_str_width(font, lost_lbl, 11) + 10.0
 				frame_lbls.append({
 					"id": "ghost:" + e_id,
 					"kind": "ghost",
@@ -1214,16 +1238,33 @@ func draw_map() -> void:
 	_deferred_map_h = map_h
 	var use_deferred_lbl: bool = g.vector_vfx != null and g.vector_vfx.label_overlay_canvas != null and bool(g.vector_vfx.label_overlay_canvas.visible)
 	if not frame_lbls.is_empty():
-		var safe_left: float = 12.0
-		if g != null and g.roster_frame != null and g.roster_frame.visible:
-			safe_left = g.roster_frame.position.x + g.roster_frame.size.x + (96.0 if GameSettingsType.show_zoom_meter() else 12.0)
-		var safe_right: float = g_size.x - 12.0
-		if g != null and g.card_frame != null and g.card_frame.visible:
-			safe_right = minf(safe_right, g.card_frame.position.x - 10.0)
-		var safe_bounds := Rect2(safe_left, 44.0, maxf(160.0, safe_right - safe_left), maxf(120.0, map_h - 56.0))
-		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls, 4.0, 10, safe_bounds)
-		_deferred_labels = frame_lbls.duplicate()
-		_deferred_placed = placed_lbls
+		var in_exec_large: bool = (cur_state == "exec") and (fleet_arr.size() >= 32)
+		if in_exec_large and frame_lbls.size() > MAX_EXEC_LABELS_LARGE:
+			frame_lbls.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("priority", 0)) > int(b.get("priority", 0)))
+			frame_lbls.resize(MAX_EXEC_LABELS_LARGE)
+		var l_key: String = "%d|%d|%d|%d|%s|%d" % [frame_lbls.size(), roundi(px * 10.0), roundi(mid_world.x), roundi(mid_world.y), sel_ship, 1 if in_exec_large else 0]
+		var can_reuse_lbl: bool = in_exec_large and (l_key == _lbl_cache_key) and (now_real_ms - _lbl_cache_ms < 100) and (not _lbl_cache_placed.is_empty())
+		if can_reuse_lbl:
+			_deferred_labels = _lbl_cache_items
+			_deferred_placed = _lbl_cache_placed
+		else:
+			var safe_left: float = 12.0
+			if g != null and g.roster_frame != null and g.roster_frame.visible:
+				safe_left = g.roster_frame.position.x + g.roster_frame.size.x + (96.0 if GameSettingsType.show_zoom_meter() else 12.0)
+			var safe_right: float = g_size.x - 12.0
+			if g != null and g.card_frame != null and g.card_frame.visible:
+				safe_right = minf(safe_right, g.card_frame.position.x - 10.0)
+			var safe_bounds := Rect2(safe_left, 44.0, maxf(160.0, safe_right - safe_left), maxf(120.0, map_h - 56.0))
+			var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls, 4.0, 10, safe_bounds)
+			_deferred_labels = frame_lbls.duplicate()
+			_deferred_placed = placed_lbls
+			_lbl_cache_ms = now_real_ms
+			_lbl_cache_key = l_key
+			_lbl_cache_mid_world = mid_world
+			_lbl_cache_mid_screen = mid_screen
+			_lbl_cache_px = px
+			_lbl_cache_items = _deferred_labels
+			_lbl_cache_placed = _deferred_placed
 		if not use_deferred_lbl:
 			_paint_ship_labels(g, _deferred_labels, _deferred_placed, font, px)
 			if not _hovered_cluster.is_empty():
@@ -1353,11 +1394,16 @@ func draw_map() -> void:
 			g.draw_rect(at_r, t_col, false, 1.0)
 			g.draw_string(font, Vector2(at_r.position.x + 5.0, at_r.end.y - 3.5), aim_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.82, 0.56, 0.98))
 
-	# Build 401 (Packet 08): Pop-scaled, outlined, severity-graded floating damage text with anti-stack jitter
+	# Build 401 / Build 421: Capped, viewport-culled outlined floating damage text
 	var fl_arr: Array = g.flash as Array
-	for fl_i in range(fl_arr.size()):
+	var fl_start: int = maxi(0, fl_arr.size() - MAX_FLASH_TEXTS)
+	for fl_i in range(fl_start, fl_arr.size()):
 		var fl: Dictionary = fl_arr[fl_i]
 		var fl_age: float = float(fl["age"])
+		var jitter_x: float = sin(float(fl_i) * 2.399) * 18.0
+		var fs: Vector2 = mid_screen + (Vector2(fl["pos"]) - mid_world) * px + Vector2(jitter_x - 10.0, -20.0 - 18.0 * fl_age)
+		if not view.has_point(fs):
+			continue
 		var fl_txt: String = str(fl["text"])
 		var fl_up: String = fl_txt.to_upper()
 		var base_sz: int = 16
@@ -1370,12 +1416,9 @@ func draw_map() -> void:
 			fl_col = Color(0.60, 0.90, 1.0)
 		var pop_s: float = lerpf(1.35, 1.0, clampf(fl_age / 0.16, 0.0, 1.0))
 		var draw_sz: int = maxi(11, roundi(float(base_sz) * pop_s))
-		var jitter_x: float = sin(float(fl_i) * 2.399 + float(absi(fl_txt.hash()) & 15)) * 18.0
 		var fl_alpha: float = clampf(1.0 - fl_age / 2.5, 0.0, 1.0)
-		var fs: Vector2 = mid_screen + (Vector2(fl["pos"]) - mid_world) * px + Vector2(jitter_x - 10.0, -20.0 - 18.0 * fl_age)
 		var sh_col := Color(0.01, 0.02, 0.04, fl_alpha * 0.92)
-		g.draw_string(font, fs + Vector2(1.0, 1.0), fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, sh_col)
-		g.draw_string(font, fs + Vector2(-1.0, 0.0), fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, sh_col)
+		g.draw_string_outline(font, fs, fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, 2, sh_col)
 		g.draw_string(font, fs, fl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_sz, Color(fl_col.r, fl_col.g, fl_col.b, fl_alpha))
 	# Build 401 (Packet 08): Subtle cyan-white RCS attitude puffs (px >= 6.0)
 	if px >= 6.0 and not _rcs_puffs.is_empty():
@@ -3713,8 +3756,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		var cls_sfx: String = (" · " + cls_tag) if (cls_tag != "" and cls_tag != "?") else ""
 		var full_lbl: String = (g_badge + str(g._shown_name(s)) + cls_sfx + q_tag + lag_note).to_upper() if CicThemeType.active_palette() == "frontier" else (g_badge + str(g._shown_name(s)) + q_tag + lag_note)
 		var f_sz: int = 12 if CicThemeType.active_palette() == "frontier" else 14
-		var lsz: Vector2 = font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, f_sz)
-		var pill_w: float = lsz.x + 12.0
+		var lsz_w: float = _cached_str_width(font, full_lbl, f_sz)
+		var pill_w: float = lsz_w + 12.0
 		var pill_h: float = float(f_sz) + 6.0
 		(g._frame_ship_labels as Array).append({
 			"id": ship_key,

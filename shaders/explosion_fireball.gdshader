@@ -2,41 +2,16 @@ shader_type canvas_item;
 render_mode blend_add, unshaded;
 
 // Procedural HDR blackbody fireball, fusion pinch flash, and secondary impact core burst.
+// Build 421 (Phase 1): Replaced 3-octave procedural fbm3() ALU loop with 2-tap tileable noise_tex LUT.
 // Driven by MultiMeshInstance2D INSTANCE_CUSTOM:
 //   x = normalized age (0..1)
 //   y = random seed (0..100)
 //   z = HDR intensity multiplier (1.0..2.8)
 //   w = mode (0 = plasma fireball, 1 = white-blue fusion pinch flash, 2 = tight cook-off / impact burst)
 
+uniform sampler2D noise_tex : repeat_enable, filter_linear;
+
 varying vec4 v_custom;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm3(vec2 p) {
-	float v = 0.0;
-	float amp = 0.52;
-	for (int i = 0; i < 3; i++) {
-		v += amp * vnoise(p);
-		p = p * 2.06 + vec2(17.1, 31.7);
-		amp *= 0.48;
-	}
-	return v;
-}
 
 void vertex() {
 	v_custom = INSTANCE_CUSTOM;
@@ -65,7 +40,8 @@ void fragment() {
 		COLOR = vec4(col * intensity * COLOR.rgb, clamp(intensity * COLOR.a, 0.0, 1.0));
 	} else if (mode >= 1.5) {
 		// Mode 2: Tight incandescent impact core / secondary magazine cook-off
-		float n = fbm3(d * 3.1 + vec2(seed * 1.7, seed * 2.3 - t * 1.4));
+		vec2 n_uv = d * 0.56 + vec2(seed * 0.21, seed * 0.33 - t * 0.24);
+		float n = mix(texture(noise_tex, n_uv).r, texture(noise_tex, n_uv * 2.1 + vec2(0.19, 0.43)).b, 0.32);
 		float eroded_r = r + (n - 0.5) * 0.34;
 		float edge = smoothstep(0.95, 0.22, eroded_r);
 		float core = smoothstep(0.55, 0.0, eroded_r);
@@ -78,13 +54,11 @@ void fragment() {
 		float a = clamp(edge * fade * COLOR.a, 0.0, 1.0);
 		COLOR = vec4(ramp * hdr * (0.85 + core * 0.95) * COLOR.rgb, a);
 	} else {
-		// Mode 0: Multi-stage turbulent blackbody plasma fireball
-		// Optimized for Apple Silicon M3 GPU: 3-octave primary fbm + single-octave high-freq detail
-		// cuts fragment noise ALU by ~40% during simultaneous detonations with minimal visual delta.
+		// Mode 0: Multi-stage turbulent blackbody plasma fireball (2-tap noise LUT)
 		vec2 swirl_dir = r > 0.001 ? d / r : vec2(1.0, 0.0);
-		vec2 n_uv = d * (2.65 - t * 0.45) - swirl_dir * (t * 0.85) + vec2(seed * 2.13, seed * 1.37);
-		float n = fbm3(n_uv);
-		float n2 = vnoise(n_uv * 2.1 + vec2(seed * 0.7, -t * 1.2));
+		vec2 n_uv = d * (0.48 - t * 0.08) - swirl_dir * (t * 0.16) + vec2(seed * 0.27, seed * 0.19);
+		float n = texture(noise_tex, n_uv).r;
+		float n2 = texture(noise_tex, n_uv * 2.1 + vec2(seed * 0.11, -t * 0.22)).g;
 		float turb = mix(n, n2, 0.36);
 		float shell = r + (turb - 0.5) * (0.48 + t * 0.26);
 		float body = smoothstep(0.98 - t * 0.22, 0.26 - t * 0.08, shell);

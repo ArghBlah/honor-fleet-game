@@ -1181,7 +1181,8 @@ func draw_pods(canvas: CanvasItem) -> void:
 				if is_prox_p and not is_hostile_p:
 					fill_col = Color(0.85, 0.62, 0.16, 0.52 + 0.18 * slow_p)
 					edge_col = Color(1.0, 0.86, 0.38, 0.92)
-					canvas.draw_arc(sp, PROXIMITY_AMBUSH_RANGE * px, 0.0, TAU, 36, Color(1.0, 0.82, 0.32, 0.11), 1.0, true)
+					if px >= 2.0:
+						canvas.draw_arc(sp, PROXIMITY_AMBUSH_RANGE * px, 0.0, TAU, 36, Color(1.0, 0.82, 0.32, 0.11), 1.0, true)
 				else:
 					fill_col = Color(0.10, 0.45, 0.62, 0.45 + 0.15 * slow_p) if not is_hostile_p else Color(0.65, 0.24, 0.18, 0.50)
 					edge_col = Color(0.45, 0.88, 1.0, 0.86) if not is_hostile_p else Color(1.0, 0.52, 0.30, 0.85)
@@ -1197,6 +1198,16 @@ func draw_pods(canvas: CanvasItem) -> void:
 					fill_col = Color(0.18, 0.72, 0.88, 0.62 + 0.26 * pulse).lerp(Color(1.0, 0.92, 0.48, 0.96), hot)
 					edge_col = Color(0.65, 0.96, 1.0, 0.92).lerp(Color(1.0, 0.95, 0.65, 1.0), hot)
 
+		if use_pod_sprites and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and bool(g.titanic_vfx_layer.has_ordnance_atlas()):
+			var pw_p: float = maxf(9.0, pod_r * 2.85)
+			var ph_p: float = maxf(4.0, pw_p / OrdnanceSpriteLibraryType.kind_aspect(OrdnanceSpriteLibraryType.KIND_POD))
+			g.titanic_vfx_layer.add_ordnance(sp, facing, pw_p, ph_p, fill_col, OrdnanceSpriteLibraryType.KIND_POD, false, vis_t, 1.0)
+			if draw_nose:
+				var nose_d: Vector2 = Vector2.from_angle(facing)
+				_line_pts.append(sp + nose_d * (pw_p * 0.52))
+				_line_pts.append(sp + nose_d * (pw_p * 0.52 + pod_r * 0.72))
+				_line_cols.append(Color(1.0, 0.94, 0.55, 0.95))
+			continue
 		if use_pod_sprites and OrdnanceSpriteLibraryType.draw_pod(canvas, sp, facing, pod_r, fill_col, edge_col, draw_nose):
 			continue
 		# Hexagonal capsule elongated slightly along facing axis (zero per-pod alloc/trig).

@@ -7,11 +7,61 @@ const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd
 const SPRITE_ROOT := "res://assets/ordnance/"
 const EXTENSIONS := [".webp", ".png"]
 
+const KIND_ANTISHIP := 0
+const KIND_CM := 1
+const KIND_PROBE := 2
+const KIND_POD := 3
+const ATLAS_SIZE := 1024
+const ATLAS_BAND_H := 256
+const ATLAS_PAD_Y := 8
+
 static var _tex_cache: Dictionary = {}
+static var _atlas_tex: ImageTexture = null
+static var _atlas_aspects: PackedFloat32Array = PackedFloat32Array([4.02, 4.79, 3.47, 2.16])
 
 
 static func clear_cache() -> void:
 	_tex_cache.clear()
+	_atlas_tex = null
+
+
+static func kind_aspect(kind_idx: int) -> float:
+	if kind_idx >= 0 and kind_idx < _atlas_aspects.size():
+		return _atlas_aspects[kind_idx]
+	return 3.5
+
+
+static func get_atlas_texture() -> Texture2D:
+	if _atlas_tex != null:
+		return _atlas_tex
+	var kinds: Array[String] = ["antiship", "cm", "probe", "pod"]
+	var atlas_img: Image = Image.create_empty(ATLAS_SIZE, ATLAS_SIZE, false, Image.FORMAT_RGBA8)
+	var loaded_any: bool = false
+	for ki in range(kinds.size()):
+		var tex: Texture2D = load_sprite(kinds[ki])
+		if tex == null:
+			continue
+		var src: Image = tex.get_image()
+		if src == null or src.is_empty():
+			continue
+		var work: Image = src.duplicate() as Image
+		if work.is_compressed():
+			work.decompress()
+		if work.get_format() != Image.FORMAT_RGBA8:
+			work.convert(Image.FORMAT_RGBA8)
+		var sw: float = float(work.get_width())
+		var sh: float = float(work.get_height())
+		if sw > 1.0 and sh > 1.0:
+			_atlas_aspects[ki] = clampf(sw / sh, 1.0, 8.0)
+		var target_h: int = ATLAS_BAND_H - ATLAS_PAD_Y * 2
+		work.resize(ATLAS_SIZE, target_h, Image.INTERPOLATE_BILINEAR)
+		atlas_img.blit_rect(work, Rect2i(0, 0, ATLAS_SIZE, target_h), Vector2i(0, ki * ATLAS_BAND_H + ATLAS_PAD_Y))
+		loaded_any = true
+	if not loaded_any:
+		return null
+	atlas_img.generate_mipmaps()
+	_atlas_tex = ImageTexture.create_from_image(atlas_img)
+	return _atlas_tex
 
 
 static func load_sprite(kind: String) -> Texture2D:
