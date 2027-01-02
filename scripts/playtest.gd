@@ -263,7 +263,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "419"
+const BUILD_LABEL := "420"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -360,6 +360,9 @@ var hit_damage_sum := 0.0       # Build 68: hull damage done by penetrating miss
 var hit_damage_count := 0       # ...and how many hits, so the fire planner learns what a hit is worth
 var ai_spread_note := ""        # last enemy fire spread logged (logged again only when it changes)
 var perf_sim_ms := 0.0          # smoothed cost of one simulation step (performance readout)
+var perf_profile_enabled: bool = false
+var perf_profile_sim: Dictionary = {}
+var perf_profile_draw: Dictionary = {}
 var perf_draw_ms := 0.0         # Build 103: smoothed cost of one _draw() frame
 var perf_predict_ms := 0.0      # cost of the last movement preview
 var nebula_texture: ImageTexture
@@ -5902,12 +5905,23 @@ func _blind_lost(m: Dictionary) -> void:
 	sensor_contact_ops._blind_lost(m)
 
 
+func _prof_add_sim(key: String, usec: int) -> void:
+	perf_profile_sim[key] = int(perf_profile_sim.get(key, 0)) + usec
+
+
 func _step(dt: float) -> void:
+	var _p_on: bool = perf_profile_enabled
+	var _p_start: int = Time.get_ticks_usec() if _p_on else 0
+	var _p_t: int = _p_start
 	cycle_t += dt
 	game_time += dt
 	# Build 141: Refresh 2D spatial hash grids once at the start of each tick so contacts, beams, AI, and missiles all share them.
 	spatial_grid_friendly.rebuild_from_ships(friendlies)
 	spatial_grid_hostile.rebuild_from_ships(hostiles)
+	if _p_on:
+		var _pt_sg: int = Time.get_ticks_usec()
+		_prof_add_sim("spatial_grid", _pt_sg - _p_t)
+		_p_t = _pt_sg
 	_step_probes(dt)
 	sensor_assets_ops._step_sat_hacks()
 	_step_probe_killers(dt)
@@ -5922,6 +5936,10 @@ func _step(dt: float) -> void:
 	strike_ops._step_fleet_strike_orders()
 	withdraw_ops._step_orders()
 	_sample_target_history(dt)
+	if _p_on:
+		var _pt_pa: int = Time.get_ticks_usec()
+		_prof_add_sim("probes_assets", _pt_pa - _p_t)
+		_p_t = _pt_pa
 	contact_update_accum += dt
 	if contact_update_accum >= CONTACT_UPDATE_INTERVAL:
 		var contact_dt := contact_update_accum
@@ -5935,10 +5953,18 @@ func _step(dt: float) -> void:
 	_step_silence()
 	_step_stealth()
 	_step_qship_scans()
+	if _p_on:
+		var _pt_ct: int = Time.get_ticks_usec()
+		_prof_add_sim("contacts", _pt_ct - _p_t)
+		_p_t = _pt_ct
 	event_sample_accum += dt
 	if event_sample_accum >= REPLAY_SAMPLE_STEP:
 		event_sample_accum = 0.0
 		cycle_event_log.sample(cycle_t, _battle_snapshot())
+	if _p_on:
+		var _pt_rs: int = Time.get_ticks_usec()
+		_prof_add_sim("replay_snapshot", _pt_rs - _p_t)
+		_p_t = _pt_rs
 	# Beams: every living ship fires at the nearest enemy within its beam reach.
 	for shooter in fleet:
 		if not bool(shooter["alive"]):
@@ -5946,6 +5972,10 @@ func _step(dt: float) -> void:
 		var beam_target := _nearest_enemy(shooter, false, true)
 		if not beam_target.is_empty() and Vector2(shooter["pos"]).distance_to(Vector2(beam_target["pos"])) <= float(_beam_reach(shooter)) + 0.5:
 			_try_fire_beams(shooter, beam_target)
+	if _p_on:
+		var _pt_bm: int = Time.get_ticks_usec()
+		_prof_add_sim("beams", _pt_bm - _p_t)
+		_p_t = _pt_bm
 	trail_timer += dt
 	if trail_timer >= TRAIL_STEP:
 		trail_timer = 0.0
@@ -5984,6 +6014,10 @@ func _step(dt: float) -> void:
 					elif drop_tr > 0:
 						trails[sid_tr] = dead_t.slice(drop_tr)
 	_sample_missile_trails(dt)
+	if _p_on:
+		var _pt_tr: int = Time.get_ticks_usec()
+		_prof_add_sim("trails", _pt_tr - _p_t)
+		_p_t = _pt_tr
 	_run_queue()
 	for s in hostiles:
 		enemy_fire_ops._run_ai_fire_plan(s)
@@ -5991,6 +6025,10 @@ func _step(dt: float) -> void:
 	_step_standing_orders()
 	_steer_destinations(ship_index, true, _live_anchors())
 	_steer_formations(ship_index, true, _live_anchors())
+	if _p_on:
+		var _pt_qs: int = Time.get_ticks_usec()
+		_prof_add_sim("queue_ai_steer", _pt_qs - _p_t)
+		_p_t = _pt_qs
 	for s in fleet:
 		if s["alive"]:
 			_step_ship(s, dt)
@@ -5999,6 +6037,10 @@ func _step(dt: float) -> void:
 	withdraw_ops._check_edges()
 	if scenario_rt != null:
 		scenario_rt.step(dt)
+	if _p_on:
+		var _pt_sh: int = Time.get_ticks_usec()
+		_prof_add_sim("ships", _pt_sh - _p_t)
+		_p_t = _pt_sh
 	_refresh_tick_defense_caches()
 	cm_decision_accum += dt
 	if cm_decision_accum >= CM_DECISION_INTERVAL:
@@ -6011,12 +6053,28 @@ func _step(dt: float) -> void:
 		for s in friendlies:
 			if str(s.get("auto_wedge", "manual")) != "manual":
 				_auto_wedge_ship(s, str(s["auto_wedge"]))
+	if _p_on:
+		var _pt_dc: int = Time.get_ticks_usec()
+		_prof_add_sim("def_caches_cm_ai", _pt_dc - _p_t)
+		_p_t = _pt_dc
 	_step_cms(dt)
+	if _p_on:
+		var _pt_cm: int = Time.get_ticks_usec()
+		_prof_add_sim("cms", _pt_cm - _p_t)
+		_p_t = _pt_cm
 	_step_missiles(dt)
+	if _p_on:
+		var _pt_ms: int = Time.get_ticks_usec()
+		_prof_add_sim("missiles", _pt_ms - _p_t)
+		_p_t = _pt_ms
 	if pod_ops != null:
 		pod_ops.step(dt, game_time)
 	if lac_ops != null:
 		lac_ops.step(dt)
+	if _p_on:
+		var _pt_pl: int = Time.get_ticks_usec()
+		_prof_add_sim("pods_lacs", _pt_pl - _p_t)
+		_p_t = _pt_pl
 	tick_caches_valid = false
 	if approach_active:
 		if battle_end_pending:
@@ -6048,6 +6106,11 @@ func _step(dt: float) -> void:
 		for b in blasts:
 			_resolve_blast(b)
 		_process_destroyed_ships()
+	if _p_on:
+		var _pt_cb: int = Time.get_ticks_usec()
+		_prof_add_sim("cleanup_blasts", _pt_cb - _p_t)
+		_prof_add_sim("sim_total_us", _pt_cb - _p_start)
+		_prof_add_sim("sim_steps_count", 1)
 	if stand_down_resolve_until > 0.0:
 		if not _has_pending_missile_stand_downs() or game_time >= stand_down_resolve_until:
 			stand_down_resolve_until = -1.0

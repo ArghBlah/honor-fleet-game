@@ -284,7 +284,7 @@ Godot 4.8 does **not** need to be replaced. A live 48v48 battle chugs on a fanle
 
 ### Hard Targets (Non-Negotiable)
 - **Baseline Hardware Floor:** Apple MacBook Air **M3 with 8 GB unified RAM** (fanless, thermal-throttled, Metal backend).
-- **Resolution & Frame Rate:** **1920×1080 locked 60 FPS** (`<= 16.67 ms` total; target **`<= 11.0 ms` avg / `<= 14.5 ms` p99** so 1% lows never stutter, including during pan/zoom and heavy combat).
+- **Resolution & Frame Rate:** **1920×1080 SDR (HDR/bloom OFF by default, no 4K targeting), locked 60 FPS** (`<= 16.67 ms` total; target **`<= 11.0 ms` avg / `<= 14.5 ms` p99** so 1% lows never stutter, including during pan/zoom and heavy combat).
 - **Peak On-Screen Scale:** **48 vs 48 warships (~100 ships)** plus hundreds of missiles, countermissiles, LACs, pods, PD beams, contrails, explosions, and UI telemetry.
 - **Visual Contract:** Crisp real-time 3D `.glb` warships, lighting, beams, and combat effects up close; automatic simplification to 2D sprites, tactical icons, or formation clusters when zoomed out or in heavy swarms.
 
@@ -341,7 +341,25 @@ Godot 4.8 does **not** need to be replaced. A live 48v48 battle chugs on a fanle
 | **Memory (`RAM + VRAM`)** | `~1.2–1.8 GB` | **`<= 900 MB`** steady | `< 1.1 GB` peak | Shared materials, trimmed pools, ring buffers |
 
 ### Stage 5: Phased Execution Plan & Hard Pass/Fail Gates
-1. **Phase 0 — Live Metal 48v48 Profiling Harness (`tools/perf_harness_48v48.gd`):** Windowed `1920×1080` deterministic stress battle (`CAM_CLOSE` / `CAM_MID` / `CAM_OVERVIEW`, `1×` & `4×`, `10s WeGo` + `Continuous`) + opt-in sub-timers in `playtest.gd` / `tactical_map_draw_ops.gd`. Captures `frame_total_ms`, `cpu_sim_total_ms`, `cpu_draw_total_ms`, `gpu_main_ms`, `gpu_ship3d_ms`, draw calls, primitives, RAM, and VRAM to CSV/JSON. *Pivot rule:* If baseline reveals an unexpected #1 hotspot, re-order Phases 1–3 accordingly.
+1. **Phase 0 — Live Metal 48v48 Profiling Harness (`tools/perf_harness_48v48.gd`):** *(Completed — Build 420)* Windowed `1920×1080` deterministic Metal 4.0 benchmark on Apple M3 (`bloom_default=false`, VSync off, opt-in sub-timers in `playtest.gd`, `tactical_map_draw_ops.gd`, `vector_vfx.gd`). Measured baseline confirmed **CPU Draw (`36–47 ms`) is #1**, **CPU Sim (`16.5–25.1 ms`) is #2**, and **GPU (`14.5 ms` SDR / `20.1 ms` HDR) is #3** — validating Phase 1 → 2 → 3 order!
+
+| Stage (`1920×1080`, Apple M3) | Frame Avg (p99) | CPU Sim (per step) | CPU Draw | GPU Main + 3D | Draw Calls | RAM / VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| `CAM_CLOSE_WEGO_1X` (SDR, 2.3 3D, 62 sal) | `21.88` (`42.27`) | `7.77` (`8.44`) | `9.06` | `8.41 + 2.08 = 10.49` | `2,046` | `356 / 912 MB` |
+| `CAM_MID_WEGO_1X` (SDR, 86.6 3D, 117 sal) | **`70.30`** (`112.91`) | **`16.50`** (`9.20`) | **`36.30`** | `9.97 + 4.52 = 14.49` | **`6,636`** | `376 / 924 MB` |
+| `CAM_OVERVIEW_WEGO_1X` (SDR, 0 3D, 206 sal) | **`63.15`** (`107.49`) | **`19.96`** (`11.13`) | **`27.35`** | `8.50 + 6.44* = 14.94` | **`6,188`** | `399 / 928 MB` |
+| `CAM_MID_WEGO_4X` (SDR, 86 3D, 223 sal) | `91.38` (`120.46`) | `21.51` (`11.95`) | `46.94` | `9.91 + 4.19 = 14.10` | `9,138` | `422 / 960 MB` |
+| `CAM_MID_HDR_ON_AB` (HDR ON, 86 3D, 251 sal) | `93.35` (`132.59`) | `23.50` (`13.18`) | `44.79` | **`16.02`** `+ 4.07 = 20.08` | `8,519` | `434 / 1,430 MB` |
+| `CAM_MID_CONT_1X` (SDR, Continuous, 322 sal) | `93.43` (`144.03`) | `25.10` (`14.77`) | `45.75` | `10.02 + 4.48 = 14.50` | `8,996` | `452 / 1,344 MB` |
+
+   - **Top Measured Sub-Timers (`CAM_MID_WEGO_1X` → `CAM_MID_CONT_1X`):**
+     - *CPU Draw:* `ships_lod_3d_submit` **`15.45 ms`**, `neon_contrails` **`6.98–15.37 ms`**, `cms_missiles_trails` **`6.42–11.34 ms`**, `labels_layout` **`3.29 ms`**, `setup_backdrop_terrain` **`2.23 ms`**.
+     - *CPU Sim:* `contacts` **`3.65 → 8.82 ms`** (scales sharply with salvo count!), `ships` **`3.34 ms`**, `pods_lacs` **`3.10–3.42 ms`**, `beams` **`2.03 ms`**, `queue_ai_steer` **`1.57–2.02 ms`**, `missiles` **`1.32–2.79 ms`**.
+   - **3 Critical Surprises Discovered by Phase 0:**
+     1. **`10,468` `Invalid polygon data, triangulation failed.` errors** inside `_draw_hdr_ship_contrails()` (`vector_vfx.gd:2147`) — degenerate near-zero-width quads stalling CPU and spamming backtraces.
+     2. **SDR saves `6.05 ms` GPU (`-38%`) and `~506 MB` VRAM** (`9.97` vs `16.02 ms` `gpu_main_ms`, `924` vs `1,430 MB` VRAM) — owner decision to disable HDR by default paid off immediately.
+     3. **`*` Stale `gpu_ship3d_ms = 6.44 ms` at `0` 3D ships** (`CAM_OVERVIEW`): Godot keeps reporting the last measured GPU time when `UPDATE_DISABLED` stops updating the viewport; Phase 2 will also ensure `_sub_vp` is fully idle/unrendered when 0 ships qualify.
+     - *Note for Phase 3:* Expand SoA work beyond missiles/CMs to specifically target **`contacts` (`8.82 ms`), `ships` (`3.34 ms`), `pods_lacs` (`3.42 ms`), and `beams` (`2.04 ms`)**.
 2. **Phase 1 — Kill ~18,000 Immediate-Mode 2D Draw Calls:** 2 GPU `ArrayMesh` ribbon layers, packed ordnance atlas `MultiMeshInstance2D` bulk upload, zero-copy additive shockwaves, `256×256` noise-LUT smoke/fireball shaders, and `10 Hz` cached/capped labels. *Gate:* `draw_calls_2d <= 90`, `cpu_draw_total_ms <= 3.5 ms` (`>= 60%` drop), `gpu_main_ms` drops `>= 35%`, `ui_audit --shots review_pack` visual parity. *Stop rule:* If `cpu_draw_total_ms > 4.0 ms`, profile remaining `draw_map()` sub-timers before Phase 2.
 3. **Phase 2 — 3D Warship Pipeline Overhaul & 4-Tier LOD:** Re-export all 53 `.glb` models as **1 mesh / 1 surface**, refactor `ship_3d_layer.gd` to `MultiMeshInstance3D` + unified `INSTANCE_CUSTOM` shader (`shadow_enabled = false`, `<= 1080p` SubViewport, `2× MSAA`, no `"exec"` sig strings), enforce `>= 36 px` 3D LOD / `14–36 px` 2D sprite `MultiMesh` / `< 14 px` icon `MultiMesh` / `< 40` cluster badges, disable 3D viewport when 0 ships qualify, and add HiDPI/1080p render-scale cap. *Gate:* `draw_calls_3d <= 35` close / `0` mid+overview, `gpu_ship3d_ms <= 2.2 ms` close / `0.00 ms` overview, combined GPU `<= 6.0 ms`, close-up visual parity. *Stop rule:* If `gpu_ship3d_ms > 2.5 ms` close, add `0.75×` internal 3D viewport scale or adaptive MSAA off above 16 visible 3D hulls.
 4. **Phase 3 — Data-Oriented SoA Simulation + `20 Hz` Interpolated Tick:** Add `TacticalSimStore` + `TrailRingBuffer`, move `SIM_STEP` `0.025 → 0.05` with 60 FPS interpolation, replace `SpatialGrid` internals with flat linked-index grid, wire `ParallelSimKernels` directly to SoA arrays, stagger 5 Hz AI/CM/sensor ticks across 4 buckets, and convert `_battle_snapshot()` to SoA array copies. *Gate:* `cpu_sim_total_ms <= 2.0 ms` avg (`p95 <= 3.5 ms` at `1×–2×`), total `frame_total_ms <= 11.0 ms` avg / `p99 <= 15.5 ms` across all 3 views in both `10s WeGo` and `Continuous`, 4X carryover & save/load intact, `check_build.py` 4/4 PASS. *Pivot rule:* If gate fails, trigger Conditional Phase 5.

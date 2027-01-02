@@ -100,7 +100,7 @@ var _nebula_gen: int = 0
 var _last_backdrop_sig: String = ""
 var _last_backdrop_vp_size := Vector2i.ZERO
 var breakup_vfx: ShipBreakupVfxType = ShipBreakupVfxType.new()
-var bloom_enabled := true
+var bloom_enabled := false
 var warp_grid_enabled := true
 
 # Camera snapshot synced each frame from playtest._draw()
@@ -292,6 +292,7 @@ func setup_gpu_bloom() -> void:
 	if ship_3d_layer == null:
 		ship_3d_layer = Ship3DLayerType.new()
 		ship_3d_layer.name = "Ship3DLayer"
+		ship_3d_layer.set_hdr_passthrough(bloom_enabled)
 		g.add_child(ship_3d_layer)
 	if neon_canvas == null:
 		neon_canvas = NeonCanvas.new()
@@ -1488,8 +1489,16 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	if GameSettingsType.reduce_flashes():
 		hdr_boost = minf(hdr_boost, 1.05)
 
+	var _prof_on: bool = bool(g.get("perf_profile_enabled"))
+	var _prof_t_start: int = Time.get_ticks_usec() if _prof_on else 0
+	var _prof_t_c0: int = _prof_t_start
+
 	# 0. Homeworld Tapered HDR Stern Engine Contrails (drawn beneath beams/flares)
 	_draw_hdr_ship_contrails(canvas, mid_world, mid_screen, px, view, hdr_boost)
+	var _prof_t_c1: int = Time.get_ticks_usec() if _prof_on else 0
+	if _prof_on:
+		var pd_c: Dictionary = g.get("perf_profile_draw") as Dictionary
+		pd_c["neon_contrails"] = int(pd_c.get("neon_contrails", 0)) + (_prof_t_c1 - _prof_t_c0)
 
 	# A. Theatrical 3-Phase Flank-Anchored Beams (beam-perpendicular multi-barrel offsets)
 	var beam_halo_pts := PackedVector2Array()
@@ -2030,6 +2039,11 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 				canvas.draw_circle(vs, puff_r, Color(0.75, 0.90, 1.0, 0.16 * fade_v))
 		if not body_pts.is_empty():
 			canvas.draw_multiline_colors(body_pts, body_cols, 1.2)
+	if _prof_on:
+		var _prof_t_end: int = Time.get_ticks_usec()
+		var pd_e: Dictionary = g.get("perf_profile_draw") as Dictionary
+		pd_e["neon_beams_fx"] = int(pd_e.get("neon_beams_fx", 0)) + (_prof_t_end - _prof_t_c1)
+		pd_e["neon_total_us"] = int(pd_e.get("neon_total_us", 0)) + (_prof_t_end - _prof_t_start)
 
 
 # Build 399 (Packet 06): Homeworld-style tapered HDR stern engine contrails reacting to thrust/overthrust/stealth.

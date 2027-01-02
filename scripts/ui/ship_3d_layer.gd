@@ -107,7 +107,7 @@ func _setup_viewport() -> void:
 	_sub_vp.own_world_3d = true
 	_sub_vp.msaa_3d = _msaa_enum_for_samples(GameSettingsType.msaa_3d())
 	_sub_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	_sub_vp.use_hdr_2d = true
+	_sub_vp.use_hdr_2d = false
 	_sub_vp.handle_input_locally = false
 	_sub_vp.gui_disable_input = true
 	_sub_vp.size = Vector2i(1280, 720)

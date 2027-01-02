@@ -127,6 +127,8 @@ func shutdown() -> void:
 
 func draw_map() -> void:
 	var draw_start_us: int = Time.get_ticks_usec()
+	var prof_on: bool = bool(g.perf_profile_enabled)
+	var prof_t0: int = draw_start_us
 	var cur_gt: float = float(g.game_time)
 	var now_real_ms: int = Time.get_ticks_msec()
 	var real_dt: float = clampf(float(now_real_ms - _last_real_ms) / 1000.0, 0.0, 0.08) if _last_real_ms > 0 else 0.016
@@ -418,6 +420,11 @@ func draw_map() -> void:
 	var use_ordnance_sprites: bool = GameSettingsType.uses_sprite_assets()
 	var msl_bloom: bool = g.vector_vfx != null and bool(g.vector_vfx.bloom_enabled)
 	# Build 376: Unified countermissile rendering pass (standard CMs + anti-probe CMs + mine-sweeping missiles).
+	if prof_on:
+		var prof_t1: int = Time.get_ticks_usec()
+		var pd1: Dictionary = g.perf_profile_draw
+		pd1["setup_backdrop_terrain"] = int(pd1.get("setup_backdrop_terrain", 0)) + (prof_t1 - prof_t0)
+		prof_t0 = prof_t1
 	var cms_arr: Array = []
 	for cm_raw in (g.cms as Array):
 		cms_arr.append(cm_raw)
@@ -959,6 +966,11 @@ func draw_map() -> void:
 		if view.has_point(rv_s):
 			g.draw_arc(rv_s, 10.0, 0.0, TAU, 24, Color(0.5, 0.94, 1.0, 0.65), 1.5)
 			g.draw_string(font, rv_s + Vector2(12, 4), "RV #%d" % int(lid_k), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.5, 0.94, 1.0, 0.85))
+	if prof_on:
+		var prof_t2: int = Time.get_ticks_usec()
+		var pd2: Dictionary = g.perf_profile_draw
+		pd2["cms_missiles_trails"] = int(pd2.get("cms_missiles_trails", 0)) + (prof_t2 - prof_t0)
+		prof_t0 = prof_t2
 	var neon_beams_active: bool = g.vector_vfx != null and g.vector_vfx.neon_canvas != null and bool(g.vector_vfx.neon_canvas.visible)
 	var fallback_beam_pts := PackedVector2Array()
 	var fallback_beam_cols := PackedColorArray()
@@ -1000,6 +1012,11 @@ func draw_map() -> void:
 		g.vector_vfx.draw_wreck_chunks(g, mid_world, mid_screen, px, view, font)
 		g.vector_vfx.draw_impact_puffs(g, mid_world, mid_screen, px, view)
 
+	if prof_on:
+		var prof_t3: int = Time.get_ticks_usec()
+		var pd3: Dictionary = g.perf_profile_draw
+		pd3["beams_fx_pods_lacs"] = int(pd3.get("beams_fx_pods_lacs", 0)) + (prof_t3 - prof_t0)
+		prof_t0 = prof_t3
 	var frame_lbls: Array = g._frame_ship_labels
 	var friendlies_arr: Array = g.friendlies
 	var hostiles_arr: Array = g.hostiles
@@ -1185,6 +1202,11 @@ func draw_map() -> void:
 	for cl_v in _frame_clusters:
 		var cl: Dictionary = cl_v as Dictionary
 		_draw_cluster_badge(cl, font, frame_lbls, str(cl.get("id", "")) == hov_cl_id)
+	if prof_on:
+		var prof_t4: int = Time.get_ticks_usec()
+		var pd4: Dictionary = g.perf_profile_draw
+		pd4["ships_lod_3d_submit"] = int(pd4.get("ships_lod_3d_submit", 0)) + (prof_t4 - prof_t0)
+		prof_t0 = prof_t4
 	_deferred_labels.clear()
 	_deferred_placed.clear()
 	_deferred_font = font
@@ -1208,6 +1230,11 @@ func draw_map() -> void:
 				_paint_cluster_hover_card(g, _hovered_cluster, font)
 	if not use_deferred_lbl and GameSettingsType.show_zoom_meter():
 		_paint_zoom_meter(g, font, map_h)
+	if prof_on:
+		var prof_t5: int = Time.get_ticks_usec()
+		var pd5: Dictionary = g.perf_profile_draw
+		pd5["labels_layout"] = int(pd5.get("labels_layout", 0)) + (prof_t5 - prof_t0)
+		prof_t0 = prof_t5
 	var use_gpu_sw: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	for fx_sh in (g.shimmer_effects as Array):
 		var fx: Dictionary = fx_sh
@@ -1420,6 +1447,11 @@ func draw_map() -> void:
 		g.vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
 	if (cur_state == "plan" or cur_state == "pause") and not bool(g.replay_mode):
 		_draw_pause_framing(g_size, map_h, font, cur_state)
+	if prof_on:
+		var prof_t6: int = Time.get_ticks_usec()
+		var pd6: Dictionary = g.perf_profile_draw
+		pd6["overlays_and_commit"] = int(pd6.get("overlays_and_commit", 0)) + (prof_t6 - prof_t0)
+		pd6["draw_total_us"] = int(pd6.get("draw_total_us", 0)) + (prof_t6 - draw_start_us)
 
 
 # Build 367: Unmistakable Pause UX Framing — amber viewport border, corner L-brackets, subtle edge vignette, and status pill.
