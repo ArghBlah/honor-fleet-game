@@ -416,19 +416,37 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 		var grav_outer_px: float = r_px * GRAV_WELL_OUTER_MULT if is_moon else r_px
 		if not view.grow(grav_outer_px + 20.0).has_point(sc):
 			continue
-		# Build 411 (Packet 12): Dashed Gravity Well Band (1.0x-2.2x radius) around moons/planetoids
+		# Build 411 / Build 424: Batched Dashed Gravity Well Band (1.0x-2.2x radius) around moons/planetoids
 		if is_moon and grav_outer_px >= 10.0:
 			var gw_col: Color = Color(0.34, 0.88, 0.96, 0.24) if is_frontier else Color(0.44, 0.80, 1.0, 0.22)
+			var gw_pts := PackedVector2Array()
+			var gw_cols := PackedColorArray()
 			var dash_n: int = 24
 			var d_step: float = TAU / float(dash_n)
 			for di in range(dash_n):
 				var a0: float = float(di) * d_step
-				g.draw_arc(sc, grav_outer_px, a0, a0 + d_step * 0.56, 3, gw_col, 1.2, true)
+				var a_end: float = a0 + d_step * 0.56
+				var p_prev: Vector2 = sc + Vector2.from_angle(a0) * grav_outer_px
+				for sgi in range(1, 4):
+					var p_cur: Vector2 = sc + Vector2.from_angle(lerpf(a0, a_end, float(sgi) / 3.0)) * grav_outer_px
+					gw_pts.append(p_prev)
+					gw_pts.append(p_cur)
+					gw_cols.append(gw_col)
+					p_prev = p_cur
 			var mid_gw_px: float = r_px * 1.60
 			var gw_in_col := Color(gw_col.r, gw_col.g, gw_col.b, gw_col.a * 0.55)
 			for di2 in range(0, dash_n, 2):
 				var a1: float = float(di2) * d_step + d_step * 0.25
-				g.draw_arc(sc, mid_gw_px, a1, a1 + d_step * 0.65, 3, gw_in_col, 1.0, true)
+				var a1_end: float = a1 + d_step * 0.65
+				var p2_prev: Vector2 = sc + Vector2.from_angle(a1) * mid_gw_px
+				for sgi2 in range(1, 4):
+					var p2_cur: Vector2 = sc + Vector2.from_angle(lerpf(a1, a1_end, float(sgi2) / 3.0)) * mid_gw_px
+					gw_pts.append(p2_prev)
+					gw_pts.append(p2_cur)
+					gw_cols.append(gw_in_col)
+					p2_prev = p2_cur
+			if not gw_pts.is_empty():
+				g.draw_multiline_colors(gw_pts, gw_cols, 1.2)
 		var tex: Texture2D = _load_tex(str(occ["tex_id"])) if use_sprite_terrain else null
 		var rot: float = float(occ["rot"])
 		if use_sprite_terrain and tex != null:
@@ -514,8 +532,14 @@ func _draw_unclosed_sensor_los(g: Control, ship: Dictionary, mid_world: Vector2,
 	var rim_col: Color = Color(0.86, 0.99, 0.97, 0.88) if is_frontier else Color(0.66, 0.92, 1.0, 0.78)
 	var shadow_fill: Color = Color(0.004, 0.012, 0.020, 0.54)
 
-	# Collect angular occlusion intervals [a0, a1] in [0, TAU] and draw each shadow wedge + tangent rays.
+	# Collect angular occlusion intervals [a0, a1] in [0, TAU] and draw each shadow wedge + batched rays/rims.
 	var blocked_intervals: Array = []
+	var los_glow_pts := PackedVector2Array()
+	var los_glow_cols := PackedColorArray()
+	var los_core_pts := PackedVector2Array()
+	var los_core_cols := PackedColorArray()
+	var ray_glow := Color(ray_col.r, ray_col.g, ray_col.b, 0.22)
+	var rim_glow := Color(rim_col.r, rim_col.g, rim_col.b, 0.24)
 	for occ_v in _occluders:
 		var occ: Dictionary = occ_v as Dictionary
 		var c_world: Vector2 = Vector2(occ["pos"])
@@ -551,25 +575,43 @@ func _draw_unclosed_sensor_los(g: Control, ship: Dictionary, mid_world: Vector2,
 		wedge_pts.append(t2_s)
 		g.draw_colored_polygon(wedge_pts, shadow_fill)
 
-		# 2) Two crisp tangent rays peeling off the asteroid toward the sensor ring (unclosed!).
-		var ray_glow := Color(ray_col.r, ray_col.g, ray_col.b, 0.22)
-		g.draw_line(t1_s, p1_s, ray_glow, 4.2, true)
-		g.draw_line(t2_s, p2_s, ray_glow, 4.2, true)
-		g.draw_line(t1_s, p1_s, ray_col, 1.35, true)
-		g.draw_line(t2_s, p2_s, ray_col, 1.35, true)
+		# 2) Two crisp tangent rays peeling off the asteroid toward the sensor ring (batched).
+		los_glow_pts.append(t1_s)
+		los_glow_pts.append(p1_s)
+		los_glow_cols.append(ray_glow)
+		los_glow_pts.append(t2_s)
+		los_glow_pts.append(p2_s)
+		los_glow_cols.append(ray_glow)
+		los_core_pts.append(t1_s)
+		los_core_pts.append(p1_s)
+		los_core_cols.append(ray_col)
+		los_core_pts.append(t2_s)
+		los_core_pts.append(p2_s)
+		los_core_cols.append(ray_col)
 
-		# 3) Lit-side sensor rim hugging the front contour of the asteroid between T1 and T2.
+		# 3) Lit-side sensor rim hugging the front contour of the asteroid between T1 and T2 (batched).
 		var c_screen: Vector2 = mid_screen + (c_world - mid_world) * px
 		var occ_r_px: float = r_occ * px
 		var front_a1: float = (t1_s - c_screen).angle()
 		var front_a2: float = (t2_s - c_screen).angle()
 		var diff_front: float = wrapf(front_a2 - front_a1, -PI, PI)
-		# Pick the shorter arc facing the sensor ship.
 		var mid_front: Vector2 = c_screen + Vector2.from_angle(front_a1 + diff_front * 0.5) * occ_r_px
 		if mid_front.distance_squared_to(s_screen) > c_screen.distance_squared_to(s_screen):
 			diff_front = (diff_front - TAU) if diff_front > 0.0 else (diff_front + TAU)
-		g.draw_arc(c_screen, occ_r_px * 1.02, front_a1, front_a1 + diff_front, 16, Color(rim_col.r, rim_col.g, rim_col.b, 0.24), 4.5, true)
-		g.draw_arc(c_screen, occ_r_px * 1.02, front_a1, front_a1 + diff_front, 16, rim_col, 1.5, true)
+		var rim_r: float = occ_r_px * 1.02
+		var rim_prev: Vector2 = c_screen + Vector2.from_angle(front_a1) * rim_r
+		for rsi in range(1, 17):
+			var rim_cur: Vector2 = c_screen + Vector2.from_angle(front_a1 + diff_front * (float(rsi) / 16.0)) * rim_r
+			los_glow_pts.append(rim_prev)
+			los_glow_pts.append(rim_cur)
+			los_glow_cols.append(rim_glow)
+			los_core_pts.append(rim_prev)
+			los_core_pts.append(rim_cur)
+			los_core_cols.append(rim_col)
+			rim_prev = rim_cur
+	if not los_glow_pts.is_empty():
+		g.draw_multiline_colors(los_glow_pts, los_glow_cols, 4.4)
+		g.draw_multiline_colors(los_core_pts, los_core_cols, 1.45)
 
 	# Draw the sensor perimeter ONLY along unoccluded angular segments (leaves open gaps behind rocks!).
 	if not VectorVfxType.circle_perimeter_intersects_rect(s_screen, r_px, view):

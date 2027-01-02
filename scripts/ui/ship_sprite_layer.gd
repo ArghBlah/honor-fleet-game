@@ -16,6 +16,10 @@ var _slot_hull: PackedFloat32Array = PackedFloat32Array()
 var _slot_flash: PackedFloat32Array = PackedFloat32Array()
 var _slot_seed: PackedFloat32Array = PackedFloat32Array()
 var _slot_tint: PackedColorArray = PackedColorArray()
+var _slot_tex: Array[Texture2D] = []
+var _slot_region_en: PackedByteArray = PackedByteArray()
+var _slot_region: Array[Rect2] = []
+var _slot_shadow_vis: PackedByteArray = PackedByteArray()
 var _used: int = 0
 
 var _light_dir: Vector2 = Vector2(0.75, -0.55).normalized()
@@ -65,6 +69,10 @@ func _ensure_capacity(needed: int) -> void:
 		_slot_flash.append(-1.0)
 		_slot_seed.append(-999.0)
 		_slot_tint.append(Color(-1.0, -1.0, -1.0, -1.0))
+		_slot_tex.append(null)
+		_slot_region_en.append(0)
+		_slot_region.append(Rect2())
+		_slot_shadow_vis.append(0)
 
 
 func begin_frame(light_dir: Vector2, sim_time: float, bloom_on: bool) -> void:
@@ -93,7 +101,8 @@ func add_ship(
 	hit_flash: float,
 	dmg_seed: float,
 	half_len: float,
-	region_rect: Rect2 = Rect2()
+	region_rect: Rect2 = Rect2(),
+	draw_shadow: bool = true
 ) -> void:
 	if tex == null or draw_dims.x <= 0.5 or draw_dims.y <= 0.5:
 		return
@@ -106,6 +115,7 @@ func add_ship(
 		_ensure_capacity(maxi(_hull_sprites.size() * 2, idx + 8))
 
 	var use_region: bool = region_rect.size.x > 0.0 and region_rect.size.y > 0.0
+	var reg_byte: int = 1 if use_region else 0
 	var src_w: float = region_rect.size.x if use_region else tw
 	var src_h: float = region_rect.size.y if use_region else th
 	var sp_scale := Vector2(draw_dims.x / src_w, draw_dims.y / src_h)
@@ -115,31 +125,49 @@ func add_ship(
 	var fl_c: float = clampf(hit_flash, 0.0, 1.0)
 	var tc_c := Color(tint_col.r, tint_col.g, tint_col.b, alpha_c)
 
+	var tex_changed: bool = (_slot_tex[idx] != tex)
+	var reg_en_changed: bool = (_slot_region_en[idx] != reg_byte)
+	var reg_changed: bool = use_region and (_slot_region[idx] != region_rect)
+	if tex_changed:
+		_slot_tex[idx] = tex
+	if reg_en_changed:
+		_slot_region_en[idx] = reg_byte
+	if reg_changed:
+		_slot_region[idx] = region_rect
+
 	var sh: Sprite2D = _shadow_sprites[idx]
-	if half_len >= 12.0:
-		sh.texture = tex
-		sh.region_enabled = use_region
-		if use_region:
+	if draw_shadow and half_len >= 12.0:
+		if tex_changed:
+			sh.texture = tex
+		if reg_en_changed:
+			sh.region_enabled = use_region
+		if reg_changed:
 			sh.region_rect = region_rect
 		sh.position = center + shadow_off
 		sh.rotation = facing
 		sh.scale = sp_scale
 		sh.modulate = Color(0.0, 0.012, 0.022, 0.44 * alpha_c)
-		sh.visible = true
-	else:
+		if _slot_shadow_vis[idx] != 1:
+			_slot_shadow_vis[idx] = 1
+			sh.visible = true
+	elif _slot_shadow_vis[idx] != 0:
+		_slot_shadow_vis[idx] = 0
 		sh.visible = false
 
 	var sp: Sprite2D = _hull_sprites[idx]
-	sp.texture = tex
-	sp.region_enabled = use_region
-	if use_region:
+	if tex_changed:
+		sp.texture = tex
+	if reg_en_changed:
+		sp.region_enabled = use_region
+	if reg_changed:
 		sp.region_rect = region_rect
 	sp.position = center
 	sp.rotation = facing
 	sp.scale = sp_scale
-	sp.visible = true
+	if not sp.visible:
+		sp.visible = true
 
-	if not is_equal_approx(_slot_facing[idx], facing):
+	if absf(_slot_facing[idx] - facing) >= 0.003:
 		_slot_facing[idx] = facing
 		sp.set_instance_shader_parameter("ship_facing", facing)
 	if not is_equal_approx(_slot_hull[idx], hf_c):
@@ -165,7 +193,8 @@ func commit_frame() -> void:
 	for i in range(_used, _hull_sprites.size()):
 		if _hull_sprites[i].visible:
 			_hull_sprites[i].visible = false
-		if _shadow_sprites[i].visible:
+		if _slot_shadow_vis[i] != 0:
+			_slot_shadow_vis[i] = 0
 			_shadow_sprites[i].visible = false
 
 

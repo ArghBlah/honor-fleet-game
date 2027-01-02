@@ -25,6 +25,11 @@ static func clear_cache() -> void:
 	_model3d_path_cache.clear()
 
 
+# Build 424 (Phase 4): Drop heavy 1920x768 3D roll spritesheets when leaving battle for 4X.
+static func trim_roll3d_cache() -> void:
+	_roll3d_cache.clear()
+
+
 static func sanitize_token(raw: String) -> String:
 	var s: String = raw.strip_edges().to_lower()
 	if s == "" or s.contains("..") or s.contains("/") or s.contains("\\"):

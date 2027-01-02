@@ -127,10 +127,13 @@ var warp_waves: Array = []              # Geometry Wars space-time ripple impuls
 var impact_puffs: Array = []            # tactile contained dust/vapor puffs + core flash on hull impact
 var puff_cursor := 0
 var vfx_rng := RandomNumberGenerator.new()
-# Build 421 (Phase 1): Reusable indexed-triangle batch buffers for zero-alloc ship contrail ribbons.
+# Build 421 / Build 424: Reusable indexed-triangle & warp-grid buffers + contrail color cache.
 var _ct_pts := PackedVector2Array()
 var _ct_cols := PackedColorArray()
 var _ct_idx := PackedInt32Array()
+var _warp_flat_pts := PackedVector2Array()
+var _contrail_col_cache: Dictionary = {}
+var _contrail_col_fleet_cnt: int = -1
 
 static var _unit_circle_cache: Dictionary = {}
 
@@ -178,6 +181,8 @@ func reset() -> void:
 	_last_backdrop_sig = ""
 	_last_vignette_size = Vector2.ZERO
 	_last_neon_sig = ""
+	_contrail_col_cache.clear()
+	_contrail_col_fleet_cnt = -1
 	if breakup_vfx != null:
 		breakup_vfx.reset()
 	if ship_sprite_layer != null:
@@ -1119,19 +1124,28 @@ func draw_warp_grid(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2,
 		var tl_idle := mid_world - mid_screen / px
 		var x_start := (floorf(tl_idle.x / step_idle) * step_idle - mid_world.x) * px + mid_screen.x
 		var y_start := (floorf(tl_idle.y / step_idle) * step_idle - mid_world.y) * px + mid_screen.y
-		var flat_pts := PackedVector2Array()
-		var x_cur := x_start
-		while x_cur <= sz.x + spacing_idle:
-			flat_pts.append(Vector2(x_cur, 0.0))
-			flat_pts.append(Vector2(x_cur, map_h))
-			x_cur += spacing_idle
-		var y_cur := y_start
-		while y_cur <= map_h + spacing_idle:
-			flat_pts.append(Vector2(0.0, y_cur))
-			flat_pts.append(Vector2(sz.x, y_cur))
-			y_cur += spacing_idle
-		if not flat_pts.is_empty():
-			canvas.draw_multiline(flat_pts, base_col, 1.0)
+		var x_cnt: int = int(floorf((sz.x + spacing_idle - x_start) / spacing_idle)) + 1 if x_start <= sz.x + spacing_idle else 0
+		var y_cnt: int = int(floorf((map_h + spacing_idle - y_start) / spacing_idle)) + 1 if y_start <= map_h + spacing_idle else 0
+		var needed_v: int = maxi(0, (x_cnt + y_cnt) * 2)
+		if needed_v > 0:
+			_warp_flat_pts.resize(needed_v)
+			var w_i: int = 0
+			var x_cur := x_start
+			while x_cur <= sz.x + spacing_idle and w_i + 1 < needed_v:
+				_warp_flat_pts[w_i] = Vector2(x_cur, 0.0)
+				_warp_flat_pts[w_i + 1] = Vector2(x_cur, map_h)
+				w_i += 2
+				x_cur += spacing_idle
+			var y_cur := y_start
+			while y_cur <= map_h + spacing_idle and w_i + 1 < needed_v:
+				_warp_flat_pts[w_i] = Vector2(0.0, y_cur)
+				_warp_flat_pts[w_i + 1] = Vector2(sz.x, y_cur)
+				w_i += 2
+				y_cur += spacing_idle
+			if w_i != needed_v:
+				_warp_flat_pts.resize(w_i)
+			if w_i > 0:
+				canvas.draw_multiline(_warp_flat_pts, base_col, 1.0)
 		return
 	var spacing_px := 88.0
 	var cols := clampi(int(ceil(sz.x / spacing_px)) + 2, 8, 20)
@@ -2052,9 +2066,14 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 	var inv_vis_life: float = 1.0 / vis_life
 	var core_hdr: float = minf(2.0, hdr_boost * 1.12)
 	var base_w_scale: float = clampf(px * 0.22, 1.4, 5.2)
-	var ct_stride: int = 1 if px >= 6.0 else (2 if px >= 2.8 else 3)
+	var ct_stride: int = 1 if px >= 6.0 else (2 if px >= 3.2 else (3 if px >= 1.8 else 4))
 	var min_len_sq: float = 0.25 if px >= 6.0 else 2.25
 	var draw_core_hair: bool = (px >= 4.5)
+	var fleet_list: Array = g.fleet as Array
+	var det_cache: Dictionary = g.frame_detected_cache
+	if fleet_list.size() != _contrail_col_fleet_cnt or _contrail_col_cache.size() > 256:
+		_contrail_col_cache.clear()
+		_contrail_col_fleet_cnt = fleet_list.size()
 	var v_cap: int = maxi(1024, _ct_pts.size())
 	if _ct_pts.size() < v_cap:
 		_ct_pts.resize(v_cap)
@@ -2063,9 +2082,10 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 	var v_cnt: int = 0
 	var i_cnt: int = 0
 	var cap_ring: int = store.TRAIL_CAP if use_soa else 80
-	for s_raw in (g.fleet as Array):
+	for s_raw in fleet_list:
 		var s: Dictionary = s_raw as Dictionary
-		if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
+		var sid_c: String = str(s.get("id", ""))
+		if bool(g._is_hostile(s)) and not bool(det_cache.get(sid_c, false)):
 			continue
 		var si: int = int(s.get("_soa_i", -1)) if use_soa else -1
 		var n: int = 0
@@ -2078,10 +2098,9 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 			ring_base = si * cap_ring
 			ring_hd = store.trail_head[si]
 		else:
-			var sid: String = str(s.get("id", ""))
-			if not tr_dict.has(sid):
+			if not tr_dict.has(sid_c):
 				continue
-			t_arr = tr_dict[sid] as Array
+			t_arr = tr_dict[sid_c] as Array
 			n = t_arr.size()
 		if n < 1:
 			continue
@@ -2090,7 +2109,14 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		var total: int = n + (1 if add_live else 0)
 		if total < 2:
 			continue
-		var ship_c: Color = Color(g._ship_color(s))
+		var ship_c: Color
+		if str(s.get("mutiny_state", "")) != "":
+			ship_c = Color(g._ship_color(s))
+		elif _contrail_col_cache.has(sid_c):
+			ship_c = _contrail_col_cache[sid_c] as Color
+		else:
+			ship_c = Color(g._ship_color(s))
+			_contrail_col_cache[sid_c] = ship_c
 		var coast_rgb: Color = ship_c.lerp(Color(0.32, 0.44, 0.62), 0.55)
 		var ot_rgb := Color(1.0, 0.72, 0.26)
 		var inv_tot: float = 1.0 / float(maxi(1, total - 1))
@@ -2157,8 +2183,10 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 					if len_sq >= min_len_sq:
 						var f0_sq: float = prev_f * prev_f
 						var f1_sq: float = cur_f * cur_f
-						var w0: float = base_w_scale * prev_w_m * (f0_sq * sqrt(prev_f))
-						var w1: float = base_w_scale * wm * (f1_sq * sqrt(cur_f))
+						var f0_cb: float = f0_sq * prev_f
+						var f1_cb: float = f1_sq * cur_f
+						var w0: float = base_w_scale * prev_w_m * f0_cb
+						var w1: float = base_w_scale * wm * f1_cb
 						if w0 >= 0.08 or w1 >= 0.08:
 							if v_cnt + 8 > v_cap:
 								v_cap *= 2
@@ -2170,8 +2198,8 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 							var ny: float = dx * inv_l
 							var glow_rgb: Color = ot_rgb if ps_b == 3 else (coast_rgb if ps_b == 2 else ship_c)
 							var a_mult: float = 0.54 if ps_b == 3 else (0.16 if ps_b == 2 else 0.34)
-							var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * (f0_sq * prev_f))
-							var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * (f1_sq * cur_f))
+							var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * f0_cb)
+							var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * f1_cb)
 							_ct_pts[v_cnt] = Vector2(prev_s.x + nx * w0, prev_s.y + ny * w0)
 							_ct_pts[v_cnt + 1] = Vector2(cur_s.x + nx * w1, cur_s.y + ny * w1)
 							_ct_pts[v_cnt + 2] = Vector2(cur_s.x - nx * w1, cur_s.y - ny * w1)
@@ -2190,7 +2218,7 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 							i_cnt += 6
 							if draw_core_hair and cur_f > 0.05 and w1 >= 1.2:
 								var cw: float = clampf(w1 * 0.12, 0.25, 1.1)
-								var core_a: float = (0.78 if ps_b == 3 else (0.22 if ps_b == 2 else 0.52)) * (f1_sq * cur_f)
+								var core_a: float = (0.78 if ps_b == 3 else (0.22 if ps_b == 2 else 0.52)) * f1_cb
 								var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), core_a)
 								var core_c0 := Color(core_c.r, core_c.g, core_c.b, core_a * (prev_f / maxf(0.01, cur_f)))
 								_ct_pts[v_cnt] = Vector2(prev_s.x + nx * cw, prev_s.y + ny * cw)

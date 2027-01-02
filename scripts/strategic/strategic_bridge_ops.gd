@@ -6,6 +6,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
+const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const BattleAarType = preload("res://scripts/combat/battle_aar.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const OfficerMoraleType = preload("res://scripts/strategic/officer_morale.gd")
@@ -31,6 +32,7 @@ func _open_main_menu() -> void:
 		g.strategic_ui.visible = false
 	if g.vector_vfx != null:
 		g.vector_vfx.trim_battle_pools(4)
+	ShipSpriteLibraryType.trim_roll3d_cache()
 	if g.main_menu_ui != null:
 		g.main_menu_ui.refresh_continue_state()
 		g.main_menu_ui.visible = true
@@ -122,6 +124,7 @@ func _on_pause_menu_load() -> void:
 	g.active_strategic_encounter.clear()
 	if g.vector_vfx != null:
 		g.vector_vfx.trim_battle_pools(4)
+	ShipSpriteLibraryType.trim_roll3d_cache()
 	if g.main_menu_ui != null:
 		g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)
@@ -149,6 +152,7 @@ func _on_pause_menu_load_prebattle() -> void:
 	g.active_strategic_encounter.clear()
 	if g.vector_vfx != null:
 		g.vector_vfx.trim_battle_pools(4)
+	ShipSpriteLibraryType.trim_roll3d_cache()
 	if g.main_menu_ui != null:
 		g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)
@@ -252,6 +256,7 @@ func _on_pause_menu_quick_skirmish() -> void:
 		g.strategic_ui.visible = false
 	if g.vector_vfx != null:
 		g.vector_vfx.trim_battle_pools(4)
+	ShipSpriteLibraryType.trim_roll3d_cache()
 	if g.main_menu_ui != null:
 		g.main_menu_ui.visible = false
 	if g.strategic_result_panel != null:
@@ -1300,6 +1305,7 @@ func _finish_strategic_battle() -> void:
 	g.active_strategic_encounter.clear()
 	if g.vector_vfx != null:
 		g.vector_vfx.trim_battle_pools(4)
+	ShipSpriteLibraryType.trim_roll3d_cache()
 	if g.strategic_result_panel != null:
 		g.strategic_result_panel.visible = false
 	if g.strategic_return_btn != null:

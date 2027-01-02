@@ -269,7 +269,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "423"
+const BUILD_LABEL := "424"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -9275,17 +9275,25 @@ func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> voi
 			draw_circle(c, core * 1.45, Color(1.0, 0.44, 0.10, 0.24 * core_fade))
 			draw_circle(c, core, Color(1.0, 0.56, 0.16, 0.62 * core_fade))
 			draw_circle(c, core * 0.52, Color(1.0, 0.94, 0.64, 0.86 * core_fade))
-		# 4. Radial kinetic armor sparks & crisp tactical blast-radius indicator
+		# 4. Radial kinetic armor sparks (batched) & crisp tactical blast-radius indicator
 		var spark_fade := pow(1.0 - t, 1.25)
 		if spark_fade > 0.04:
 			var fx_wpos: Vector2 = Vector2(fx["pos"])
 			var s_seed: float = fx_wpos.x * 0.37 + fx_wpos.y * 0.73
+			var sp_pts := PackedVector2Array()
+			var sp_cols := PackedColorArray()
+			var sp_col := Color(1.0, 0.80, 0.38, 0.90 * spark_fade)
+			sp_pts.resize(32)
+			sp_cols.resize(16)
 			for si in range(16):
 				var sa := s_seed + float(si) * (TAU / 16.0) + sin(float(si) * 2.3) * 0.18
 				var sdir := Vector2.from_angle(sa)
 				var s_dist := lerpf(core * 0.4, maxf(16.0, edge * 0.84), grow) * (0.64 + 0.36 * fposmod(float(si) * 0.618, 1.0))
 				var s_len := clampf(7.0 + s_dist * 0.17, 5.0, 18.0) * spark_fade
-				draw_line(c + sdir * maxf(0.0, s_dist - s_len), c + sdir * s_dist, Color(1.0, 0.80, 0.38, 0.90 * spark_fade), 1.5, true)
+				sp_pts[si * 2] = c + sdir * maxf(0.0, s_dist - s_len)
+				sp_pts[si * 2 + 1] = c + sdir * s_dist
+				sp_cols[si] = sp_col
+			draw_multiline_colors(sp_pts, sp_cols, 1.5)
 		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.58, 0.26, 0.62 * (1.0 - t)), 1.6, true)
 		draw_arc(c, edge, 0.0, TAU, 64, Color(0.95, 0.48, 0.24, 0.22 * (1.0 - t)), 1.0, true)
 
@@ -9319,10 +9327,18 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 		var r_inner: float = maxf(4.0, r_full * clampf((t - 0.08) * 1.15, 0.0, 1.0))
 		if t > 0.08:
 			draw_arc(c, r_inner, 0.0, TAU, 44, Color(col_cyan.r, col_cyan.g, col_cyan.b, 0.52 * fade), 1.4, true)
-		# Outer dashed ECM interference perimeter ring
+		# Outer dashed ECM interference perimeter ring (batched into static_pts)
+		var ecm_dash_col := Color(col_mag.r, col_mag.g, col_mag.b, 0.32 * fade)
 		for di in range(18):
 			var da0: float = float(di) * (TAU / 18.0) + game_time * 0.25
-			draw_arc(c, r_full, da0, da0 + (TAU / 36.0), 4, Color(col_mag.r, col_mag.g, col_mag.b, 0.32 * fade), 1.2, true)
+			var da1: float = da0 + (TAU / 36.0)
+			var dp_prev: Vector2 = c + Vector2.from_angle(da0) * r_full
+			for dsi in range(1, 4):
+				var dp_cur: Vector2 = c + Vector2.from_angle(lerpf(da0, da1, float(dsi) / 3.0)) * r_full
+				static_pts.append(dp_prev)
+				static_pts.append(dp_cur)
+				static_cols.append(ecm_dash_col)
+				dp_prev = dp_cur
 		# Core white-magenta EMP ignition flash
 		if t < 0.30:
 			var ft: float = 1.0 - t / 0.30

@@ -100,6 +100,8 @@ static func reset_host(g: Control) -> void:
 	g._sim_interp_alpha = 1.0
 	if g.vector_vfx != null:
 		g.vector_vfx.reset()
+	if g.tactical_map_draw_ops != null:
+		g.tactical_map_draw_ops.reset_battle_caches()
 
 	# 5. Boarding, surrender demands, withdrawal & AI state
 	g.boarding_craft = []

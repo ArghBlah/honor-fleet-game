@@ -9,9 +9,11 @@ extends SceneTree
 const OUT_DIR := "res://tools/ui_audit_out"
 const PLAYTEST_SCENE := "res://scenes/playtest.tscn"
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 
 var _tag: String = "build420_baseline"
 var _target_size := Vector2i(1920, 1080)
+var _soak_seconds: int = 0
 var _csv_rows: PackedStringArray = PackedStringArray()
 
 
@@ -25,6 +27,8 @@ func _parse_args() -> void:
 	for i in range(args.size()):
 		if args[i] == "--tag" and i + 1 < args.size():
 			_tag = args[i + 1].strip_edges()
+		elif args[i] == "--soak" and i + 1 < args.size():
+			_soak_seconds = maxi(0, int(args[i + 1]))
 		elif args[i] == "--res" and i + 1 < args.size():
 			var parts: PackedStringArray = args[i + 1].split("x")
 			if parts.size() == 2:
@@ -427,12 +431,17 @@ func _run_benchmark() -> void:
 	if playtest.has_method("_on_commit"):
 		playtest.call("_on_commit", true)
 
-	print("[PERF] Starting 48v48 Live Metal Benchmark | tag=%s | res=%dx%d | vsync_mode=%d | bloom_default=%s | adapter=%s" % [
+	print("[PERF] Starting 48v48 Live Metal Benchmark | tag=%s | res=%dx%d | vsync_mode=%d | bloom_default=%s | adapter=%s | soak=%ds" % [
 		_tag, _target_size.x, _target_size.y,
 		int(DisplayServer.window_get_vsync_mode()),
 		str(vvfx.get("bloom_enabled")) if vvfx != null else "n/a",
 		RenderingServer.get_video_adapter_name(),
+		_soak_seconds,
 	])
+
+	if _soak_seconds > 0:
+		await _run_soak(playtest, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer, prev_vsync, prev_fps, prev_flow)
+		return
 
 	# Warm-up 60 frames (~2-3s of heavy combat so salvos, CMs, pods, LACs & contrails saturate)
 	playtest.set("cam_follow", false)
@@ -482,6 +491,252 @@ func _run_benchmark() -> void:
 	print("[PERF] Saved JSON: %s" % ProjectSettings.globalize_path(json_path))
 	print("[PERF] Saved CSV : %s" % ProjectSettings.globalize_path(csv_path))
 
+	playtest.queue_free()
+	await _wait_frames(3)
+	quit(0)
+
+
+func _restart_48v48_battle(playtest: Control, trim_caches: bool) -> void:
+	if trim_caches:
+		var vvfx_r: Variant = playtest.get("vector_vfx")
+		if vvfx_r != null:
+			vvfx_r.call("trim_battle_pools", 4)
+		ShipSpriteLibraryType.trim_roll3d_cache()
+	var sbridge_r: Variant = playtest.get("strategic_bridge_ops")
+	sbridge_r.call("_start_scenario_battle", _build_48v48_scenario())
+	await _wait_frames(4)
+	if playtest.has_method("_on_start_battle_pressed"):
+		playtest.call("_on_start_battle_pressed")
+	else:
+		playtest.set("state", "plan")
+	await _wait_frames(2)
+	_prepare_friendly_fleet(playtest, true)
+	_fire_friendly_salvo_wave(playtest)
+	if playtest.has_method("_on_commit"):
+		playtest.call("_on_commit", true)
+	playtest.set("cam_follow", false)
+	playtest.set("sim_speed", 1.0)
+
+
+class SoakBucket:
+	var frame_ms := PackedFloat64Array()
+	var sim_ms := PackedFloat64Array()
+	var draw_ms := PackedFloat64Array()
+	var gpu_ms := PackedFloat64Array()
+	var dc := PackedFloat64Array()
+	var ram_mb := PackedFloat64Array()
+	var vram_mb := PackedFloat64Array()
+	var orphan_end: int = 0
+
+
+func _make_soak_bucket_summary(label: String, b: SoakBucket) -> Dictionary:
+	var avg_ms: float = _mean(b.frame_ms)
+	var p95_ms: float = _percentile(b.frame_ms, 95.0)
+	var p99_ms: float = _percentile(b.frame_ms, 99.0)
+	var out: Dictionary = {
+		"bucket": label,
+		"frames": b.frame_ms.size(),
+		"avg_ms": snappedf(avg_ms, 0.01),
+		"p95_ms": snappedf(p95_ms, 0.01),
+		"p99_ms": snappedf(p99_ms, 0.01),
+		"fps_avg": snappedf(1000.0 / maxf(0.1, avg_ms), 0.1),
+		"fps_1pct_low": snappedf(1000.0 / maxf(0.1, p99_ms), 0.1),
+		"cpu_sim_ms_avg": snappedf(_mean(b.sim_ms), 0.01),
+		"cpu_draw_ms_avg": snappedf(_mean(b.draw_ms), 0.01),
+		"gpu_total_ms_avg": snappedf(_mean(b.gpu_ms), 0.01),
+		"draw_calls_avg": roundi(_mean(b.dc)),
+		"ram_mb_avg": snappedf(_mean(b.ram_mb), 0.1),
+		"vram_mb_avg": snappedf(_mean(b.vram_mb), 0.1),
+		"orphan_nodes_end": b.orphan_end,
+	}
+	print("[SOAK] %-10s | frames %5d | avg %5.2f ms (%5.1f fps) | p95 %5.2f | p99 %5.2f (1%%low %4.1f) | sim %4.2f | draw %5.2f | gpu %5.2f | dc %4d | ram %.0f vram %.0f | orphans %d" % [
+		label,
+		int(out["frames"]),
+		float(out["avg_ms"]),
+		float(out["fps_avg"]),
+		float(out["p95_ms"]),
+		float(out["p99_ms"]),
+		float(out["fps_1pct_low"]),
+		float(out["cpu_sim_ms_avg"]),
+		float(out["cpu_draw_ms_avg"]),
+		float(out["gpu_total_ms_avg"]),
+		int(out["draw_calls_avg"]),
+		float(out["ram_mb_avg"]),
+		float(out["vram_mb_avg"]),
+		int(out["orphan_nodes_end"]),
+	])
+	return out
+
+
+func _run_soak(
+	playtest: Control,
+	main_vp_rid: RID,
+	ship3d_vp_rid: RID,
+	ship3d_vp: Viewport,
+	_ship3d_layer: Variant,
+	prev_vsync: bool,
+	prev_fps: int,
+	prev_flow: String
+) -> void:
+	var vvfx: Variant = playtest.get("vector_vfx")
+	if vvfx != null:
+		vvfx.call("set_bloom_enabled", false)
+	playtest.set("cam_follow", false)
+	playtest.set("sim_speed", 1.0)
+	playtest.set("cam_pos", Vector2(-52.0, 0.0))
+	playtest.set("zoom", 11.0)
+	playtest.set("_zoom_target", -1.0)
+	for _wu in range(20):
+		_keep_battle_running(playtest)
+		await process_frame
+
+	# 1. Paused Idle Verification (must keep gpu_ship3d_ms ~ 0.00 ms)
+	playtest.set("state", "pause")
+	await _wait_frames(6)
+	var paused_3d_gpu := PackedFloat64Array()
+	var paused_frame := PackedFloat64Array()
+	for _pf in range(30):
+		var t0_p: int = Time.get_ticks_usec()
+		await process_frame
+		paused_frame.append(float(Time.get_ticks_usec() - t0_p) / 1000.0)
+		var g3d_act: bool = ship3d_vp_rid.is_valid() and ship3d_vp != null and ship3d_vp.render_target_update_mode != SubViewport.UPDATE_DISABLED
+		paused_3d_gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(ship3d_vp_rid) if g3d_act else 0.0)
+	var paused_summary: Dictionary = {
+		"frame_ms_avg": snappedf(_mean(paused_frame), 0.01),
+		"gpu_ship3d_ms_avg": snappedf(_mean(paused_3d_gpu), 0.001),
+		"ram_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / (1024.0 * 1024.0), 0.1),
+		"vram_mb": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0), 0.1),
+	}
+	print("[SOAK] PAUSED_IDLE | frame %.2f ms | gpu_3d %.3f ms | ram %.0f vram %.0f" % [
+		float(paused_summary["frame_ms_avg"]),
+		float(paused_summary["gpu_ship3d_ms_avg"]),
+		float(paused_summary["ram_mb"]),
+		float(paused_summary["vram_mb"]),
+	])
+
+	# 2. Continuous Thermal Soak partitioned into 60s buckets (SoakBucket avoids Godot 4 PackedArray CoW)
+	playtest.set("state", "exec")
+	var num_buckets: int = maxi(1, int(ceil(float(_soak_seconds) / 60.0)))
+	var buckets: Array[SoakBucket] = []
+	for _bi in range(num_buckets):
+		buckets.append(SoakBucket.new())
+	var p_sim_dict: Dictionary = playtest.get("perf_profile_sim") as Dictionary
+	var p_draw_dict: Dictionary = playtest.get("perf_profile_draw") as Dictionary
+	var start_ms: int = Time.get_ticks_msec()
+	var last_phase_idx: int = -1
+	var resets_done: int = 0
+	var prev_us: int = Time.get_ticks_usec()
+	while true:
+		var elapsed_s: float = float(Time.get_ticks_msec() - start_ms) / 1000.0
+		if elapsed_s >= float(_soak_seconds):
+			break
+		var phase_idx: int = int(floor(elapsed_s / 15.0)) % 4
+		if phase_idx != last_phase_idx:
+			last_phase_idx = phase_idx
+			if phase_idx == 0:
+				GameSettingsType.set_tactical_flow_mode("wego", false)
+				playtest.set("cam_pos", Vector2.ZERO)
+				playtest.set("zoom", 3.2)
+			elif phase_idx == 1:
+				GameSettingsType.set_tactical_flow_mode("wego", false)
+				playtest.set("cam_pos", Vector2(-52.0, 0.0))
+				playtest.set("zoom", 11.0)
+			elif phase_idx == 2:
+				GameSettingsType.set_tactical_flow_mode("wego", false)
+				playtest.set("cam_pos", Vector2.ZERO)
+				playtest.set("zoom", 1.15)
+			else:
+				GameSettingsType.set_tactical_flow_mode("continuous", false)
+				playtest.set("cam_pos", Vector2.ZERO)
+				playtest.set("zoom", 3.2)
+			playtest.set("_zoom_target", -1.0)
+		var target_resets: int = int(floor(elapsed_s / 60.0))
+		if str(playtest.get("state")) == "over" or target_resets > resets_done:
+			resets_done = maxi(resets_done + 1, target_resets)
+			await _restart_48v48_battle(playtest, true)
+			prev_us = Time.get_ticks_usec()
+			continue
+		_keep_battle_running(playtest)
+		p_sim_dict.clear()
+		p_draw_dict.clear()
+		await process_frame
+		var now_us: int = Time.get_ticks_usec()
+		var f_ms: float = float(now_us - prev_us) / 1000.0
+		prev_us = now_us
+		var b_idx: int = clampi(int(floor(elapsed_s / 60.0)), 0, num_buckets - 1)
+		var bd: SoakBucket = buckets[b_idx]
+		var s_ms: float = float(int(p_sim_dict.get("sim_total_us", 0))) / 1000.0
+		var d_ms: float = float(int(p_draw_dict.get("draw_total_us", 0)) + int(p_draw_dict.get("neon_total_us", 0))) / 1000.0
+		var g_main: float = RenderingServer.viewport_get_measured_render_time_gpu(main_vp_rid)
+		var g_3d_act: bool = ship3d_vp_rid.is_valid() and ship3d_vp != null and ship3d_vp.render_target_update_mode != SubViewport.UPDATE_DISABLED
+		var g_3d: float = RenderingServer.viewport_get_measured_render_time_gpu(ship3d_vp_rid) if g_3d_act else 0.0
+		bd.frame_ms.append(f_ms)
+		bd.sim_ms.append(s_ms)
+		bd.draw_ms.append(d_ms)
+		bd.gpu_ms.append(g_main + g_3d)
+		bd.dc.append(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		bd.ram_mb.append(Performance.get_monitor(Performance.MEMORY_STATIC) / (1024.0 * 1024.0))
+		bd.vram_mb.append(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0))
+		bd.orphan_end = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	var bucket_summaries: Array = []
+	for bi in range(num_buckets):
+		bucket_summaries.append(_make_soak_bucket_summary("MIN_%d" % (bi + 1), buckets[bi]))
+
+	# 3. 2x Battle Reset Leak Check
+	var leak_before_orphans: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var leak_before_ram: float = Performance.get_monitor(Performance.MEMORY_STATIC) / (1024.0 * 1024.0)
+	var leak_before_vram: float = Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0)
+	for _lk in range(2):
+		await _restart_48v48_battle(playtest, true)
+		await _wait_frames(10)
+	if vvfx != null:
+		vvfx.call("trim_battle_pools", 4)
+	ShipSpriteLibraryType.trim_roll3d_cache()
+	await _wait_frames(4)
+	var leak_after_orphans: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var leak_after_ram: float = Performance.get_monitor(Performance.MEMORY_STATIC) / (1024.0 * 1024.0)
+	var leak_after_vram: float = Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0)
+	var leak_summary: Dictionary = {
+		"orphans_before": leak_before_orphans,
+		"orphans_after": leak_after_orphans,
+		"orphan_delta": leak_after_orphans - leak_before_orphans,
+		"ram_before_mb": snappedf(leak_before_ram, 0.1),
+		"ram_after_mb": snappedf(leak_after_ram, 0.1),
+		"ram_delta_mb": snappedf(leak_after_ram - leak_before_ram, 0.1),
+		"vram_before_mb": snappedf(leak_before_vram, 0.1),
+		"vram_after_mb": snappedf(leak_after_vram, 0.1),
+		"vram_delta_mb": snappedf(leak_after_vram - leak_before_vram, 0.1),
+	}
+	print("[SOAK] LEAK_CHECK | orphans %d -> %d (delta %+d) | ram %.1f -> %.1f (%.1f MB) | vram %.1f -> %.1f (%.1f MB)" % [
+		leak_before_orphans, leak_after_orphans, leak_after_orphans - leak_before_orphans,
+		leak_before_ram, leak_after_ram, leak_after_ram - leak_before_ram,
+		leak_before_vram, leak_after_vram, leak_after_vram - leak_before_vram,
+	])
+
+	playtest.set("perf_profile_enabled", false)
+	GameSettingsType.set_vsync_enabled(prev_vsync, false)
+	GameSettingsType.set_max_fps(prev_fps, false)
+	GameSettingsType.set_tactical_flow_mode(prev_flow, false)
+
+	var report: Dictionary = {
+		"tag": _tag,
+		"timestamp": Time.get_datetime_string_from_system(false, true),
+		"soak_seconds": _soak_seconds,
+		"resolution": "%dx%d" % [_target_size.x, _target_size.y],
+		"video_adapter": RenderingServer.get_video_adapter_name(),
+		"godot_version": Engine.get_version_info().get("string", ""),
+		"build_label": str(playtest.get("BUILD_LABEL")),
+		"paused_idle": paused_summary,
+		"minute_buckets": bucket_summaries,
+		"leak_check": leak_summary,
+	}
+	var json_path: String = "%s/perf_48v48_soak_%s.json" % [OUT_DIR, _tag]
+	var jf: FileAccess = FileAccess.open(json_path, FileAccess.WRITE)
+	if jf != null:
+		jf.store_string(JSON.stringify(report, "\t"))
+		jf.close()
+	print("[SOAK] Saved JSON: %s" % ProjectSettings.globalize_path(json_path))
 	playtest.queue_free()
 	await _wait_frames(3)
 	quit(0)

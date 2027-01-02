@@ -37,6 +37,10 @@ var _rim_light: DirectionalLight3D = null
 var _sky: Sky = null
 var _sky_mat: ProceduralSkyMaterial = null
 var _last_sky_sig: String = ""
+var _last_light_dir: Vector2 = Vector2(999.0, 999.0)
+var _last_env_sun: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _last_env_na: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _last_env_nb: Color = Color(-1.0, -1.0, -1.0, -1.0)
 var _ships_root: Node3D = null
 
 # model_path -> {mesh, stern_x, hull_aabb, local_xf}
@@ -676,24 +680,31 @@ func begin_frame(vp_size: Vector2, light_dir: Vector2, sim_time: float = 0.0, en
 	var neb_a: Color = env_colors.get("neb_col_a", Color(0.14, 0.24, 0.38)) as Color
 	var neb_b: Color = env_colors.get("neb_col_b", Color(0.24, 0.32, 0.44)) as Color
 	var ld: Vector2 = light_dir.normalized() if light_dir.length_squared() > 0.0001 else Vector2(0.75, -0.55).normalized()
-	var key_from := Vector3(ld.x * 1.15, -ld.y * 1.15, 0.56).normalized()
-	_key_light.look_at_from_position(key_from * 10.0, Vector3.ZERO, Vector3.UP)
-	_key_light.light_color = sun_col.lerp(Color(1.0, 0.98, 0.94), 0.45)
-	var fill_from := Vector3(-ld.x * 0.90, ld.y * 0.90, 0.30).normalized()
-	_fill_light.look_at_from_position(fill_from * 10.0, Vector3.ZERO, Vector3.UP)
-	_fill_light.light_color = neb_a.lightened(0.38)
-	var rim_from := Vector3(-ld.x * 0.85, ld.y * 0.85, 0.16).normalized()
-	_rim_light.look_at_from_position(rim_from * 10.0, Vector3.ZERO, Vector3.UP)
-	_rim_light.light_color = neb_b.lerp(Color(0.84, 0.94, 1.0), 0.55)
-	if _sky_mat != null:
-		var sky_sig: String = "%s|%s|%s" % [sun_col.to_html(false), neb_a.to_html(false), neb_b.to_html(false)]
-		if sky_sig != _last_sky_sig:
-			_last_sky_sig = sky_sig
-			_sky_mat.sky_top_color = neb_a.darkened(0.45)
-			_sky_mat.sky_horizon_color = neb_b.lerp(sun_col, 0.25).darkened(0.20)
-			_sky_mat.ground_bottom_color = neb_a.darkened(0.78)
-			_sky_mat.ground_horizon_color = neb_b.darkened(0.55)
-			_force_vp_update = true
+	var env_changed: bool = (not sun_col.is_equal_approx(_last_env_sun)) or (not neb_a.is_equal_approx(_last_env_na)) or (not neb_b.is_equal_approx(_last_env_nb))
+	if not ld.is_equal_approx(_last_light_dir) or env_changed:
+		_last_light_dir = ld
+		var key_from := Vector3(ld.x * 1.15, -ld.y * 1.15, 0.56).normalized()
+		_key_light.look_at_from_position(key_from * 10.0, Vector3.ZERO, Vector3.UP)
+		_key_light.light_color = sun_col.lerp(Color(1.0, 0.98, 0.94), 0.45)
+		var fill_from := Vector3(-ld.x * 0.90, ld.y * 0.90, 0.30).normalized()
+		_fill_light.look_at_from_position(fill_from * 10.0, Vector3.ZERO, Vector3.UP)
+		_fill_light.light_color = neb_a.lightened(0.38)
+		var rim_from := Vector3(-ld.x * 0.85, ld.y * 0.85, 0.16).normalized()
+		_rim_light.look_at_from_position(rim_from * 10.0, Vector3.ZERO, Vector3.UP)
+		_rim_light.light_color = neb_b.lerp(Color(0.84, 0.94, 1.0), 0.55)
+	if env_changed:
+		_last_env_sun = sun_col
+		_last_env_na = neb_a
+		_last_env_nb = neb_b
+		if _sky_mat != null:
+			var sky_sig: String = "%s|%s|%s" % [sun_col.to_html(false), neb_a.to_html(false), neb_b.to_html(false)]
+			if sky_sig != _last_sky_sig:
+				_last_sky_sig = sky_sig
+				_sky_mat.sky_top_color = neb_a.darkened(0.45)
+				_sky_mat.sky_horizon_color = neb_b.lerp(sun_col, 0.25).darkened(0.20)
+				_sky_mat.ground_bottom_color = neb_a.darkened(0.78)
+				_sky_mat.ground_horizon_color = neb_b.darkened(0.55)
+				_force_vp_update = true
 
 	if _unified_ship_mat != null:
 		_unified_ship_mat.set_shader_parameter("sim_time", _sim_time)

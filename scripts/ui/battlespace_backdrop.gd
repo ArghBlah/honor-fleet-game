@@ -99,12 +99,13 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 	var gt_cur: float = float(g.game_time)
 	var has_gpu_neb: bool = (g.vector_vfx != null and g.vector_vfx.nebula_canvas != null)
 
-	# Build 404: Composite nebula + stars + planets + vistas + asteroids + dust into one cached <=1080p SubViewport
+	var mw_q := Vector2(snappedf(mid_world.x, 0.25), snappedf(mid_world.y, 0.25))
+	var gt_q: float = snappedf(gt_cur, 0.30)
+
+	# Build 404 / Build 424: Quantize nebula & backdrop updates to ~3.3 Hz so both SubViewports stay UPDATE_DISABLED on most frames.
 	if has_gpu_neb and g.vector_vfx.backdrop_vp != null:
-		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mid_world, gt_cur, bi_mult)
+		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mw_q, gt_q, bi_mult)
 		var c_sz := Vector2(clampi(roundi(g_size.x), 480, 1920), clampi(roundi(map_h), 270, 1080))
-		var mw_q := Vector2(snappedf(mid_world.x, 0.25), snappedf(mid_world.y, 0.25))
-		var gt_q: float = snappedf(gt_cur, 0.30)
 		var bd_sig: String = "%s|%d|%.2f,%.2f|%.2f|%.2f" % [_context_key, _bake_gen, mw_q.x, mw_q.y, bi_mult, gt_q]
 		g.vector_vfx.sync_battlespace_backdrop(Vector2(g_size.x, map_h), bd_sig, func(c: CanvasItem) -> void:
 			_draw_backdrop_layers(c, c_sz, c_sz.y, mw_q, bi_mult, gt_q, false)
@@ -112,7 +113,7 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 		return
 
 	if has_gpu_neb:
-		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mid_world, gt_cur, bi_mult)
+		g.vector_vfx.sync_nebula_backdrop(Vector2(g_size.x, map_h), _spec, mw_q, gt_q, bi_mult)
 	_draw_backdrop_layers(g, g_size, map_h, mid_world, bi_mult, gt_cur, not has_gpu_neb)
 
 
