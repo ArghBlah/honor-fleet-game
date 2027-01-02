@@ -757,7 +757,9 @@ func step(dt: float, sim_t: float) -> void:
 			pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) + fv
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
 			if not bool(pod.get("hold_fire", false)):
-				var tgt_p0: Vector2 = _pod_target_pos(pod)
+				if refresh_det_cache or not pod.has("_tgt_pos_c"):
+					pod["_tgt_pos_c"] = _pod_target_pos(pod)
+				var tgt_p0: Vector2 = pod["_tgt_pos_c"] as Vector2
 				var ang0: float = (tgt_p0 - Vector2(pod["pos"])).angle()
 				pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), ang0, clampf(dt * 1.4, 0.0, 1.0))
 			if ea >= EJECT_DURATION:
@@ -770,25 +772,18 @@ func step(dt: float, sim_t: float) -> void:
 			pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) + fv2
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
 			if not bool(pod.get("hold_fire", false)):
-				var tgt_p: Vector2 = _pod_target_pos(pod)
+				if refresh_det_cache or not pod.has("_tgt_pos_c"):
+					pod["_tgt_pos_c"] = _pod_target_pos(pod)
+				var tgt_p: Vector2 = pod["_tgt_pos_c"] as Vector2
 				var want_ang: float = (tgt_p - Vector2(pod["pos"])).angle()
 				pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), want_ang, clampf(dt * 3.4, 0.0, 1.0))
 
-		# Build 412 (Packet 13): Proximity Ambush Trigger on HOLD cold pods (auto-ignite when a hostile enters 45 hx).
-		if bool(pod.get("hold_fire", false)) and bool(pod.get("proximity_ambush", false)) and g != null:
+		# Build 412 / Build 423: Proximity Ambush Trigger on HOLD cold pods (5 Hz spatial-grid lookup).
+		if refresh_det_cache and bool(pod.get("hold_fire", false)) and bool(pod.get("proximity_ambush", false)) and g != null:
 			var p_side: String = str(pod.get("side", "friendly"))
-			var foes: Array = g.hostiles if p_side == "friendly" else g.friendlies
-			var best_foe: Dictionary = {}
-			var best_d2: float = PROXIMITY_AMBUSH_RANGE * PROXIMITY_AMBUSH_RANGE
+			var opp_grid: SpatialGrid = g.spatial_grid_hostile if p_side == "friendly" else g.spatial_grid_friendly
 			var ppos: Vector2 = Vector2(pod["pos"])
-			for f_raw in foes:
-				var f_sh: Dictionary = f_raw
-				if not bool(f_sh.get("alive", false)):
-					continue
-				var d2: float = ppos.distance_squared_to(Vector2(f_sh["pos"]))
-				if d2 <= best_d2:
-					best_d2 = d2
-					best_foe = f_sh
+			var best_foe: Dictionary = opp_grid.nearest(ppos, PROXIMITY_AMBUSH_RANGE) if opp_grid != null else {}
 			if not best_foe.is_empty():
 				pod["hold_fire"] = false
 				pod["proximity_ambush"] = false
@@ -1146,6 +1141,7 @@ func draw_pods(canvas: CanvasItem) -> void:
 	var pod_r: float = clampf(px * 0.26, 3.0, 8.0)
 	var v_base: int = 0
 
+	var interp_a: float = float(g._sim_interp_alpha) if str(g.state) == "exec" else 1.0
 	for p_item in active_pods:
 		var pod: Dictionary = p_item
 		if bool(pod.get("dead", false)):
@@ -1153,7 +1149,9 @@ func draw_pods(canvas: CanvasItem) -> void:
 		var pst: String = str(pod.get("state", "drifting"))
 		if pst == "ejecting" and float(pod.get("eject_age", 0.0)) < 0.0:
 			continue
-		var sp: Vector2 = mid_screen + (Vector2(pod["pos"]) - mid_world) * px
+		var p_cur_w: Vector2 = Vector2(pod["pos"])
+		var p_draw_w: Vector2 = (pod["_prev_pos"] as Vector2).lerp(p_cur_w, interp_a) if (interp_a < 0.999 and pod.has("_prev_pos")) else p_cur_w
+		var sp: Vector2 = mid_screen + (p_draw_w - mid_world) * px
 		if not view.has_point(sp):
 			continue
 		var is_hostile_p: bool = str(pod.get("side", "friendly")) == "hostile"

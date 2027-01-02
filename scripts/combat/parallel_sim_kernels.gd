@@ -49,6 +49,21 @@ var _c_dt: float = 0.0
 var _c_speed: float = 20.0
 var _c_intercept_sq: float = 1.0
 
+# --- Build 423 (Phase 3): Parallel ship-to-ship passive detection buffers ---
+var sd_w_pos: PackedVector2Array = PackedVector2Array()
+var sd_w_mult: PackedFloat32Array = PackedFloat32Array()
+var sd_w_scout: PackedByteArray = PackedByteArray()
+var sd_t_pos: PackedVector2Array = PackedVector2Array()
+var sd_t_base_r: PackedFloat32Array = PackedFloat32Array()
+var sd_t_stealth: PackedByteArray = PackedByteArray()
+var sd_t_alive: PackedByteArray = PackedByteArray()
+var sd_out_in_range: PackedByteArray = PackedByteArray()
+var sd_occ_pos: PackedVector2Array = PackedVector2Array()
+var sd_occ_r2: PackedFloat32Array = PackedFloat32Array()
+var _sd_occ_count: int = 0
+var _sd_w_count: int = 0
+var _sd_scout_pen: float = 1.15
+
 
 func prepare_salvos(count: int, game_time: float, dt: float, drive_speed: float, impact_dist: float = IMPACT_DISTANCE) -> void:
 	_s_game_time = game_time
@@ -253,3 +268,86 @@ func _kernel_step_cm(i: int) -> void:
 	c_out_vel[i] = new_vel
 	c_out_pos[i] = cm_pos + new_vel * _c_dt
 	c_out_intercept[i] = 0
+
+
+func prepare_ship_detection(w_count: int, t_count: int, scout_stealth_pen: float) -> void:
+	_sd_w_count = w_count
+	_sd_scout_pen = scout_stealth_pen
+	if sd_w_pos.size() < w_count:
+		sd_w_pos.resize(w_count)
+		sd_w_mult.resize(w_count)
+		sd_w_scout.resize(w_count)
+	if sd_t_pos.size() < t_count:
+		sd_t_pos.resize(t_count)
+		sd_t_base_r.resize(t_count)
+		sd_t_stealth.resize(t_count)
+		sd_t_alive.resize(t_count)
+	var needed: int = w_count * t_count
+	if sd_out_in_range.size() < needed:
+		sd_out_in_range.resize(needed)
+
+
+func set_ship_detection_occluders(occluders: Array) -> void:
+	var n: int = occluders.size()
+	_sd_occ_count = n
+	if n <= 0:
+		return
+	if sd_occ_pos.size() < n:
+		sd_occ_pos.resize(n)
+		sd_occ_r2.resize(n)
+	for i in range(n):
+		var occ: Dictionary = occluders[i] as Dictionary
+		sd_occ_pos[i] = Vector2(occ["pos"])
+		var r: float = float(occ["radius"]) * 0.94
+		sd_occ_r2[i] = r * r
+
+
+func run_ship_detection(t_count: int) -> void:
+	if t_count <= 0 or _sd_w_count <= 0:
+		return
+	if t_count >= PARALLEL_THRESHOLD:
+		var tid: int = WorkerThreadPool.add_group_task(Callable(self, "_kernel_detect_ship"), t_count, -1, true, "HF_DetectShips")
+		WorkerThreadPool.wait_for_group_task_completion(tid)
+	else:
+		for i in range(t_count):
+			_kernel_detect_ship(i)
+
+
+func _kernel_detect_ship(ti: int) -> void:
+	var w_n: int = _sd_w_count
+	var row_base: int = ti * w_n
+	if int(sd_t_alive[ti]) == 0:
+		for wi in range(w_n):
+			sd_out_in_range[row_base + wi] = 0
+		return
+	var tp: Vector2 = sd_t_pos[ti]
+	var base_r: float = sd_t_base_r[ti]
+	var t_st: bool = int(sd_t_stealth[ti]) != 0
+	var spen: float = _sd_scout_pen
+	var occ_n: int = _sd_occ_count
+	for wi in range(w_n):
+		var eff_r: float = base_r * sd_w_mult[wi]
+		if t_st and int(sd_w_scout[wi]) != 0:
+			eff_r *= spen
+		var wp: Vector2 = sd_w_pos[wi]
+		if tp.distance_squared_to(wp) > eff_r * eff_r:
+			sd_out_in_range[row_base + wi] = 0
+			continue
+		if occ_n > 0:
+			var seg: Vector2 = tp - wp
+			var seg_len2: float = seg.length_squared()
+			if seg_len2 > 0.0001:
+				var blocked: bool = false
+				for oi in range(occ_n):
+					var c: Vector2 = sd_occ_pos[oi]
+					var r2: float = sd_occ_r2[oi]
+					if wp.distance_squared_to(c) <= r2 or tp.distance_squared_to(c) <= r2:
+						continue
+					var t_p: float = clampf((c - wp).dot(seg) / seg_len2, 0.0, 1.0)
+					if (wp + seg * t_p).distance_squared_to(c) < r2:
+						blocked = true
+						break
+				if blocked:
+					sd_out_in_range[row_base + wi] = 0
+					continue
+		sd_out_in_range[row_base + wi] = 1

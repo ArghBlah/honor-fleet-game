@@ -22,6 +22,14 @@ var g: Control
 var _sight_cache_t: float = -999.0
 var _sight_cache: Dictionary = {}
 var _parallel_kernels: ParallelSimKernelsType = ParallelSimKernelsType.new()
+var _f_obs_buf: PackedVector2Array = PackedVector2Array()
+var _h_obs_buf: PackedVector2Array = PackedVector2Array()
+var _live_salvos: Array = []
+var _live_cids: PackedStringArray = PackedStringArray()
+var _live_is_f: PackedByteArray = PackedByteArray()
+var _live_pos: PackedVector2Array = PackedVector2Array()
+var _live_r_sq: PackedFloat32Array = PackedFloat32Array()
+var _sight_events_buf: Array = []
 
 
 func _init(host: Control) -> void:
@@ -294,6 +302,8 @@ func _ship_drive_factor(s: Dictionary) -> float:
 
 
 func _drive_factor(s: Dictionary) -> float:
+	if not bool(s.get("_is_form_anchor", false)):
+		return _ship_drive_factor(s)
 	var sid: String = str(s.get("id", ""))
 	if not sid.begins_with("formation-"):
 		return _ship_drive_factor(s)
@@ -580,122 +590,152 @@ func _los_blocked(obs_pos: Vector2, tgt_pos: Vector2) -> bool:
 	return false
 
 
-func _update_contacts(dt: float) -> void:
-	g.sighting_prune_accum = float(g.sighting_prune_accum) + dt
-	if float(g.sighting_prune_accum) >= float(g.SIGHTING_PRUNE_INTERVAL):
-		g.sighting_prune_accum = 0.0
-		_prune_old_sightings()
+func _update_contacts(dt: float, side_filter: String = "both") -> void:
+	var run_shared: bool = (side_filter == "both" or side_filter == "friendly")
+	if run_shared:
+		g.sighting_prune_accum = float(g.sighting_prune_accum) + dt
+		if float(g.sighting_prune_accum) >= float(g.SIGHTING_PRUNE_INTERVAL):
+			g.sighting_prune_accum = 0.0
+			_prune_old_sightings()
 	var gt: float = float(g.game_time)
 	var has_scenario_rt: bool = (g.scenario_rt != null)
 	var p_range: float = float(g.PASSIVE_SHIP_RANGE)
 	var passive_hulk_r2: float = p_range * p_range
 	var surprise_r: float = float(g.SURPRISE_RANGE)
-	for side in ["friendly", "hostile"]:
+	var sides_to_run: Array = ["friendly", "hostile"] if side_filter == "both" else [side_filter]
+	var any_sighting_added: bool = false
+	for side in sides_to_run:
 		var side_list: Array = (g.friendlies as Array) if side == "friendly" else (g.hostiles as Array)
 		var opp_list: Array = (g.hostiles as Array) if side == "friendly" else (g.friendlies as Array)
 		var watchers: Array = g._living(side_list)
 		var w_count: int = watchers.size()
-		var w_pos: PackedVector2Array = PackedVector2Array()
-		var w_mult: PackedFloat32Array = PackedFloat32Array()
+		var t_count: int = opp_list.size()
 		var w_id: PackedStringArray = PackedStringArray()
-		var w_scout: PackedByteArray = PackedByteArray()
 		var w_burn: PackedByteArray = PackedByteArray()
-		w_pos.resize(w_count)
-		w_mult.resize(w_count)
 		w_id.resize(w_count)
-		w_scout.resize(w_count)
 		w_burn.resize(w_count)
-		var w_mult_by_id: Dictionary = {}
-		var w_scout_by_id: Dictionary = {}
-		var w_burn_by_id: Dictionary = {}
-		var max_w_mult: float = 1.0
+		var adm_sen_side: float = 1.0
+		if w_count > 0:
+			var adm_d0: Dictionary = g.strategic_bridge_ops._active_admiral_for(watchers[0] as Dictionary)
+			adm_sen_side = maxf(1.0, float(adm_d0.get("sensor_mult", 1.0)))
+		_parallel_kernels.prepare_ship_detection(w_count, t_count, SCOUT_STEALTH_PENETRATION)
 		for wi in range(w_count):
-			var obs: Dictionary = watchers[wi]
-			w_pos[wi] = Vector2(obs["pos"])
+			var obs: Dictionary = watchers[wi] as Dictionary
+			var obs_p: Vector2 = Vector2(obs["pos"])
 			var obs_tech_sen: float = float((obs.get("strategic_tech", {}) as Dictionary).get("sensor_mult", 1.0))
-			var adm_d: Dictionary = g.strategic_bridge_ops._active_admiral_for(obs)
-			var adm_sen: float = maxf(1.0, float(adm_d.get("sensor_mult", 1.0)))
 			var ew_sen: float = MissileTypesType.EW_FOUL_SENSOR_MULT if bool(g._sensors_fouled(obs)) else 1.0
 			var ew_mode_sen: float = DefenseResolverType.ew_sensor_mult(obs)
 			var is_sc: bool = _is_scout_ship(obs)
 			var is_bt: bool = DefenseResolverType.ew_mode(obs) == "burn_through"
 			var sc_sen: float = SCOUT_SENSOR_MULT if is_sc else 1.0
 			var lac_sen: float = float(g.LacOpsType.wing_sensor_mult(obs))
-			var shock_sen: float = 0.45 if float(obs.get("translation_shock_until", -1.0)) > float(g.game_time) else 1.0
-			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen * sc_sen * lac_sen * shock_sen
-			w_mult[wi] = wm
-			w_scout[wi] = 1 if is_sc else 0
+			var shock_sen: float = 0.45 if float(obs.get("translation_shock_until", -1.0)) > gt else 1.0
+			_parallel_kernels.sd_w_pos[wi] = obs_p
+			_parallel_kernels.sd_w_mult[wi] = obs_tech_sen * adm_sen_side * ew_sen * ew_mode_sen * sc_sen * lac_sen * shock_sen
+			_parallel_kernels.sd_w_scout[wi] = 1 if is_sc else 0
 			w_burn[wi] = 1 if is_bt else 0
-			var wid_s: String = str(obs["id"])
-			w_id[wi] = wid_s
-			w_mult_by_id[wid_s] = wm
-			w_scout_by_id[wid_s] = is_sc
-			w_burn_by_id[wid_s] = is_bt
-			if wm > max_w_mult:
-				max_w_mult = wm
+			w_id[wi] = str(obs["id"])
+		for ti in range(t_count):
+			var t_sh: Dictionary = opp_list[ti] as Dictionary
+			var t_alive: bool = bool(t_sh["alive"])
+			_parallel_kernels.sd_t_alive[ti] = 1 if t_alive else 0
+			_parallel_kernels.sd_t_pos[ti] = Vector2(t_sh["pos"])
+			if t_alive:
+				_parallel_kernels.sd_t_base_r[ti] = _detect_range(p_range, t_sh)
+				_parallel_kernels.sd_t_stealth[ti] = 1 if (StealthType.active(t_sh) or SilentRunningType.is_silent(t_sh)) else 0
+			else:
+				_parallel_kernels.sd_t_base_r[ti] = 0.0
+				_parallel_kernels.sd_t_stealth[ti] = 0
+		if w_count > 0 and t_count > 0:
+			_parallel_kernels.set_ship_detection_occluders(g.terrain_ops.get_occluders() if g.terrain_ops != null else [])
+			_parallel_kernels.run_ship_detection(t_count)
 		var side_grid: SpatialGrid = g.spatial_grid_friendly if side == "friendly" else g.spatial_grid_hostile
 		var use_broadphase: bool = (side_grid != null and side_grid.size() > 12)
 		var p_holds_side: Dictionary = (g.ping_holds as Dictionary)[side]
 		var spotted_side: Dictionary = (g.spotted_ship_ids as Dictionary)[side]
 		var known_enemies: Dictionary = g.known_enemy_ships
-		for tgt_item in opp_list:
-			var target: Dictionary = tgt_item
+		var by_target_side: Dictionary = (g.sightings as Dictionary)[side] as Dictionary
+		var s_join_s: float = float(g.SIGHT_JOIN_S)
+		var s_keep_s: float = float(g.SIGHT_KEEP_S)
+		var sight_ev_arr: Array = g.sighting_events as Array
+		for ti in range(t_count):
+			var target: Dictionary = opp_list[ti] as Dictionary
 			var seen: bool = false
 			var best_track_rate: float = 1.0
 			var sight_id: String = str(target["id"])
-			var tgt_pos: Vector2 = Vector2(target["pos"])
-			var is_hulk: bool = bool(g._is_hulk(target))
-			var tgt_stealthy: bool = StealthType.active(target) or SilentRunningType.is_silent(target)
-			if bool(target["alive"]):
-				var passive_range: float = _detect_range(p_range, target)
-				if use_broadphase:
-					var bp_radius: float = passive_range * max_w_mult * (SCOUT_STEALTH_PENETRATION if tgt_stealthy else 1.0)
-					var cand_watchers: Array = side_grid.query_radius(tgt_pos, bp_radius)
-					for cw_raw in cand_watchers:
-						var cw: Dictionary = cw_raw
-						var cw_id: String = str(cw["id"])
-						var obs_pos: Vector2 = Vector2(cw["pos"])
-						var obs_sc: bool = bool(w_scout_by_id.get(cw_id, false))
-						var obs_bt: bool = bool(w_burn_by_id.get(cw_id, false))
-						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
-						var stealth_pen: float = SCOUT_STEALTH_PENETRATION if (tgt_stealthy and obs_sc) else 1.0
-						var eff_passive: float = passive_range * float(w_mult_by_id.get(cw_id, 1.0)) * scen_m * stealth_pen
-						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive and not _los_blocked(obs_pos, tgt_pos):
-							seen = true
-							var tr_m: float = (SCOUT_TRACK_RATE_MULT if obs_sc else 1.0) * (BURN_THROUGH_TRACK_RATE_MULT if obs_bt else 1.0)
+			var tgt_pos: Vector2 = _parallel_kernels.sd_t_pos[ti]
+			var tgt_alive: bool = bool(target["alive"])
+			var is_hulk: bool = (not tgt_alive) and bool(g._is_hulk(target))
+			if tgt_alive:
+				var row_base: int = ti * w_count
+				var base_pr: float = _parallel_kernels.sd_t_base_r[ti]
+				var tgt_st: bool = int(_parallel_kernels.sd_t_stealth[ti]) != 0
+				var per_t: Dictionary
+				var has_per_t: bool = by_target_side.has(sight_id)
+				if has_per_t:
+					per_t = by_target_side[sight_id] as Dictionary
+				for wi in range(w_count):
+					if int(_parallel_kernels.sd_out_in_range[row_base + wi]) == 0:
+						continue
+					var obs_pos: Vector2 = _parallel_kernels.sd_w_pos[wi]
+					if has_scenario_rt:
+						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos))
+						if scen_m < 0.999:
+							var sp_m: float = SCOUT_STEALTH_PENETRATION if (tgt_st and int(_parallel_kernels.sd_w_scout[wi]) != 0) else 1.0
+							var eff_p: float = base_pr * _parallel_kernels.sd_w_mult[wi] * scen_m * sp_m
+							if obs_pos.distance_squared_to(tgt_pos) > eff_p * eff_p:
+								continue
+					if (not has_scenario_rt) or (not bool(g.scenario_rt.is_terrain_los_blocked(obs_pos, tgt_pos))):
+						seen = true
+						var is_sc_w: bool = int(_parallel_kernels.sd_w_scout[wi]) != 0
+						var is_bt_w: bool = int(w_burn[wi]) != 0
+						if is_sc_w or is_bt_w:
+							var tr_m: float = (SCOUT_TRACK_RATE_MULT if is_sc_w else 1.0) * (BURN_THROUGH_TRACK_RATE_MULT if is_bt_w else 1.0)
 							if tr_m > best_track_rate:
 								best_track_rate = tr_m
-							_note_sighting(side, sight_id, cw_id)
-				else:
-					for wi in range(w_count):
-						var obs_pos: Vector2 = w_pos[wi]
-						var obs_sc: bool = w_scout[wi] == 1
-						var obs_bt: bool = w_burn[wi] == 1
-						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
-						var stealth_pen: float = SCOUT_STEALTH_PENETRATION if (tgt_stealthy and obs_sc) else 1.0
-						var eff_passive: float = passive_range * w_mult[wi] * scen_m * stealth_pen
-						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive and not _los_blocked(obs_pos, tgt_pos):
-							seen = true
-							var tr_m: float = (SCOUT_TRACK_RATE_MULT if obs_sc else 1.0) * (BURN_THROUGH_TRACK_RATE_MULT if obs_bt else 1.0)
-							if tr_m > best_track_rate:
-								best_track_rate = tr_m
-							_note_sighting(side, sight_id, w_id[wi])
+						if not has_per_t:
+							per_t = {}
+							by_target_side[sight_id] = per_t
+							has_per_t = true
+						var obs_id_s: String = w_id[wi]
+						if per_t.has(obs_id_s):
+							var spans: Array = per_t[obs_id_s] as Array
+							var sp_cnt: int = spans.size()
+							if sp_cnt > 0:
+								var last_sp: Array = spans[sp_cnt - 1] as Array
+								if gt - float(last_sp[1]) <= s_join_s:
+									last_sp[1] = gt
+									if last_sp.size() >= 3:
+										last_sp[2] = obs_pos
+									continue
+							spans.append([gt, gt, obs_pos])
+							sight_ev_arr.append([side, sight_id, obs_id_s])
+							while spans.size() > 1 and float((spans[0] as Array)[1]) < gt - s_keep_s:
+								spans.pop_front()
+						else:
+							per_t[obs_id_s] = [[gt, gt, obs_pos]]
+							sight_ev_arr.append([side, sight_id, obs_id_s])
+						any_sighting_added = true
 				if not seen and float(p_holds_side.get(sight_id, -1.0)) > gt:
 					seen = true
 			elif is_hulk:
 				if use_broadphase:
 					var cand_h: Array = side_grid.query_radius(tgt_pos, p_range)
 					for ch_raw in cand_h:
-						var ch: Dictionary = ch_raw
-						if not _los_blocked(Vector2(ch["pos"]), tgt_pos):
+						var ch: Dictionary = ch_raw as Dictionary
+						var ch_p: Vector2 = Vector2(ch["pos"])
+						if not _los_blocked(ch_p, tgt_pos):
 							seen = true
-							_note_sighting(side, sight_id, str(ch["id"]))
+							_note_sighting(side, sight_id, str(ch["id"]), ch_p, false)
+							any_sighting_added = true
 				else:
 					for wi in range(w_count):
-						if w_pos[wi].distance_squared_to(tgt_pos) <= passive_hulk_r2 and not _los_blocked(w_pos[wi], tgt_pos):
+						var hp_w: Vector2 = _parallel_kernels.sd_w_pos[wi]
+						if hp_w.distance_squared_to(tgt_pos) <= passive_hulk_r2 and not _los_blocked(hp_w, tgt_pos):
 							seen = true
-							_note_sighting(side, sight_id, w_id[wi])
-			if not seen and (bool(target["alive"]) or is_hulk):
+							_note_sighting(side, sight_id, w_id[wi], hp_w, false)
+							any_sighting_added = true
+			if not seen and (tgt_alive or is_hulk):
 				var has_relayed_data: bool = (not (((g.sightings as Dictionary)[side] as Dictionary).get(sight_id, {}) as Dictionary).is_empty()) or (not (((g.sensor_holds as Dictionary)[side] as Dictionary).get(sight_id, []) as Array).is_empty()) or (float(p_holds_side.get(sight_id, -1.0)) > gt)
 				if has_relayed_data:
 					for watcher_item in watchers:
@@ -703,9 +743,9 @@ func _update_contacts(dt: float) -> void:
 						if _ship_holds(watcher, target):
 							seen = true
 							break
-			var tgt_powered: bool = bool(target["alive"]) and not bool(target.get("coast", false)) and not StealthType.is_dark(target)
+			var tgt_powered: bool = tgt_alive and not bool(target.get("coast", false)) and not StealthType.is_dark(target)
 			g.contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), gt, dt, tgt_powered, best_track_rate)
-			if seen and bool(target["alive"]) and not spotted_side.has(sight_id):
+			if seen and tgt_alive and not spotted_side.has(sight_id):
 				spotted_side[sight_id] = true
 				for watcher_item2 in watchers:
 					var watcher2: Dictionary = watcher_item2
@@ -717,7 +757,7 @@ func _update_contacts(dt: float) -> void:
 							g._set_alert(watcher2, "action", ": enemy contact %s spotted at %d hexes" % [g._shown_name(target), roundi(s_dist)])
 			if side == "friendly" and seen:
 				g._note_identification(sight_id)
-				if bool(target["alive"]) and not known_enemies.has(sight_id):
+				if tgt_alive and not known_enemies.has(sight_id):
 					known_enemies[sight_id] = true
 					if g.tactical_audio != null:
 						g.tactical_audio.play("contact_alert", null, 0.95)
@@ -736,9 +776,14 @@ func _update_contacts(dt: float) -> void:
 				g._note_enemy_identification(sight_id)
 			if seen and side == "hostile":
 				(g.ai_last_seen as Dictionary)[sight_id] = [tgt_pos, Vector2(target["vel"]), gt]
+	if any_sighting_added:
+		_sight_cache.clear()
 	_spawn_contact_pulses()
+	if not run_shared:
+		return
 	g.intel_pulse_accum = float(g.intel_pulse_accum) + dt
-	if float(g.intel_pulse_accum) >= float(g.INTEL_PULSE_SCAN_INTERVAL):
+	var eff_intel_iv: float = maxf(float(g.INTEL_PULSE_SCAN_INTERVAL), 1.0) if (g.friendlies as Array).size() >= 16 else float(g.INTEL_PULSE_SCAN_INTERVAL)
+	if float(g.intel_pulse_accum) >= eff_intel_iv:
 		g.intel_pulse_accum = 0.0
 		_step_continuous_intel_pulses()
 	var friendly_eyes: Array = g._living(g.friendlies)
@@ -747,48 +792,56 @@ func _update_contacts(dt: float) -> void:
 	var s_range: float = float(g.SENSOR_RANGE)
 	var bm_range: float = float(g.PASSIVE_BALLISTIC_MISSILE_RANGE)
 	var auto_cm_r: float = float(g.AUTO_CM_RANGE)
-	# Build 409: Batch salvo detection into WorkerThreadPool across contiguous PackedVector2Arrays.
-	var f_obs_pos := PackedVector2Array()
-	f_obs_pos.resize(friendly_eyes.size())
+	# Build 409 / Build 423: Reuse persistent observer position buffers for WorkerThreadPool salvo detection.
+	_f_obs_buf.resize(friendly_eyes.size())
 	for fi in range(friendly_eyes.size()):
-		f_obs_pos[fi] = Vector2((friendly_eyes[fi] as Dictionary)["pos"])
-	var h_obs_pos := PackedVector2Array()
-	h_obs_pos.resize(hostile_eyes.size())
+		_f_obs_buf[fi] = Vector2((friendly_eyes[fi] as Dictionary)["pos"])
+	_h_obs_buf.resize(hostile_eyes.size())
 	for hi in range(hostile_eyes.size()):
-		h_obs_pos[hi] = Vector2((hostile_eyes[hi] as Dictionary)["pos"])
-	var live_salvos: Array = []
-	var live_cids := PackedStringArray()
-	var live_is_f := PackedByteArray()
-	var live_pos := PackedVector2Array()
-	var live_r_sq := PackedFloat32Array()
-	for m_item in (g.missiles as Array):
-		var missile_p: Dictionary = m_item
+		_h_obs_buf[hi] = Vector2((hostile_eyes[hi] as Dictionary)["pos"])
+	var f_obs_pos: PackedVector2Array = _f_obs_buf
+	var h_obs_pos: PackedVector2Array = _h_obs_buf
+	_live_salvos.clear()
+	var missiles_arr: Array = g.missiles as Array
+	var m_total: int = missiles_arr.size()
+	if _live_cids.size() < m_total:
+		var cap_m: int = maxi(128, m_total * 2)
+		_live_cids.resize(cap_m)
+		_live_is_f.resize(cap_m)
+		_live_pos.resize(cap_m)
+		_live_r_sq.resize(cap_m)
+	var live_n: int = 0
+	for mi in range(m_total):
+		var missile_p: Dictionary = missiles_arr[mi] as Dictionary
 		if bool(missile_p["dead"]):
 			continue
 		var cid_p: String = "salvo-%d" % int(missile_p["id"])
 		active_salvo_ids[cid_p] = true
-		var watcher_f: bool = bool(g._is_hostile_salvo(missile_p))
+		var watcher_f: bool = (str(missile_p.get("side", "")) == "hostile")
 		var base_det: float = s_range if bool(missile_p.get("powered", true)) else bm_range
 		var det_r: float = base_det * MissileTypesType.detect_mult(str(missile_p.get("missile_type", "standard")))
-		live_salvos.append(missile_p)
-		live_cids.append(cid_p)
-		live_is_f.append(1 if watcher_f else 0)
-		live_pos.append(Vector2(missile_p["pos"]))
-		live_r_sq.append(det_r * det_r)
-	var live_n: int = live_salvos.size()
+		_live_salvos.append(missile_p)
+		_live_cids[live_n] = cid_p
+		_live_is_f[live_n] = 1 if watcher_f else 0
+		_live_pos[live_n] = Vector2(missile_p["pos"])
+		_live_r_sq[live_n] = det_r * det_r
+		live_n += 1
 	if live_n > 0:
 		_parallel_kernels.prepare_salvo_detection(f_obs_pos, h_obs_pos, live_n)
 		for li in range(live_n):
-			_parallel_kernels.set_salvo_detection_input(li, live_pos[li], live_r_sq[li], int(live_is_f[li]) == 1)
+			_parallel_kernels.set_salvo_detection_input(li, _live_pos[li], _live_r_sq[li], int(_live_is_f[li]) == 1)
 		_parallel_kernels.run_salvo_detection(live_n)
 	for li in range(live_n):
-		var missile: Dictionary = live_salvos[li]
-		var cid: String = live_cids[li]
-		var side_m: String = "friendly" if int(live_is_f[li]) == 1 else "hostile"
-		var m_pos_v: Vector2 = live_pos[li]
+		var missile: Dictionary = _live_salvos[li] as Dictionary
+		var cid: String = _live_cids[li]
+		var is_f_sal: bool = (int(_live_is_f[li]) == 1)
+		var side_m: String = "friendly" if is_f_sal else "hostile"
+		var m_pos_v: Vector2 = _live_pos[li]
 		var detected: bool = int(_parallel_kernels.d_out_detected[li]) != 0
-		if not detected and gt <= float(missile.get("ping_reveal_until_%s" % side_m, -1.0)):
-			detected = true
+		if not detected:
+			var rev_k: String = "ping_reveal_until_friendly" if is_f_sal else "ping_reveal_until_hostile"
+			if gt <= float(missile.get(rev_k, -1.0)):
+				detected = true
 		g.contact_manager.update_contact(side_m, cid, detected, m_pos_v, Vector2(missile["vel"]), gt, dt, bool(missile.get("powered", true)))
 		if side_m == "friendly":
 			missile["_det_f"] = detected
@@ -825,8 +878,9 @@ func _update_contacts(dt: float) -> void:
 
 # ---------- each ship's own sensor picture (Build 81, HOUSE; owner 2026-12-06) ----------
 
-func _note_sighting(side: String, target_id: String, observer_id: String) -> void:
-	_sight_cache.clear()
+func _note_sighting(side: String, target_id: String, observer_id: String, obs_pos_override: Variant = null, clear_cache: bool = true) -> void:
+	if clear_cache:
+		_sight_cache.clear()
 	var gt: float = float(g.game_time)
 	var by_target: Dictionary = (g.sightings as Dictionary)[side]
 	if not by_target.has(target_id):
@@ -834,16 +888,25 @@ func _note_sighting(side: String, target_id: String, observer_id: String) -> voi
 	var per_target: Dictionary = by_target[target_id]
 	if not per_target.has(observer_id):
 		per_target[observer_id] = []
-	var obs: Dictionary = g._ship(observer_id)
-	var obs_pos: Vector2 = Vector2(obs["pos"]) if not obs.is_empty() else Vector2.ZERO
 	var spans: Array = per_target[observer_id]
 	if not spans.is_empty():
 		var last_span: Array = spans[spans.size() - 1]
 		if gt - float(last_span[1]) <= float(g.SIGHT_JOIN_S):
 			last_span[1] = gt
 			if last_span.size() >= 3:
-				last_span[2] = obs_pos
+				if obs_pos_override is Vector2:
+					last_span[2] = obs_pos_override as Vector2
+				else:
+					var obs_upd: Dictionary = g._ship(observer_id)
+					if not obs_upd.is_empty():
+						last_span[2] = Vector2(obs_upd["pos"])
 			return
+	var obs_pos: Vector2 = Vector2.ZERO
+	if obs_pos_override is Vector2:
+		obs_pos = obs_pos_override as Vector2
+	else:
+		var obs: Dictionary = g._ship(observer_id)
+		obs_pos = Vector2(obs["pos"]) if not obs.is_empty() else Vector2.ZERO
 	spans.append([gt, gt, obs_pos])
 	(g.sighting_events as Array).append([side, target_id, observer_id])
 	while spans.size() > 1 and float((spans[0] as Array)[1]) < gt - float(g.SIGHT_KEEP_S):
@@ -936,14 +999,32 @@ func _enemy_state_at(target: Dictionary, at_t: float) -> Dictionary:
 	var gt: float = float(g.game_time)
 	var tid: String = str(target.get("id", ""))
 	var arr: Array = (g.target_history as Dictionary).get(tid, [])
-	if arr.is_empty() or at_t >= gt - 0.05:
+	var n: int = arr.size()
+	if n == 0 or at_t >= gt - 0.05:
 		return {"pos": Vector2(target["pos"]), "facing": float(target["facing"])}
 	if at_t <= float((arr[0] as Dictionary)["t"]):
-		var first: Dictionary = arr[0]
+		var first: Dictionary = arr[0] as Dictionary
 		return {"pos": Vector2(first["pos"]), "facing": float(first["facing"])}
-	for i in range(arr.size() - 1, 0, -1):
-		var hi: Dictionary = arr[i]
-		var lo: Dictionary = arr[i - 1]
+	var lo_i: int = 0
+	var hi_i: int = n - 1
+	if n > 12:
+		while hi_i - lo_i > 1:
+			var mid_i: int = (lo_i + hi_i) >> 1
+			if float((arr[mid_i] as Dictionary)["t"]) <= at_t:
+				lo_i = mid_i
+			else:
+				hi_i = mid_i
+		var lo_b: Dictionary = arr[lo_i] as Dictionary
+		var hi_b: Dictionary = arr[hi_i] as Dictionary
+		var span_b: float = maxf(0.001, float(hi_b["t"]) - float(lo_b["t"]))
+		var wb: float = clampf((at_t - float(lo_b["t"])) / span_b, 0.0, 1.0)
+		return {
+			"pos": Vector2(lo_b["pos"]).lerp(Vector2(hi_b["pos"]), wb),
+			"facing": lerp_angle(float(lo_b["facing"]), float(hi_b["facing"]), wb),
+		}
+	for i in range(n - 1, 0, -1):
+		var hi: Dictionary = arr[i] as Dictionary
+		var lo: Dictionary = arr[i - 1] as Dictionary
 		if at_t >= float(lo["t"]):
 			var span_t: float = maxf(0.001, float(hi["t"]) - float(lo["t"]))
 			var w: float = clampf((at_t - float(lo["t"])) / span_t, 0.0, 1.0)
@@ -982,77 +1063,87 @@ func _step_continuous_intel_pulses() -> void:
 	if live_f.size() < 2:
 		return
 	var gt: float = float(g.game_time)
-	var join_s: float = float(g.SIGHT_JOIN_S)
-	var spotters_by_enemy: Dictionary = {}
-	var by_target: Dictionary = (g.sightings as Dictionary)["friendly"]
-	for e_item in (g.hostiles as Array):
-		var e: Dictionary = e_item
-		if not bool(e["alive"]) and not bool(g._is_hulk(e)):
-			continue
-		var eid: String = str(e["id"])
-		var per_t: Dictionary = by_target.get(eid, {})
-		var active_obs: Array = []
-		for oid in per_t.keys():
-			var spans: Array = per_t[oid]
-			if not spans.is_empty() and gt - float((spans[spans.size() - 1] as Array)[1]) <= join_s:
-				var obs_ship: Dictionary = g._ship(str(oid))
-				if not obs_ship.is_empty() and bool(obs_ship["alive"]):
-					active_obs.append(obs_ship)
-		if not active_obs.is_empty():
-			spotters_by_enemy[eid] = active_obs
-	if spotters_by_enemy.is_empty():
-		return
-	var receivers: Array = []
+	var relay_until: Dictionary = g.intel_relay_until
+	# Build ready receivers first; bail in O(1) when all ships are still on pulse cooldown.
+	var ready_receivers: Array = []
 	var seen_fids: Dictionary = {}
 	var forms: Dictionary = g.formations
 	for fr_item in live_f:
-		var fr: Dictionary = fr_item
+		var fr: Dictionary = fr_item as Dictionary
+		var rx: Dictionary = fr
 		var fid: int = int(fr.get("formation_id", 0))
 		if fid > 0 and forms.has(fid):
 			if seen_fids.has(fid):
 				continue
 			seen_fids[fid] = true
 			var guide: Dictionary = g._formation_guide(fr)
-			receivers.append(guide if not guide.is_empty() else fr)
-		else:
-			receivers.append(fr)
-	var relay_until: Dictionary = g.intel_relay_until
+			if not guide.is_empty():
+				rx = guide
+		var rx_id_c: String = str(rx["id"])
+		if gt >= float(relay_until.get(rx_id_c, -1.0)):
+			ready_receivers.append(rx)
+	if ready_receivers.is_empty():
+		return
+	var join_s: float = float(g.SIGHT_JOIN_S)
+	var spotters_by_enemy: Dictionary = {}
+	var enemy_by_id: Dictionary = {}
+	var by_target: Dictionary = (g.sightings as Dictionary)["friendly"] as Dictionary
+	for e_item in (g.hostiles as Array):
+		var e: Dictionary = e_item as Dictionary
+		if not bool(e["alive"]) and not bool(g._is_hulk(e)):
+			continue
+		var eid: String = str(e["id"])
+		if not by_target.has(eid):
+			continue
+		var per_t: Dictionary = by_target[eid] as Dictionary
+		var active_obs: Array = []
+		for oid in per_t.keys():
+			var spans: Array = per_t[oid] as Array
+			if not spans.is_empty() and gt - float((spans[spans.size() - 1] as Array)[1]) <= join_s:
+				var obs_ship: Dictionary = g._ship(str(oid))
+				if not obs_ship.is_empty() and bool(obs_ship["alive"]):
+					active_obs.append(obs_ship)
+					if active_obs.size() >= 4:
+						break
+		if not active_obs.is_empty():
+			spotters_by_enemy[eid] = active_obs
+			enemy_by_id[eid] = e
+	if spotters_by_enemy.is_empty():
+		return
 	var min_dist: float = float(g.INTEL_RELAY_MIN_DIST)
 	var pulse_int: float = float(g.INTEL_PULSE_INTERVAL_S)
 	var l_sigs: Array = g.light_signals
-	for rx_item in receivers:
-		var rx: Dictionary = rx_item
+	for rx_item in ready_receivers:
+		var rx: Dictionary = rx_item as Dictionary
 		var rx_id: String = str(rx["id"])
-		if gt < float(relay_until.get(rx_id, -1.0)):
-			continue
+		var rx_pos: Vector2 = Vector2(rx["pos"])
 		var best_src: Dictionary = {}
-		var best_d: float = INF
+		var best_d2: float = INF
 		var any_unseen: bool = false
 		var any_new_intel: bool = false
 		for eid in spotters_by_enemy.keys():
-			var e_ship: Dictionary = g._ship(str(eid))
-			if e_ship.is_empty():
-				continue
-			var rx_info: Dictionary = _ship_sighting_info(rx, e_ship)
-			if bool(rx_info["direct"]):
-				continue
+			var per_t_e: Dictionary = by_target[eid] as Dictionary
+			if per_t_e.has(rx_id):
+				var rx_spans: Array = per_t_e[rx_id] as Array
+				if not rx_spans.is_empty() and gt - float((rx_spans[rx_spans.size() - 1] as Array)[1]) <= join_s:
+					continue
 			any_unseen = true
-			if not bool(rx_info["held"]):
+			if not any_new_intel and not _ship_holds(rx, enemy_by_id[eid] as Dictionary):
 				any_new_intel = true
 			for obs_item in (spotters_by_enemy[eid] as Array):
-				var obs_s: Dictionary = obs_item
-				var d: float = Vector2(obs_s["pos"]).distance_to(Vector2(rx["pos"]))
-				if d < best_d:
-					best_d = d
+				var obs_s: Dictionary = obs_item as Dictionary
+				var d2: float = Vector2(obs_s["pos"]).distance_squared_to(rx_pos)
+				if d2 < best_d2:
+					best_d2 = d2
 					best_src = obs_s
-		if not any_unseen or best_src.is_empty() or best_d < min_dist:
+		if not any_unseen or best_src.is_empty() or best_d2 < min_dist * min_dist:
 			continue
-		var lag: float = LightSpeedType.lag_seconds(best_d)
+		var lag: float = LightSpeedType.lag_seconds(sqrt(best_d2))
 		relay_until[rx_id] = gt + pulse_int
 		var lbl: String = "INTEL" if any_new_intel else ""
 		g.sensor_assets_ops._add_light_signal(Vector2(best_src["pos"]), rx_id, "", lag, CONTACT_PULSE_COL_FRIENDLY, lbl)
 		if not l_sigs.is_empty():
-			var sig: Dictionary = l_sigs[l_sigs.size() - 1]
+			var sig: Dictionary = l_sigs[l_sigs.size() - 1] as Dictionary
 			sig["faint"] = not any_new_intel
 
 
@@ -1128,7 +1219,56 @@ func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 
 
 func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
-	return bool(_ship_sighting_info(ship, target)["held"])
+	if ship.is_empty() or target.is_empty() or _is_blind_point(target):
+		return false
+	var gt: float = float(g.game_time)
+	var eps: float = float(g.QUEUE_EPSILON)
+	var join_s: float = float(g.SIGHT_JOIN_S)
+	var side: String = "hostile" if bool(g._is_hostile(ship)) else "friendly"
+	var target_id: String = str(target.get("id", ""))
+	var own_id: String = str(ship["id"])
+	if is_equal_approx(gt, _sight_cache_t):
+		var ck: String = "%s|%s|%s" % [side, own_id, target_id]
+		if _sight_cache.has(ck):
+			return bool((_sight_cache[ck] as Dictionary)["held"])
+	var by_t: Dictionary = (g.sightings as Dictionary)[side] as Dictionary
+	var here: Vector2 = Vector2(ship["pos"])
+	if by_t.has(target_id):
+		var per_target: Dictionary = by_t[target_id] as Dictionary
+		if per_target.has(own_id):
+			var own_spans: Array = per_target[own_id] as Array
+			for oi in range(own_spans.size() - 1, -1, -1):
+				var ospan: Array = own_spans[oi] as Array
+				if gt >= float(ospan[0]) - eps and gt <= float(ospan[1]) + join_s:
+					return true
+		for observer_id in per_target.keys():
+			if str(observer_id) == own_id:
+				continue
+			var fallback_pos: Vector2 = here
+			var observer: Dictionary = g._ship(str(observer_id))
+			if not observer.is_empty():
+				fallback_pos = Vector2(observer["pos"])
+			var obs_spans: Array = per_target[observer_id] as Array
+			for si in range(obs_spans.size() - 1, -1, -1):
+				var span: Array = obs_spans[si] as Array
+				var tx_pos: Vector2 = fallback_pos if span.size() < 3 else Vector2(span[2])
+				var lag: float = LightSpeedType.lag_seconds(here.distance_to(tx_pos))
+				var news_from: float = gt - lag
+				if news_from >= float(span[0]) - eps and news_from <= float(span[1]) + join_s:
+					return true
+	var p_holds_s: Dictionary = (g.ping_holds as Dictionary)[side] as Dictionary
+	if float(p_holds_s.get(target_id, -1.0)) > gt:
+		return true
+	var s_holds_s: Dictionary = (g.sensor_holds as Dictionary)[side] as Dictionary
+	if s_holds_s.has(target_id):
+		var s_list: Array = s_holds_s[target_id] as Array
+		for hi in range(s_list.size() - 1, -1, -1):
+			var hold: Dictionary = s_list[hi] as Dictionary
+			var h_lag: float = LightSpeedType.lag_seconds(here.distance_to(Vector2(hold["origin"])))
+			var h_news: float = gt - h_lag
+			if h_news >= float(hold["t0"]) - eps and h_news <= float(hold["t1"]):
+				return true
+	return false
 
 
 func _viewer_sighting_info(e: Dictionary) -> Dictionary:

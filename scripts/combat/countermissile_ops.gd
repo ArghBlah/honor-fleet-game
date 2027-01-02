@@ -900,6 +900,31 @@ func _cm_probable(ship: Dictionary, share_pct: float) -> float:
 
 
 func _archive_cm_trail(cm: Dictionary) -> void:
+	var store = g.sim_store if g != null else null
+	var slot: int = int(cm.get("_tr_slot", -1))
+	if store != null and slot >= 0:
+		var now_t_s: float = float(g.game_time)
+		store.push_ord_trail(slot, Vector2(cm.get("pos", Vector2.ZERO)), now_t_s)
+		var cnt_s: int = store.ord_trail_count[slot]
+		if cnt_s < 2:
+			store.free_ordnance_trail(slot)
+			cm["_tr_slot"] = -1
+			return
+		var fading_s: Array = g.fading_missile_trails
+		if fading_s.size() >= 96:
+			var old_f: Dictionary = fading_s.pop_front() as Dictionary
+			var old_slot: int = int(old_f.get("_tr_slot", -1))
+			if old_slot >= 0:
+				store.free_ordnance_trail(old_slot)
+		fading_s.append({
+			"id": int(cm.get("id", 0)),
+			"hostile": str(cm.get("side", "friendly")) == "hostile",
+			"powered": true,
+			"is_cm": true,
+			"_tr_slot": slot,
+		})
+		cm["_tr_slot"] = -1
+		return
 	var hist: Array = cm.get("trail", []) as Array
 	if hist.size() < 2:
 		return
@@ -917,7 +942,11 @@ func _archive_cm_trail(cm: Dictionary) -> void:
 		ts_copy.append(now_t)
 	var fading: Array = g.fading_missile_trails
 	if fading.size() >= 96:
-		fading.remove_at(0)
+		var old_f2: Dictionary = fading.pop_front() as Dictionary
+		if store != null:
+			var os2: int = int(old_f2.get("_tr_slot", -1))
+			if os2 >= 0:
+				store.free_ordnance_trail(os2)
 	fading.append({
 		"id": int(cm.get("id", 0)),
 		"hostile": str(cm.get("side", "friendly")) == "hostile",
@@ -1009,16 +1038,24 @@ func _step_cms(dt: float) -> void:
 		var t_acc: float = float(cm.get("trail_accum", 0.0)) + dt
 		if t_acc >= 0.14:
 			t_acc = 0.0
-			var tr_arr: Array = cm.get("trail", []) as Array
-			var ts_arr: Array = cm.get("trail_times", []) as Array
-			tr_arr.append(Vector2(cm["pos"]))
-			ts_arr.append(float(g.game_time))
-			if tr_arr.size() > 14:
-				var drop_cm: int = tr_arr.size() - 14
-				tr_arr = tr_arr.slice(drop_cm)
-				ts_arr = ts_arr.slice(drop_cm)
-			cm["trail"] = tr_arr
-			cm["trail_times"] = ts_arr
+			if g.sim_store != null:
+				var cm_slot: int = int(cm.get("_tr_slot", -1))
+				if cm_slot < 0:
+					cm_slot = g.sim_store.alloc_ordnance_trail()
+					cm["_tr_slot"] = cm_slot
+				g.sim_store.push_ord_trail(cm_slot, Vector2(cm["pos"]), float(g.game_time))
+				g.sim_store.prune_ord_trail(cm_slot, float(g.game_time), 2.4)
+			else:
+				var tr_arr: Array = cm.get("trail", []) as Array
+				var ts_arr: Array = cm.get("trail_times", []) as Array
+				tr_arr.append(Vector2(cm["pos"]))
+				ts_arr.append(float(g.game_time))
+				if tr_arr.size() > 14:
+					var drop_cm: int = tr_arr.size() - 14
+					tr_arr = tr_arr.slice(drop_cm)
+					ts_arr = ts_arr.slice(drop_cm)
+				cm["trail"] = tr_arr
+				cm["trail_times"] = ts_arr
 		cm["trail_accum"] = t_acc
 		cms_arr[write_cm] = cm
 		write_cm += 1

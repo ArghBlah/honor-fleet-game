@@ -24,6 +24,7 @@ func step_frame_exec(delta: float) -> void:
 	if p == null:
 		return
 	if bool(p.replay_mode):
+		p._sim_interp_alpha = 1.0
 		if p.vector_vfx != null:
 			p.vector_vfx.step(delta, 0.0, false)
 		if bool(p.replay_playing):
@@ -31,6 +32,9 @@ func step_frame_exec(delta: float) -> void:
 			p.queue_redraw()
 		return
 	if str(p.state) != "exec":
+		p._sim_interp_alpha = 1.0
+		if p.sim_store != null:
+			p.sim_store.snap_prev_to_current(p.fleet, p.missiles, p.cms, p.pod_ops)
 		if p.vector_vfx != null:
 			p.vector_vfx.step(delta, 0.0, false)
 		return
@@ -52,10 +56,13 @@ func step_frame_exec(delta: float) -> void:
 		if steps_run > 0 and Time.get_ticks_usec() - frame_sim_start >= budget_us:
 			break
 		var step_start: int = Time.get_ticks_usec()
+		if p.sim_store != null:
+			p.sim_store.capture_prev_transforms(p.fleet, p.missiles, p.cms, p.pod_ops)
 		p._step(sim_step)
 		p.perf_sim_ms = lerpf(float(p.perf_sim_ms), float(Time.get_ticks_usec() - step_start) / 1000.0, 0.1)
 		p._sim_accum = float(p._sim_accum) - sim_step
 		steps_run += 1
+	p._sim_interp_alpha = clampf(float(p._sim_accum) / maxf(0.0001, sim_step), 0.0, 1.0) if str(p.state) == "exec" else 1.0
 	var actual_exec_dt: float = float(steps_run) * sim_step
 	var vfx_dt: float = actual_exec_dt / maxf(0.001, time_scale)
 	if p.vector_vfx != null:
@@ -145,6 +152,9 @@ func enter_continuous_plan_pause(reason: String = "Manual pause") -> void:
 		p._end_game()
 		return
 	p._sim_accum = 0.0
+	p._sim_interp_alpha = 1.0
+	if p.sim_store != null:
+		p.sim_store.snap_prev_to_current(p.fleet, p.missiles, p.cms, p.pod_ops)
 	p.state = "plan"
 	p.pause_reason = reason
 	p.turn = int(p.turn) + 1

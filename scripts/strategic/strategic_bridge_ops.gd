@@ -1412,6 +1412,8 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 		spawned_ships.append(s)
 		spawned_names.append(str(s["name"]))
 	g._prewarm_fleet_3d_models(spawned_ships)
+	if g.sim_store != null:
+		g.sim_store.sync_ship_registry(g.fleet, Callable(g, "_ship_tons"))
 	g._record_event("reinforcement_arrival", {"wave": str(wave.get("name", "")), "side": side_s, "count": spawned_names.size()})
 	var col_tag := "#80f0ff" if side_s == "friendly" else "#ff8060"
 	g._log("[color=%s]HYPER TRANSLATION! %s (%s) arrives: %s — Translation Shock (10s: sidewalls down, degraded sensors).[/color]" % [col_tag, str(wave.get("name", "Reinforcements")), side_s.to_upper(), ", ".join(spawned_names)])

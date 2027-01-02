@@ -2035,15 +2035,18 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		pd_e["neon_total_us"] = int(pd_e.get("neon_total_us", 0)) + (_prof_t_end - _prof_t_start)
 
 
-# Build 399 / Build 421 / Build 422 (Phase 2): Single pre-sized indexed-triangle ribbon for all stern contrails.
-# Zero dynamic appends, zero per-ship temp arrays, zero triangulation failures, zoom-aware stride!
+# Build 399 / Build 421 / Build 422 / Build 423 (Phase 3): Single pre-sized indexed-triangle ribbon
+# reading directly from TacticalSimStore flat ring buffers (zero Dictionary lookups, interpolated head).
 func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, hdr_boost: float) -> void:
 	if g == null or px < 1.5:
 		return
+	var store = g.sim_store
+	var use_soa: bool = (store != null and store.ship_count > 0)
 	var tr_dict: Dictionary = g.trails
-	if tr_dict.is_empty():
+	if not use_soa and tr_dict.is_empty():
 		return
 	var now_t: float = float(g.game_time)
+	var interp_a: float = float(g._sim_interp_alpha) if str(g.state) == "exec" else 1.0
 	var trail_life: float = maxf(1.0, float(g.TRAIL_MAX) * float(g.TRAIL_STEP))
 	var vis_life: float = maxf(1.0, trail_life * 0.62)
 	var inv_vis_life: float = 1.0 / vis_life
@@ -2059,15 +2062,27 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		_ct_idx.resize((v_cap >> 2) * 6)
 	var v_cnt: int = 0
 	var i_cnt: int = 0
+	var cap_ring: int = store.TRAIL_CAP if use_soa else 80
 	for s_raw in (g.fleet as Array):
 		var s: Dictionary = s_raw as Dictionary
 		if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
 			continue
-		var sid: String = str(s.get("id", ""))
-		if not tr_dict.has(sid):
-			continue
-		var t_arr: Array = tr_dict[sid] as Array
-		var n: int = t_arr.size()
+		var si: int = int(s.get("_soa_i", -1)) if use_soa else -1
+		var n: int = 0
+		var ring_base: int = 0
+		var ring_hd: int = 0
+		var t_arr: Array = []
+		var use_ring_s: bool = (si >= 0 and si < store.ship_count)
+		if use_ring_s:
+			n = store.trail_count[si]
+			ring_base = si * cap_ring
+			ring_hd = store.trail_head[si]
+		else:
+			var sid: String = str(s.get("id", ""))
+			if not tr_dict.has(sid):
+				continue
+			t_arr = tr_dict[sid] as Array
+			n = t_arr.size()
 		if n < 1:
 			continue
 		var is_alive_s: bool = bool(s.get("alive", false)) and not bool(s.get("withdrawn", false))
@@ -2086,40 +2101,50 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		var prev_f: float = 0.0
 		var live_stern := Vector2.ZERO
 		var live_wm: float = 1.0
-		var live_pst: String = "drive"
+		var live_pst: int = 1
 		if add_live:
-			var tons_s: float = float(g._ship_tons(s))
-			var world_hl: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
-			live_stern = Vector2(s["pos"]) - Vector2.from_angle(float(s["facing"])) * world_hl
+			var tons_s: float = store.ship_tons[si] if use_ring_s else float(g._ship_tons(s))
+			var world_hl: float = store.ship_world_hl[si] if use_ring_s else clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
+			var l_pos: Vector2 = store.interp_ship_pos(si, interp_a) if (use_ring_s and interp_a < 0.999) else Vector2(s["pos"])
+			var l_face: float = store.interp_ship_facing(si, interp_a) if (use_ring_s and interp_a < 0.999) else float(s["facing"])
+			live_stern = l_pos - Vector2.from_angle(l_face) * world_hl
 			var is_ot_s: bool = bool(s.get("overthrust", false))
 			var is_c_s: bool = bool(s.get("coast", false)) or float(s.get("plan_thrust", 0.0)) <= 0.04
-			live_pst = "overthrust" if is_ot_s else ("coast" if is_c_s else "drive")
+			live_pst = 3 if is_ot_s else (2 if is_c_s else 1)
 			live_wm = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_s else (0.58 if is_c_s else 1.0))
 		var i: int = 0
 		var first_iter: bool = true
 		while i < total:
 			var wp := Vector2.INF
 			var wm: float = 1.0
-			var ps: String = "drive"
+			var ps_b: int = 1
 			var pt_t: float = -1.0
 			if i < n:
-				var raw_pt: Variant = t_arr[i]
-				if raw_pt is Dictionary:
-					var pd: Dictionary = raw_pt as Dictionary
-					var pv: Variant = pd.get("pos", Vector2.INF)
-					wp = pv as Vector2 if pv is Vector2 else Vector2.INF
-					wm = float(pd.get("w", 1.0))
-					ps = str(pd.get("p", "drive"))
-					if pd.has("t"):
-						pt_t = float(pd["t"])
-				elif raw_pt is Vector2:
-					wp = raw_pt as Vector2
+				if use_ring_s:
+					var r_idx: int = ring_base + ((ring_hd - n + i + cap_ring) % cap_ring)
+					wp = store.trail_pos[r_idx]
+					wm = store.trail_w[r_idx]
+					ps_b = int(store.trail_state[r_idx])
+					pt_t = store.trail_t[r_idx]
+				else:
+					var raw_pt: Variant = t_arr[i]
+					if raw_pt is Dictionary:
+						var pd: Dictionary = raw_pt as Dictionary
+						var pv: Variant = pd.get("pos", Vector2.INF)
+						wp = pv as Vector2 if pv is Vector2 else Vector2.INF
+						wm = float(pd.get("w", 1.0))
+						var pstr: String = str(pd.get("p", "drive"))
+						ps_b = 0 if pstr == "dark" else (3 if pstr == "overthrust" else (2 if pstr == "coast" else 1))
+						if pd.has("t"):
+							pt_t = float(pd["t"])
+					elif raw_pt is Vector2:
+						wp = raw_pt as Vector2
 			else:
 				wp = live_stern
 				wm = live_wm
-				ps = live_pst
+				ps_b = live_pst
 				pt_t = now_t
-			var cur_dark: bool = (ps == "dark") or (not wp.is_finite())
+			var cur_dark: bool = (ps_b == 0) or (not wp.is_finite())
 			var cur_s: Vector2 = mid_screen + (wp - mid_world) * px if not cur_dark else Vector2.ZERO
 			var t_frac: float = float(i) * inv_tot
 			var age_f: float = clampf(1.0 - (now_t - pt_t) * inv_vis_life, 0.0, 1.0) if pt_t >= 0.0 else (t_frac if is_alive_s else 0.0)
@@ -2143,8 +2168,8 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 							var inv_l: float = 1.0 / sqrt(len_sq)
 							var nx: float = -dy * inv_l
 							var ny: float = dx * inv_l
-							var glow_rgb: Color = ot_rgb if ps == "overthrust" else (coast_rgb if ps == "coast" else ship_c)
-							var a_mult: float = 0.54 if ps == "overthrust" else (0.16 if ps == "coast" else 0.34)
+							var glow_rgb: Color = ot_rgb if ps_b == 3 else (coast_rgb if ps_b == 2 else ship_c)
+							var a_mult: float = 0.54 if ps_b == 3 else (0.16 if ps_b == 2 else 0.34)
 							var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * (f0_sq * prev_f))
 							var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * (f1_sq * cur_f))
 							_ct_pts[v_cnt] = Vector2(prev_s.x + nx * w0, prev_s.y + ny * w0)
@@ -2165,7 +2190,7 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 							i_cnt += 6
 							if draw_core_hair and cur_f > 0.05 and w1 >= 1.2:
 								var cw: float = clampf(w1 * 0.12, 0.25, 1.1)
-								var core_a: float = (0.78 if ps == "overthrust" else (0.22 if ps == "coast" else 0.52)) * (f1_sq * cur_f)
+								var core_a: float = (0.78 if ps_b == 3 else (0.22 if ps_b == 2 else 0.52)) * (f1_sq * cur_f)
 								var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), core_a)
 								var core_c0 := Color(core_c.r, core_c.g, core_c.b, core_a * (prev_f / maxf(0.01, cur_f)))
 								_ct_pts[v_cnt] = Vector2(prev_s.x + nx * cw, prev_s.y + ny * cw)

@@ -410,21 +410,27 @@ func draw_map() -> void:
 	g.last_mid_screen = mid_screen
 	if cur_state == "place":
 		g._draw_friendly_zones()
+	var store = g.sim_store
+	var interp_a: float = float(g._sim_interp_alpha) if cur_state == "exec" else 1.0
 	var screen: Dictionary = {}
 	var enemy_intel_map: Dictionary = {}
 	var det_cache: Dictionary = g.frame_detected_cache
 	det_cache.clear()
+	var use_interp_pos: bool = (cur_state == "exec" and interp_a < 0.999 and store != null)
 	for s_item2 in fleet_arr:
 		var s: Dictionary = s_item2
 		var sid_k: String = str(s["id"])
+		var si_k: int = int(s.get("_soa_i", -1)) if use_interp_pos else -1
 		if bool(g._is_hostile(s)):
 			var einfo: Dictionary = g._viewer_sighting_info(s)
 			enemy_intel_map[sid_k] = einfo
 			det_cache[sid_k] = bool(einfo["held"])
-			var e_wpos: Vector2 = Vector2(einfo["pos"]) if (bool(einfo["held"]) and float(einfo["lag"]) >= 1.0) else Vector2(s["pos"])
+			var e_live_p: Vector2 = store.interp_ship_pos(si_k, interp_a) if (si_k >= 0 and si_k < store.ship_count) else Vector2(s["pos"])
+			var e_wpos: Vector2 = Vector2(einfo["pos"]) if (bool(einfo["held"]) and float(einfo["lag"]) >= 1.0) else e_live_p
 			screen[sid_k] = mid_screen + (e_wpos - mid_world) * px
 		else:
-			screen[sid_k] = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+			var f_live_p: Vector2 = store.interp_ship_pos(si_k, interp_a) if (si_k >= 0 and si_k < store.ship_count) else Vector2(s["pos"])
+			screen[sid_k] = mid_screen + (f_live_p - mid_world) * px
 	var sel_ship: String = str(g.selected_ship)
 	var lg: Array = g.launch_group
 	g.frame_detected_frame = Engine.get_process_frames()
@@ -607,7 +613,9 @@ func draw_map() -> void:
 		var cm_atlas_w: float = maxf(2.5, (cm_len * 1.25) / OrdnanceSpriteLibraryType.kind_aspect(OrdnanceSpriteLibraryType.KIND_CM))
 		for cm_item in cms_arr:
 			var cm: Dictionary = cm_item
-			var cs: Vector2 = mid_screen + (Vector2(cm["pos"]) - mid_world) * px
+			var cm_cur_w: Vector2 = Vector2(cm["pos"])
+			var cm_draw_w: Vector2 = (cm["_prev_pos"] as Vector2).lerp(cm_cur_w, interp_a) if (interp_a < 0.999 and cm.has("_prev_pos")) else cm_cur_w
+			var cs: Vector2 = mid_screen + (cm_draw_w - mid_world) * px
 			if not view.grow(80.0).has_point(cs):
 				continue
 			var cm_hostile: bool = str(cm.get("side", "friendly")) == "hostile"
@@ -615,12 +623,18 @@ func draw_map() -> void:
 			var cm_vel: Vector2 = Vector2(cm["vel"])
 			var cm_dir: Vector2 = cm_vel.normalized() if cm_vel.length_squared() > 0.0001 else Vector2.RIGHT
 			var cm_perp := Vector2(-cm_dir.y, cm_dir.x)
-			var cm_tr: Array = cm.get("trail", []) as Array
-			var cm_ts: Array = cm.get("trail_times", []) as Array
-			var cm_tc: int = cm_tr.size()
+			var cm_slot: int = int(cm.get("_tr_slot", -1)) if store != null else -1
+			var cm_use_ring: bool = (store != null and cm_slot >= 0)
+			var cm_tr: Array = [] if cm_use_ring else (cm.get("trail", []) as Array)
+			var cm_ts: Array = [] if cm_use_ring else (cm.get("trail_times", []) as Array)
+			var cm_tc: int = store.ord_trail_count[cm_slot] if cm_use_ring else cm_tr.size()
+			var cm_base: int = cm_slot * store.MSL_TRAIL_CAP if cm_use_ring else 0
+			var cm_hd: int = store.ord_trail_head[cm_slot] if cm_use_ring else 0
+			var ord_cap_r: int = store.MSL_TRAIL_CAP if store != null else 24
 			if cm_tc > 0:
 				var cm_seed: float = float(int(cm.get("id", 0))) * 1.71
-				var prev_ct: Vector2 = mid_screen + (Vector2(cm_tr[0]) - mid_world) * px
+				var cm_p0: Vector2 = store.ord_trail_pos[cm_base + ((cm_hd - cm_tc + ord_cap_r) % ord_cap_r)] if cm_use_ring else Vector2(cm_tr[0])
+				var prev_ct: Vector2 = mid_screen + (cm_p0 - mid_world) * px
 				var prev_csm: Vector2 = prev_ct
 				var cm_stride: int = 1 if (not cm_crowd and px >= 5.0) else 2
 				var cti: int = cm_stride
@@ -631,10 +645,13 @@ func draw_map() -> void:
 						cti = mini(cm_tc - 1, cm_stride)
 						if cti <= 0:
 							break
-					var c_age: float = clampf(1.0 - (now_cm_t - float(cm_ts[cti])) / cm_trail_life, 0.0, 1.0) if cm_ts.size() == cm_tc else (float(cti) / float(cm_tc))
+					var c_ridx: int = cm_base + ((cm_hd - cm_tc + cti + ord_cap_r) % ord_cap_r)
+					var c_pt_t: float = store.ord_trail_t[c_ridx] if cm_use_ring else (float(cm_ts[cti]) if cm_ts.size() == cm_tc else -1.0)
+					var c_age: float = clampf(1.0 - (now_cm_t - c_pt_t) / cm_trail_life, 0.0, 1.0) if c_pt_t >= 0.0 else (float(cti) / float(cm_tc))
 					var c_fade: float = c_age * c_age
-					var cur_ct: Vector2 = mid_screen + (Vector2(cm_tr[cti]) - mid_world) * px
-					if c_fade > 0.02:
+					var c_pw: Vector2 = store.ord_trail_pos[c_ridx] if cm_use_ring else Vector2(cm_tr[cti])
+					var cur_ct: Vector2 = mid_screen + (c_pw - mid_world) * px
+					if c_fade > 0.02 and (view.has_point(prev_ct) or view.has_point(cur_ct)):
 						_append_ribbon_seg(prev_ct, cur_ct, cm_wake_hw, Color(cm_col, 0.50 * c_fade))
 						var curl_c: float = (1.0 - c_age) * clampf(1.5 + px * 0.05, 1.2, 4.2)
 						var cur_csm: Vector2 = cur_ct + cm_perp * (sin(float(cti) * 1.65 + cm_seed) * curl_c)
@@ -653,10 +670,13 @@ func draw_map() -> void:
 					for cpi in range(0, cm_tc, cp_step):
 						if _trail_smoke_puffs >= MAX_TRAIL_SMOKE_PUFFS:
 							break
-						var cp_age: float = clampf(1.0 - (now_cm_t - float(cm_ts[cpi])) / cm_trail_life, 0.0, 1.0) if cm_ts.size() == cm_tc else (float(cpi + 1) / float(cm_tc + 1))
+						var cp_ridx: int = cm_base + ((cm_hd - cm_tc + cpi + ord_cap_r) % ord_cap_r)
+						var cp_t: float = store.ord_trail_t[cp_ridx] if cm_use_ring else (float(cm_ts[cpi]) if cm_ts.size() == cm_tc else -1.0)
+						var cp_age: float = clampf(1.0 - (now_cm_t - cp_t) / cm_trail_life, 0.0, 1.0) if cp_t >= 0.0 else (float(cpi + 1) / float(cm_tc + 1))
 						var cp_fade: float = cp_age * cp_age
 						if cp_fade > 0.05:
-							var cpt_s: Vector2 = mid_screen + (Vector2(cm_tr[cpi]) - mid_world) * px
+							var cp_pw: Vector2 = store.ord_trail_pos[cp_ridx] if cm_use_ring else Vector2(cm_tr[cpi])
+							var cpt_s: Vector2 = mid_screen + (cp_pw - mid_world) * px
 							var cp_r: float = clampf((1.15 - cp_age * 0.55) * (1.4 + px * 0.038), 1.3, 6.8)
 							var cp_seed: float = float(int(cm.get("id", 0)) * 7 + cpi * 3) * 0.49
 							g.titanic_vfx_layer.add_smoke_puff(cpt_s, cp_r * 1.4, cp_seed, Color(0.84, 0.90, 0.95, 0.28 * cp_fade), clampf(1.0 - cp_age * 0.72, 0.16, 0.88), cp_seed, 0.20 * cp_fade)
@@ -755,13 +775,15 @@ func draw_map() -> void:
 		var m: Dictionary = m_item
 		if bool(m["dead"]) or (bool(g._is_hostile_salvo(m)) and not bool(g._detected(m))):
 			continue
-		var ms: Vector2 = mid_screen + (Vector2(m["pos"]) - mid_world) * px
+		var m_cur_w: Vector2 = Vector2(m["pos"])
+		var m_draw_w: Vector2 = (m["_prev_pos"] as Vector2).lerp(m_cur_w, interp_a) if (interp_a < 0.999 and m.has("_prev_pos")) else m_cur_w
+		var ms: Vector2 = mid_screen + (m_draw_w - mid_world) * px
 		if not view.has_point(ms):
 			continue
 		if int(m["id"]) == sel_id:
 			g.draw_arc(ms, 9.5, 0.0, TAU, 24, Color(1, 1, 1), 1.5)
 		var tgt: Dictionary = m["target"]
-		var d: float = Vector2(m["pos"]).distance_to(Vector2(tgt["pos"]))
+		var d: float = m_cur_w.distance_to(Vector2(tgt["pos"]))
 		var hostile_msl: bool = bool(g._is_hostile_salvo(m))
 		var m_powered: bool = bool(m.get("powered", true))
 		var col: Color = frnd_msl_col
@@ -780,31 +802,42 @@ func draw_map() -> void:
 		var m_vel: Vector2 = Vector2(m["vel"])
 		var missile_dir: Vector2 = m_vel.normalized() if m_vel.length_squared() > 0.000001 else Vector2.RIGHT
 		var missile_perp := Vector2(-missile_dir.y, missile_dir.x)
-		var trail: Array = m.get("trail", [])
-		var trail_times: Array = m.get("trail_times", [])
-		var t_count: int = trail.size()
-		var has_t_times: bool = (trail_times.size() == t_count and t_count > 0)
+		var m_slot: int = int(m.get("_tr_slot", -1)) if store != null else -1
+		var m_use_ring: bool = (store != null and m_slot >= 0)
+		var trail: Array = [] if m_use_ring else (m.get("trail", []) as Array)
+		var trail_times: Array = [] if m_use_ring else (m.get("trail_times", []) as Array)
+		var m_ord_cap: int = store.MSL_TRAIL_CAP if store != null else 24
+		var t_count: int = store.ord_trail_count[m_slot] if m_use_ring else trail.size()
+		var m_base: int = m_slot * m_ord_cap if m_use_ring else 0
+		var m_hd: int = store.ord_trail_head[m_slot] if m_use_ring else 0
+		var has_t_times: bool = m_use_ring or (trail_times.size() == t_count and t_count > 0)
 		if t_count > 0:
 			var m_seed: float = float(int(m["id"])) * 1.13
-			var prev_tp: Vector2 = mid_screen + (Vector2(trail[0]) - mid_world) * px
+			var m_r0: int = m_base + ((m_hd - t_count + m_ord_cap) % m_ord_cap)
+			var m_p0: Vector2 = store.ord_trail_pos[m_r0] if m_use_ring else Vector2(trail[0])
+			var m_t0: float = store.ord_trail_t[m_r0] if m_use_ring else (float(trail_times[0]) if has_t_times else -1.0)
+			var prev_tp: Vector2 = mid_screen + (m_p0 - mid_world) * px
 			var prev_sm: Vector2 = prev_tp
 			var m_stride: int = 1 if (not crowded and px >= 6.0) else (3 if salvos_in_view > 120 else 2)
 			var m_thin_ribbon: bool = (crowded or px < 6.0)
-			var last_age_frac: float = clampf(1.0 - (now_t - float(trail_times[0])) / trail_life, 0.0, 1.0) if has_t_times else (1.0 / float(t_count + 1))
+			var last_age_frac: float = clampf(1.0 - (now_t - m_t0) / trail_life, 0.0, 1.0) if m_t0 >= 0.0 else (1.0 / float(t_count + 1))
 			if t_count > 1:
 				var ti: int = mini(t_count - 1, m_stride)
 				while true:
-					var age_frac: float = clampf(1.0 - (now_t - float(trail_times[ti])) / trail_life, 0.0, 1.0) if has_t_times else (float(ti) / float(t_count))
+					var m_ri: int = m_base + ((m_hd - t_count + ti + m_ord_cap) % m_ord_cap)
+					var m_ti_t: float = store.ord_trail_t[m_ri] if m_use_ring else (float(trail_times[ti]) if has_t_times else -1.0)
+					var age_frac: float = clampf(1.0 - (now_t - m_ti_t) / trail_life, 0.0, 1.0) if m_ti_t >= 0.0 else (float(ti) / float(t_count))
 					var seg_fade: float = age_frac * age_frac
-					var cur_tp: Vector2 = mid_screen + (Vector2(trail[ti]) - mid_world) * px
-					if seg_fade > 0.02:
+					var m_pi: Vector2 = store.ord_trail_pos[m_ri] if m_use_ring else Vector2(trail[ti])
+					var cur_tp: Vector2 = mid_screen + (m_pi - mid_world) * px
+					if seg_fade > 0.02 and (view.has_point(prev_tp) or view.has_point(cur_tp)):
 						if not m_thin_ribbon:
 							_append_ribbon_seg(prev_tp, cur_tp, msl_halo_hw, Color(trail_base_col, 0.19 * seg_fade))
 						_append_ribbon_seg(prev_tp, cur_tp, msl_core_hw, Color(minf(1.0, trail_base_col.r + 0.25), minf(1.0, trail_base_col.g + 0.25), minf(1.0, trail_base_col.b + 0.20), minf(1.0, 0.64 * seg_fade)))
 					if m_powered or age_frac > 0.08:
 						var curl_amp: float = (1.0 - age_frac) * clampf(2.0 + px * 0.065, 1.6, 5.4)
 						var cur_sm: Vector2 = cur_tp + missile_perp * (sin(float(ti) * 1.45 + m_seed) * curl_amp)
-						if seg_fade > 0.02:
+						if seg_fade > 0.02 and (view.has_point(prev_sm) or view.has_point(cur_sm)):
 							var sm_a: float = (0.38 if m_powered else 0.24) * seg_fade
 							if not m_thin_ribbon:
 								_append_ribbon_seg(prev_sm, cur_sm, msl_smoke_outer_hw, Color(0.86, 0.90, 0.92, sm_a * 0.42))
@@ -829,13 +862,16 @@ func draw_map() -> void:
 			for pi in range(0, t_count, puff_step):
 				if _trail_smoke_puffs >= MAX_TRAIL_SMOKE_PUFFS:
 					break
-				var p_age: float = clampf(1.0 - (now_t - float(trail_times[pi])) / trail_life, 0.0, 1.0) if has_t_times else (float(pi + 1) / float(t_count + 1))
+				var p_ri: int = m_base + ((m_hd - t_count + pi + m_ord_cap) % m_ord_cap)
+				var p_ti_t: float = store.ord_trail_t[p_ri] if m_use_ring else (float(trail_times[pi]) if has_t_times else -1.0)
+				var p_age: float = clampf(1.0 - (now_t - p_ti_t) / trail_life, 0.0, 1.0) if p_ti_t >= 0.0 else (float(pi + 1) / float(t_count + 1))
 				if not m_powered and p_age <= 0.12:
 					continue
 				var p_fade: float = p_age * p_age
 				if p_fade <= 0.01:
 					continue
-				var pt_s: Vector2 = mid_screen + (Vector2(trail[pi]) - mid_world) * px
+				var p_pw: Vector2 = store.ord_trail_pos[p_ri] if m_use_ring else Vector2(trail[pi])
+				var pt_s: Vector2 = mid_screen + (p_pw - mid_world) * px
 				var puff_r: float = clampf((1.28 - p_age * 0.65) * (2.2 + px * 0.06), 2.0, 11.5)
 				if use_realistic_missiles:
 					var p_seed: float = float(int(m["id"]) * 11 + pi * 5) * 0.63
@@ -920,7 +956,7 @@ func draw_map() -> void:
 		var mt_t: String = MissileTypesType.short_tag(str(m.get("missile_type", "standard")))
 		var m_pfx: String = (mt_t + " ") if mt_t != "" else ""
 		var ltag: String = m_pfx + ("LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else ""))
-		if bool(m.get("linked", false)):
+		if bool(m.get("linked", false)) and not crowded and px >= 3.0:
 			var link_ring_col: Color = Color(1.0, 0.42, 0.3, 0.9) if hostile_msl else Color(0.5, 0.94, 1.0, 0.85)
 			g.draw_arc(ms, 7.5, 0.0, TAU, 16, link_ring_col, 1.5)
 		# Build 255: Inbound hostile salvo TTI countdown, projected terminal leaker badge, and threat vector line.
@@ -1004,39 +1040,52 @@ func draw_map() -> void:
 			var f_prio: float = (500.0 if bool(m.get("linked", false)) else 0.0) + float(int(m["n"])) * 2.0 - d
 			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col, f_prio])
 
-	# Build 301: Render lingering wakes of impacted, disarmed, and intercepted salvos into the same batches.
+	# Build 301 / Build 423: Render lingering wakes from flat ring buffers (or legacy arrays).
 	for fm_item in (g.fading_missile_trails as Array):
 		var fm: Dictionary = fm_item
-		var f_pts: Array = fm.get("trail", [])
-		var f_ts: Array = fm.get("trail_times", [])
-		var fc: int = f_pts.size()
-		if fc < 2 or f_ts.size() != fc:
+		var fm_slot: int = int(fm.get("_tr_slot", -1)) if store != null else -1
+		var fm_use_ring: bool = (store != null and fm_slot >= 0)
+		var f_pts: Array = [] if fm_use_ring else (fm.get("trail", []) as Array)
+		var f_ts: Array = [] if fm_use_ring else (fm.get("trail_times", []) as Array)
+		var fm_cap: int = store.MSL_TRAIL_CAP if store != null else 24
+		var fc: int = store.ord_trail_count[fm_slot] if fm_use_ring else f_pts.size()
+		var fm_base: int = fm_slot * fm_cap if fm_use_ring else 0
+		var fm_hd: int = store.ord_trail_head[fm_slot] if fm_use_ring else 0
+		if fc < 2 or (not fm_use_ring and f_ts.size() != fc):
 			continue
 		var is_cm_f: bool = bool(fm.get("is_cm", false))
 		var f_base_col: Color = (Color(1.0, 0.72, 0.42) if bool(fm.get("hostile", false)) else Color(0.55, 0.96, 1.0)) if is_cm_f else (host_trail_col if bool(fm.get("hostile", false)) else frnd_trail_col)
 		var f_alpha_m: float = 0.72 if is_cm_f else 1.0
 		var f_pow: bool = bool(fm.get("powered", true))
 		var f_seed: float = float(int(fm.get("id", 0))) * 1.13
-		var f_prev: Vector2 = mid_screen + (Vector2(f_pts[0]) - mid_world) * px
+		var f_life: float = 2.4 if is_cm_f else trail_life
+		var f_p0: Vector2 = store.ord_trail_pos[fm_base + ((fm_hd - fc + fm_cap) % fm_cap)] if fm_use_ring else Vector2(f_pts[0])
+		var f_prev: Vector2 = mid_screen + (f_p0 - mid_world) * px
 		var f_prev_sm: Vector2 = f_prev
 		for fi in range(1, fc):
-			var f_age: float = clampf(1.0 - (now_t - float(f_ts[fi])) / (2.4 if is_cm_f else trail_life), 0.0, 1.0)
+			var f_ri: int = fm_base + ((fm_hd - fc + fi + fm_cap) % fm_cap)
+			var f_t_i: float = store.ord_trail_t[f_ri] if fm_use_ring else float(f_ts[fi])
+			var f_pi: Vector2 = store.ord_trail_pos[f_ri] if fm_use_ring else Vector2(f_pts[fi])
+			var f_cur: Vector2 = mid_screen + (f_pi - mid_world) * px
+			var f_age: float = clampf(1.0 - (now_t - f_t_i) / f_life, 0.0, 1.0)
 			if f_age <= 0.06:
-				f_prev = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
-				f_prev_sm = f_prev
+				f_prev = f_cur
+				f_prev_sm = f_cur
 				continue
-			var f_fade: float = f_age * f_age * f_alpha_m
-			var f_cur: Vector2 = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
-			var f_seg: Vector2 = f_cur - f_prev
-			var f_perp: Vector2 = Vector2(-f_seg.y, f_seg.x).normalized() if f_seg.length_squared() > 0.01 else Vector2.UP
-			_append_ribbon_seg(f_prev, f_cur, msl_core_hw, Color(f_base_col, 0.44 * f_fade))
-			var f_curl: float = (1.0 - f_age) * clampf(2.0 + px * 0.065, 1.6, 5.4)
-			var f_sm: Vector2 = f_cur + f_perp * (sin(float(fi) * 1.45 + f_seed) * f_curl)
-			var f_sm_a: float = (0.30 if f_pow else 0.18) * f_fade
-			_append_ribbon_seg(f_prev_sm, f_sm, msl_smoke_outer_hw, Color(0.84, 0.88, 0.92, f_sm_a * 0.42))
-			_append_ribbon_seg(f_prev_sm, f_sm, msl_smoke_core_hw, Color(0.84, 0.88, 0.92, f_sm_a))
+			if view.has_point(f_prev) or view.has_point(f_cur):
+				var f_fade: float = f_age * f_age * f_alpha_m
+				var f_seg: Vector2 = f_cur - f_prev
+				var f_perp: Vector2 = Vector2(-f_seg.y, f_seg.x).normalized() if f_seg.length_squared() > 0.01 else Vector2.UP
+				_append_ribbon_seg(f_prev, f_cur, msl_core_hw, Color(f_base_col, 0.44 * f_fade))
+				var f_curl: float = (1.0 - f_age) * clampf(2.0 + px * 0.065, 1.6, 5.4)
+				var f_sm: Vector2 = f_cur + f_perp * (sin(float(fi) * 1.45 + f_seed) * f_curl)
+				var f_sm_a: float = (0.30 if f_pow else 0.18) * f_fade
+				_append_ribbon_seg(f_prev_sm, f_sm, msl_smoke_outer_hw, Color(0.84, 0.88, 0.92, f_sm_a * 0.42))
+				_append_ribbon_seg(f_prev_sm, f_sm, msl_smoke_core_hw, Color(0.84, 0.88, 0.92, f_sm_a))
+				f_prev_sm = f_sm
+			else:
+				f_prev_sm = f_cur
 			f_prev = f_cur
-			f_prev_sm = f_sm
 	if _ribbon_icnt > 0:
 		_ribbon_pts.resize(_ribbon_vtx)
 		_ribbon_cols.resize(_ribbon_vtx)
@@ -1545,10 +1594,12 @@ func draw_map() -> void:
 	if bool(g.map_overlay.show_firing_arcs(is_aiming_now, peek_rings)) and not ringed.is_empty() and (not bool(g._is_hostile(ringed)) or bool(g._detected_ship(ringed))):
 		_draw_arcs(ringed, Vector2(screen[str(ringed["id"])]), px, Color(g._ship_color(ringed)))
 	if show_ship_ovl:
+		var wedge_view: Rect2 = view.grow(48.0)
 		for s_w in fleet_arr:
 			var sw: Dictionary = s_w
-			if not bool(g._is_hostile(sw)) or bool(g._detected_ship(sw)):
-				_draw_wedge(sw, Vector2(screen[str(sw["id"])]))
+			var sw_sc: Vector2 = Vector2(screen[str(sw["id"])])
+			if wedge_view.has_point(sw_sc) and (not bool(g._is_hostile(sw)) or bool(g._detected_ship(sw))):
+				_draw_wedge(sw, sw_sc)
 	if cur_state == "plan" and bool(active.get("alive", false)) and not ringed.is_empty() and not bool(g._is_hostile(ringed)):
 		var helm_s: Dictionary = g._helm_ship()
 		if not helm_s.is_empty() and helm_s.has("pos"):
@@ -1996,6 +2047,8 @@ func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, h
 # Build 368: 2D/3D Seam Tightening — subtle tactical baseplate ring & soft drop shadow anchoring 3D hulls to the 2D plot.
 func _draw_3d_grounding_halo(sc: Vector2, facing: float, half_len: float, col: Color, is_sel: bool) -> void:
 	if half_len < 7.0:
+		return
+	if not is_sel and _f_fleet_cnt >= 32:
 		return
 	var fwd := Vector2.from_angle(facing)
 	var rgt := Vector2(-fwd.y, fwd.x)
@@ -3374,8 +3427,9 @@ func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
 	var arc_r: float = maxf(20.0, float(g._ship_screen_half_length(sh, px_w)) * 0.94 + 6.0)
 	var facing_w: float = float(sh.get("facing", 0.0))
 	var is_powered: bool = not bool(sh.get("coast", false)) and not StealthType.is_dark(sh)
-	# Build 326 (Pass D): Soft directional flank impeller glow arcs (Mockup 1 aerospace clarity)
-	if is_powered and px_w >= 1.2:
+	# Build 326 (Pass D): Soft directional flank impeller glow arcs (skipped on live 3D hulls that render real 3D wedges)
+	var has_3d_wedge: bool = (g.vector_vfx != null and g.vector_vfx.is_3d_ships_active() and (float(g._ship_screen_half_length(sh, px_w)) * 2.20 >= MODEL3D_MIN_DRAW_LEN_PX))
+	if is_powered and not has_3d_wedge and px_w >= 1.2:
 		var flk_col: Color = Color(0.95, 0.38, 0.32) if is_host_w else Color(0.32, 0.92, 0.90)
 		var flk_half: float = deg_to_rad(46.0)
 		for side_sign in [-1.0, 1.0]:
@@ -3525,6 +3579,10 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	if bool(s.get("withdrawn", false)):
 		return
 	var use_facing: float = float(s["facing"]) if is_nan(facing_override) else facing_override
+	if is_nan(facing_override) and str(g.state) == "exec" and float(g._sim_interp_alpha) < 0.999 and g.sim_store != null:
+		var si_df: int = int(s.get("_soa_i", -1))
+		if si_df >= 0 and si_df < g.sim_store.ship_count:
+			use_facing = g.sim_store.interp_ship_facing(si_df, float(g._sim_interp_alpha))
 	var lag_note: String = " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
 	# Build 412 (Packet 13): High-contrast THROAT OPEN badge when selected friendly sits inside enemy's unshielded +/-30 deg bow/stern cone.
 	if bool(s.get("alive", false)) and g._is_hostile(s) and g._detected_ship(s) and (not TacticalLodClusterType.should_draw_individual_icon(_lod_tier) or _f_sel_ship == str(s.get("id", ""))):

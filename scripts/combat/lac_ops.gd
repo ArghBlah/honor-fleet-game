@@ -612,19 +612,31 @@ func _steer_squadron_to(sq: Dictionary, target_pos: Vector2, ref_vel: Vector2, f
 func _step_wing_formations(dt: float) -> void:
 	if g == null:
 		return
-	# 1. Process every living CLAC carrier and its deployed wing
-	for c_item in g.fleet:
-		var carrier: Dictionary = c_item
-		if not bool(carrier.get("alive", false)) or not bool(carrier.get("clac_carrier", false)):
+	# 1. Process every living CLAC carrier and its deployed wing (single linear pass)
+	var wings_by_carrier: Dictionary = {}
+	var carriers: Array = []
+	for f_item in g.fleet:
+		var fs: Dictionary = f_item as Dictionary
+		if not bool(fs.get("alive", false)):
 			continue
+		if bool(fs.get("clac_carrier", false)):
+			carriers.append(fs)
+		elif bool(fs.get("is_lac_squadron", false)) and not bool(fs.get("lac_orphaned", false)):
+			var pid: String = str(fs.get("lac_parent_id", ""))
+			if pid != "":
+				if not wings_by_carrier.has(pid):
+					wings_by_carrier[pid] = []
+				(wings_by_carrier[pid] as Array).append(fs)
+	for c_item in carriers:
+		var carrier: Dictionary = c_item as Dictionary
 		var cd_left := maxf(0.0, float(carrier.get("lac_auto_rec_cd", 0.0)) - dt)
 		carrier["lac_auto_rec_cd"] = cd_left
-		var wing: Array = deployed_squadrons(carrier)
+		var cid := str(carrier.get("id", ""))
+		var wing: Array = wings_by_carrier.get(cid, []) as Array
 		if wing.is_empty():
 			continue
 		var cpos := Vector2(carrier.get("pos", Vector2.ZERO))
 		var cvel := Vector2(carrier.get("vel", Vector2.ZERO))
-		var cid := str(carrier.get("id", ""))
 		var cside := str(carrier.get("side", "friendly"))
 		var doc := wing_doctrine(carrier)
 		var any_rtb_near := false
@@ -777,17 +789,27 @@ func _step_hunter_killer_squadron(sq: Dictionary, cside: String) -> bool:
 	return true
 
 
+var _wing_steer_accum: float = 0.0
+
+
 func step(dt: float) -> void:
 	if g == null:
 		return
 	for s_item in g.fleet:
 		var s: Dictionary = s_item
 		if bool(s.get("is_lac_squadron", false)) and bool(s.get("alive", false)):
-			sync_craft_alive(s)
+			var cur_hp: int = int(s.get("hull_hp", -1))
+			if int(s.get("_last_craft_hp", -2)) != cur_hp:
+				s["_last_craft_hp"] = cur_hp
+				sync_craft_alive(s)
 		elif bool(s.get("clac_carrier", false)) and not bool(s.get("alive", false)) and not bool(s.get("lac_loss_handled", false)):
 			s["lac_loss_handled"] = true
 			handle_carrier_destroyed(s)
-	_step_wing_formations(dt)
+	_wing_steer_accum += dt
+	if _wing_steer_accum >= 0.20:
+		var w_dt: float = _wing_steer_accum
+		_wing_steer_accum = 0.0
+		_step_wing_formations(w_dt)
 
 
 func ai_step() -> void:

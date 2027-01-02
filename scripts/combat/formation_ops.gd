@@ -851,7 +851,7 @@ func _plan_formation(fid: int, ships: Array, keep_course: bool) -> void:
 		weakest_accel = minf(weakest_accel, float(sd["max_accel"]) * float(g._remaining_impeller_fraction(sd)))
 	var cap: float = _formation_speed_cap(ships)
 	var anchor: Dictionary = {
-		"id": "formation-%d" % fid, "name": "%s formation" % lead["name"], "alive": true,
+		"id": "formation-%d" % fid, "name": "%s formation" % lead["name"], "alive": true, "_is_form_anchor": true,
 		"pos": Vector2(result["anchor"]), "vel": mean_vel, "facing": heading,
 		"slot_facing": heading,
 		"plan_facing": float(lead["plan_facing"]), "plan_thrust": clampf(mean_vel.length() / maxf(0.001, cap), 0.0, 1.0),

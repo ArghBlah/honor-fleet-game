@@ -36,6 +36,53 @@ func _sample_missile_trails(dt: float) -> void:
 	g.missile_trail_timer = 0.0
 	var now_t: float = float(g.game_time)
 	var trail_life: float = maxf(0.4, float(g.MISSILE_TRAIL_MAX) * float(g.MISSILE_TRAIL_STEP))
+	var store = g.sim_store
+	if store != null:
+		for m in g.missiles:
+			if bool(m["dead"]):
+				continue
+			var slot: int = int(m.get("_tr_slot", -1))
+			var driving: bool = bool(m.get("powered", true)) and not bool(m.get("drive_exhausted", false)) and not bool(m.get("lost", false))
+			if driving:
+				if slot < 0:
+					slot = store.alloc_ordnance_trail()
+					m["_tr_slot"] = slot
+				store.push_ord_trail(slot, Vector2(m["pos"]), now_t)
+				store.prune_ord_trail(slot, now_t, trail_life)
+			elif slot >= 0:
+				var rem_c: int = store.prune_ord_trail(slot, now_t, trail_life)
+				if rem_c <= 0:
+					store.free_ordnance_trail(slot)
+					m["_tr_slot"] = -1
+		var fading_s: Array = g.fading_missile_trails
+		if not fading_s.is_empty():
+			var w_f: int = 0
+			for fi in range(fading_s.size()):
+				var fd_s: Dictionary = fading_s[fi] as Dictionary
+				var fs_slot: int = int(fd_s.get("_tr_slot", -1))
+				if fs_slot >= 0:
+					var fs_life: float = 2.4 if bool(fd_s.get("is_cm", false)) else trail_life
+					if store.prune_ord_trail(fs_slot, now_t, fs_life) >= 2:
+						fading_s[w_f] = fd_s
+						w_f += 1
+					else:
+						store.free_ordnance_trail(fs_slot)
+				else:
+					var f_pts_fb: Array = fd_s.get("trail", []) as Array
+					var f_ts_fb: Array = fd_s.get("trail_times", []) as Array
+					var f_drop_fb: int = 0
+					while f_drop_fb < f_ts_fb.size() and (now_t - float(f_ts_fb[f_drop_fb])) >= trail_life:
+						f_drop_fb += 1
+					if f_drop_fb > 0:
+						f_pts_fb = f_pts_fb.slice(f_drop_fb)
+						f_ts_fb = f_ts_fb.slice(f_drop_fb)
+					if f_pts_fb.size() >= 2:
+						fd_s["trail"] = f_pts_fb
+						fd_s["trail_times"] = f_ts_fb
+						fading_s[w_f] = fd_s
+						w_f += 1
+			fading_s.resize(w_f)
+		return
 	for m in g.missiles:
 		if bool(m["dead"]):
 			continue
@@ -89,6 +136,34 @@ func _sample_missile_trails(dt: float) -> void:
 func _archive_fading_trail(m: Dictionary) -> void:
 	if bool(m.get("probe", false)):
 		return
+	var store = g.sim_store
+	var slot: int = int(m.get("_tr_slot", -1))
+	if store != null and slot >= 0:
+		var hostile_s: bool = bool(g._is_hostile_salvo(m))
+		if hostile_s and not bool(g._detected(m)):
+			store.free_ordnance_trail(slot)
+			m["_tr_slot"] = -1
+			return
+		var now_t_s: float = float(g.game_time)
+		store.push_ord_trail(slot, Vector2(m["pos"]), now_t_s)
+		if store.ord_trail_count[slot] < 2:
+			store.free_ordnance_trail(slot)
+			m["_tr_slot"] = -1
+			return
+		var fading_s: Array = g.fading_missile_trails
+		if fading_s.size() >= 96:
+			var old_f: Dictionary = fading_s.pop_front() as Dictionary
+			var old_slot: int = int(old_f.get("_tr_slot", -1))
+			if old_slot >= 0:
+				store.free_ordnance_trail(old_slot)
+		fading_s.append({
+			"id": int(m.get("id", 0)),
+			"hostile": hostile_s,
+			"powered": bool(m.get("powered", true)),
+			"_tr_slot": slot,
+		})
+		m["_tr_slot"] = -1
+		return
 	var hist: Array = m.get("trail", [])
 	if hist.is_empty():
 		return
@@ -112,7 +187,11 @@ func _archive_fading_trail(m: Dictionary) -> void:
 		return
 	var fading: Array = g.fading_missile_trails
 	if fading.size() >= 96:
-		fading.remove_at(0)
+		var old_f2: Dictionary = fading.pop_front() as Dictionary
+		if store != null:
+			var os2: int = int(old_f2.get("_tr_slot", -1))
+			if os2 >= 0:
+				store.free_ordnance_trail(os2)
 	fading.append({
 		"id": int(m.get("id", 0)),
 		"hostile": hostile_m,

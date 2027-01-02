@@ -21,11 +21,17 @@ static func clear_cache() -> void:
 
 var _context_key: String = ""
 var _occluders: Array = []   # Array of {pos: Vector2, radius: float, tex_id: String, rot: float, kind: String}
+var _has_gravity_wells: bool = false
 
 
 func reset() -> void:
 	_context_key = ""
 	_occluders.clear()
+	_has_gravity_wells = false
+
+
+func has_gravity_wells() -> bool:
+	return _has_gravity_wells
 
 
 const GRAV_WELL_INNER_MULT := 1.0
@@ -353,6 +359,11 @@ func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> vo
 					"rot": rng.randf_range(0.0, TAU),
 					"kind": "asteroid",
 				})
+	_has_gravity_wells = false
+	for occ_gw_v in _occluders:
+		if str((occ_gw_v as Dictionary).get("kind", "")) == "moon":
+			_has_gravity_wells = true
+			break
 
 
 func _pick_clear_pos(rng: RandomNumberGenerator, center: Vector2, r_min: float, r_max: float, obj_rad: float, ship_positions: Array[Vector2], ship_clear: float) -> Vector2:

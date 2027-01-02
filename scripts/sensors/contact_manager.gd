@@ -13,20 +13,26 @@ func reset() -> void:
 	contacts_by_side = {"friendly": {}, "hostile": {}}
 
 func update_contact(side: String, contact_id: String, detected: bool, position: Vector2, velocity: Vector2, game_time: float, dt: float, powered: bool = true, track_rate_mult: float = 1.0) -> Dictionary:
-	var side_contacts: Dictionary = contacts_by_side.get(side, {})
-	var contact: Dictionary = side_contacts.get(contact_id, {
-		"id": contact_id, "quality": Quality.UNDETECTED, "last_position": position,
-		"last_velocity": velocity, "last_seen": -1.0, "track_seconds": 0.0,
-		"uncertainty": 0.0, "powered": powered,
-	})
+	var side_contacts: Dictionary = contacts_by_side[side] as Dictionary
+	var contact: Dictionary
+	var is_new: bool = false
+	if side_contacts.has(contact_id):
+		contact = side_contacts[contact_id] as Dictionary
+	else:
+		is_new = true
+		contact = {
+			"id": contact_id, "quality": Quality.UNDETECTED, "last_position": position,
+			"last_velocity": velocity, "last_seen": -1.0, "track_seconds": 0.0,
+			"uncertainty": 0.0, "powered": powered,
+		}
 	if detected:
-		contact["track_seconds"] = float(contact.get("track_seconds", 0.0)) + dt * maxf(0.1, track_rate_mult)
+		var tracked: float = float(contact["track_seconds"]) + dt * maxf(0.1, track_rate_mult)
+		contact["track_seconds"] = tracked
 		contact["last_position"] = position
 		contact["last_velocity"] = velocity
 		contact["last_seen"] = game_time
 		contact["uncertainty"] = 0.0
 		contact["powered"] = powered
-		var tracked: float = float(contact["track_seconds"])
 		if tracked >= 8.0:
 			contact["quality"] = Quality.TARGET_QUALITY
 		elif tracked >= 5.0:
@@ -38,16 +44,18 @@ func update_contact(side: String, contact_id: String, detected: bool, position: 
 		else:
 			contact["quality"] = Quality.BEARING_ONLY
 	else:
-		if int(contact.get("quality", Quality.UNDETECTED)) > Quality.UNDETECTED and int(contact.get("quality", Quality.UNDETECTED)) != Quality.LOST:
+		var cur_q: int = int(contact["quality"])
+		if cur_q > Quality.UNDETECTED and cur_q != Quality.LOST:
 			contact["quality"] = Quality.LOST
-		contact["uncertainty"] = float(contact.get("uncertainty", 0.0)) + velocity.length() * dt * 0.25 + dt * 0.5
-	if float(contact["last_seen"]) >= 0.0:
-		var drift_t: float = minf(GHOST_DRIFT_CAP_S, maxf(0.0, game_time - float(contact["last_seen"])))
-		contact["estimated_position"] = Vector2(contact["last_position"]) + Vector2(contact["last_velocity"]) * drift_t
+		contact["uncertainty"] = float(contact["uncertainty"]) + velocity.length() * dt * 0.25 + dt * 0.5
+	var ls: float = float(contact["last_seen"])
+	if ls >= 0.0:
+		var drift_t: float = minf(GHOST_DRIFT_CAP_S, maxf(0.0, game_time - ls))
+		contact["estimated_position"] = (contact["last_position"] as Vector2) + (contact["last_velocity"] as Vector2) * drift_t
 	else:
-		contact["estimated_position"] = Vector2(contact["last_position"])
-	side_contacts[contact_id] = contact
-	contacts_by_side[side] = side_contacts
+		contact["estimated_position"] = contact["last_position"]
+	if is_new:
+		side_contacts[contact_id] = contact
 	return contact
 
 func get_contact(side: String, contact_id: String) -> Dictionary:

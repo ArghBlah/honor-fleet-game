@@ -132,6 +132,7 @@ const SalvoOpsType = preload("res://scripts/combat/salvo_ops.gd")   # Build 198
 const BattleStateType = preload("res://scripts/combat/battle_state.gd")   # Build 235
 const FormationOpsType = preload("res://scripts/combat/formation_ops.gd")   # Build 239
 const BattleAarType = preload("res://scripts/combat/battle_aar.gd")   # Build 286
+const TacticalSimStoreType = preload("res://scripts/combat/tactical_sim_store.gd")   # Build 423 (Phase 3)
 
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
@@ -139,6 +140,11 @@ var boarding_ops: BoardingOpsType
 var mutiny_ops: MutinyOpsType
 var spatial_grid_friendly: SpatialGridType = SpatialGridType.new(24.0)
 var spatial_grid_hostile: SpatialGridType = SpatialGridType.new(24.0)
+var sim_store: TacticalSimStoreType = TacticalSimStoreType.new()
+var _sim_interp_alpha: float = 1.0
+var _sim_tick_idx: int = 0
+var _contact_side_toggle: bool = false
+var _cm_side_toggle: bool = false
 var titanic_vfx_layer: TitanicMultiMeshLayerType = null
 var strike_ops: StrikeOpsType
 var withdraw_ops: WithdrawOpsType
@@ -219,7 +225,7 @@ const ACTIVE_CSV := "res://data/rules/active_defense_table.csv"
 
 const PANEL_H := 330.0
 const CYCLE_SECONDS := 10.0      # game seconds per planning cycle
-const SIM_STEP := 0.025          # fixed physics step in game seconds (40 Hz; exact 400 steps/cycle)
+const SIM_STEP := 0.05           # fixed physics step in game seconds (20 Hz; exact 200 steps/cycle)
 const TIME_SCALE := 1.0          # game seconds per real second (tune this)
 const WHEEL_R := 70.0            # heading wheel radius in pixels
 const HEADING_COUNT := 12        # 30 degree steps on the wheel
@@ -263,7 +269,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "422"
+const BUILD_LABEL := "423"
 const SPEED_CHOICES := [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132/407: 0.25x & 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -5880,8 +5886,8 @@ func _step_pings() -> void:
 	sensor_contact_ops._step_pings()
 func _ai_consider_ping() -> void:
 	sensor_contact_ops._ai_consider_ping()
-func _update_contacts(dt: float) -> void:
-	sensor_contact_ops._update_contacts(dt)
+func _update_contacts(dt: float, side_filter: String = "both") -> void:
+	sensor_contact_ops._update_contacts(dt, side_filter)
 func _sample_target_history(dt: float) -> void:
 	sensor_contact_ops._sample_target_history(dt)
 func _record_sensor_hold(side: String, target_id: String, origin_pos: Vector2, expire_t: float) -> void:
@@ -5920,9 +5926,11 @@ func _step(dt: float) -> void:
 	var _p_t: int = _p_start
 	cycle_t += dt
 	game_time += dt
-	# Build 141: Refresh 2D spatial hash grids once at the start of each tick so contacts, beams, AI, and missiles all share them.
+	_sim_tick_idx += 1
+	# Build 141 / Build 423: Refresh flat linked-index spatial grids & ship SoA registry.
 	spatial_grid_friendly.rebuild_from_ships(friendlies)
 	spatial_grid_hostile.rebuild_from_ships(hostiles)
+	sim_store.sync_ship_registry(fleet, Callable(self, "_ship_tons"))
 	if _p_on:
 		var _pt_sg: int = Time.get_ticks_usec()
 		_prof_add_sim("spatial_grid", _pt_sg - _p_t)
@@ -5946,11 +5954,13 @@ func _step(dt: float) -> void:
 		_prof_add_sim("probes_assets", _pt_pa - _p_t)
 		_p_t = _pt_pa
 	contact_update_accum += dt
-	if contact_update_accum >= CONTACT_UPDATE_INTERVAL:
-		var contact_dt := contact_update_accum
+	if contact_update_accum >= CONTACT_UPDATE_INTERVAL * 0.5:
+		var contact_dt: float = CONTACT_UPDATE_INTERVAL
 		contact_update_accum = 0.0
-		_update_contacts(contact_dt)
-		if not bool(initial_bearing_intel.get("cleared", true)):
+		var c_side: String = "friendly" if _contact_side_toggle else "hostile"
+		_contact_side_toggle = not _contact_side_toggle
+		_update_contacts(contact_dt, c_side)
+		if c_side == "friendly" and not bool(initial_bearing_intel.get("cleared", true)):
 			for hs_c in hostiles:
 				if bool((hs_c as Dictionary).get("alive", false)) and bool(_detected_ship(hs_c as Dictionary)):
 					initial_bearing_intel["cleared"] = true
@@ -5963,19 +5973,26 @@ func _step(dt: float) -> void:
 		_prof_add_sim("contacts", _pt_ct - _p_t)
 		_p_t = _pt_ct
 	event_sample_accum += dt
-	if event_sample_accum >= REPLAY_SAMPLE_STEP:
+	var eff_sample_step: float = REPLAY_SAMPLE_STEP * 2.0 if fleet.size() >= 32 else REPLAY_SAMPLE_STEP
+	if event_sample_accum >= eff_sample_step:
 		event_sample_accum = 0.0
 		cycle_event_log.sample(cycle_t, _battle_snapshot())
 	if _p_on:
 		var _pt_rs: int = Time.get_ticks_usec()
 		_prof_add_sim("replay_snapshot", _pt_rs - _p_t)
 		_p_t = _pt_rs
-	# Beams: every living ship fires at the nearest enemy within its beam reach.
+	# Beams: spatial-grid lookup using cached per-ship beam reach.
 	for shooter in fleet:
 		if not bool(shooter["alive"]):
 			continue
-		var beam_target := _nearest_enemy(shooter, false, true)
-		if not beam_target.is_empty() and Vector2(shooter["pos"]).distance_to(Vector2(beam_target["pos"])) <= float(_beam_reach(shooter)) + 0.5:
+		var sh_i: int = int(shooter.get("_soa_i", -1))
+		var b_reach: int = sim_store.ship_beam_reach[sh_i] if sh_i >= 0 else _beam_reach(shooter)
+		if b_reach <= 0 or float(shooter.get("beam_ready_at", 0.0)) > game_time or not StealthType.weapons_on(shooter):
+			continue
+		var opp_grid_b: SpatialGrid = spatial_grid_friendly if _is_hostile(shooter) else spatial_grid_hostile
+		var sh_pos: Vector2 = Vector2(shooter["pos"])
+		var beam_target: Dictionary = opp_grid_b.nearest(sh_pos, float(b_reach) + 0.5)
+		if not beam_target.is_empty() and not _boarders_aboard(beam_target, _side_of(shooter)) and not sensor_contact_ops._los_blocked(sh_pos, Vector2(beam_target["pos"])):
 			_try_fire_beams(shooter, beam_target)
 	if _p_on:
 		var _pt_bm: int = Time.get_ticks_usec()
@@ -5987,46 +6004,47 @@ func _step(dt: float) -> void:
 		var ship_trail_life: float = float(TRAIL_MAX) * TRAIL_STEP
 		for s in fleet:
 			var sd_tr: Dictionary = s as Dictionary
-			var sid_tr: String = str(sd_tr["id"])
+			var si_tr: int = int(sd_tr.get("_soa_i", -1))
 			if bool(sd_tr["alive"]) and not bool(sd_tr.get("withdrawn", false)):
-				if StealthType.is_dark(sd_tr):
-					_add_trail_sample(sid_tr, Vector2.INF, 0.0, "dark")
+				if si_tr >= 0:
+					if StealthType.is_dark(sd_tr):
+						sim_store.push_ship_trail(si_tr, Vector2.INF, 0.0, TacticalSimStoreType.TR_DARK, game_time)
+					else:
+						var world_hl_tr: float = sim_store.ship_world_hl[si_tr]
+						var stern_p: Vector2 = Vector2(sd_tr["pos"]) - Vector2.from_angle(float(sd_tr["facing"])) * world_hl_tr
+						var is_ot_tr: bool = bool(sd_tr.get("overthrust", false))
+						var is_coast_tr: bool = bool(sd_tr.get("coast", false)) or float(sd_tr.get("plan_thrust", 0.0)) <= 0.04
+						var st_b: int = TacticalSimStoreType.TR_OVERTHRUST if is_ot_tr else (TacticalSimStoreType.TR_COAST if is_coast_tr else TacticalSimStoreType.TR_DRIVE)
+						var tons_tr: float = sim_store.ship_tons[si_tr]
+						var w_mult: float = clampf(pow(tons_tr / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_tr else (0.58 if is_coast_tr else 1.0))
+						sim_store.push_ship_trail(si_tr, stern_p, w_mult, st_b, game_time)
 				else:
-					var tons_tr: float = float(_ship_tons(sd_tr))
-					var world_hl_tr: float = clampf(pow(maxf(1.0, tons_tr) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
-					var stern_p: Vector2 = Vector2(sd_tr["pos"]) - Vector2.from_angle(float(sd_tr["facing"])) * world_hl_tr
-					var is_ot_tr: bool = bool(sd_tr.get("overthrust", false))
-					var is_coast_tr: bool = bool(sd_tr.get("coast", false)) or float(sd_tr.get("plan_thrust", 0.0)) <= 0.04
-					var p_st: String = "overthrust" if is_ot_tr else ("coast" if is_coast_tr else "drive")
-					var w_mult: float = clampf(pow(maxf(1.0, tons_tr) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_tr else (0.58 if is_coast_tr else 1.0))
-					_add_trail_sample(sid_tr, stern_p, w_mult, p_st)
-			elif trails.has(sid_tr):
-				var dead_t: Array = trails[sid_tr] as Array
-				if not dead_t.is_empty():
-					var drop_tr: int = 0
-					var dt_sz: int = dead_t.size()
-					while drop_tr < dt_sz:
-						var item_tr: Variant = dead_t[drop_tr]
-						if item_tr is Dictionary and (item_tr as Dictionary).has("t"):
-							if (game_time - float((item_tr as Dictionary)["t"])) >= ship_trail_life:
-								drop_tr += 1
-							else:
-								break
-						else:
-							drop_tr += 1
-					if drop_tr >= dt_sz:
-						trails[sid_tr] = []
-					elif drop_tr > 0:
-						trails[sid_tr] = dead_t.slice(drop_tr)
+					var sid_tr: String = str(sd_tr["id"])
+					if StealthType.is_dark(sd_tr):
+						_add_trail_sample(sid_tr, Vector2.INF, 0.0, "dark")
+					else:
+						var tons_fb: float = float(_ship_tons(sd_tr))
+						var world_hl_fb: float = clampf(pow(maxf(1.0, tons_fb) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
+						var stern_fb: Vector2 = Vector2(sd_tr["pos"]) - Vector2.from_angle(float(sd_tr["facing"])) * world_hl_fb
+						var is_ot_fb: bool = bool(sd_tr.get("overthrust", false))
+						var is_coast_fb: bool = bool(sd_tr.get("coast", false)) or float(sd_tr.get("plan_thrust", 0.0)) <= 0.04
+						var p_st_fb: String = "overthrust" if is_ot_fb else ("coast" if is_coast_fb else "drive")
+						var w_mult_fb: float = clampf(pow(maxf(1.0, tons_fb) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_fb else (0.58 if is_coast_fb else 1.0))
+						_add_trail_sample(sid_tr, stern_fb, w_mult_fb, p_st_fb)
+			elif si_tr >= 0:
+				sim_store.prune_dead_ship_trail(si_tr, game_time, ship_trail_life)
 	_sample_missile_trails(dt)
 	if _p_on:
 		var _pt_tr: int = Time.get_ticks_usec()
 		_prof_add_sim("trails", _pt_tr - _p_t)
 		_p_t = _pt_tr
 	_run_queue()
-	for s in hostiles:
-		enemy_fire_ops._run_ai_fire_plan(s)
-		_ai_steer(s)
+	var ai_bucket: int = _sim_tick_idx & 3
+	for hi in range(hostiles.size()):
+		if (hi & 3) == ai_bucket:
+			var hs_ai: Dictionary = hostiles[hi] as Dictionary
+			enemy_fire_ops._run_ai_fire_plan(hs_ai)
+			_ai_steer(hs_ai)
 	_step_standing_orders()
 	_steer_destinations(ship_index, true, _live_anchors())
 	_steer_formations(ship_index, true, _live_anchors())
@@ -6034,11 +6052,15 @@ func _step(dt: float) -> void:
 		var _pt_qs: int = Time.get_ticks_usec()
 		_prof_add_sim("queue_ai_steer", _pt_qs - _p_t)
 		_p_t = _pt_qs
-	for s in fleet:
-		if s["alive"]:
-			_step_ship(s, dt)
+	var has_occ_s: bool = (terrain_ops != null and not terrain_ops.get_occluders().is_empty())
+	var has_gw_s: bool = (terrain_ops != null and terrain_ops.has_gravity_wells())
+	for si_f in range(fleet.size()):
+		var sf_d: Dictionary = fleet[si_f] as Dictionary
+		if sf_d["alive"]:
+			_step_ship(sf_d, dt, (si_f & 3) == ai_bucket, has_occ_s, has_gw_s)
 	for fid in formations:
-		_step_ship(formations[fid]["anchor"], dt)
+		_step_ship(formations[fid]["anchor"], dt, false, has_occ_s, has_gw_s)
+	sim_store.sync_post_step(fleet)
 	withdraw_ops._check_edges()
 	if scenario_rt != null:
 		scenario_rt.step(dt)
@@ -6048,16 +6070,19 @@ func _step(dt: float) -> void:
 		_p_t = _pt_sh
 	_refresh_tick_defense_caches()
 	cm_decision_accum += dt
-	if cm_decision_accum >= CM_DECISION_INTERVAL:
+	if cm_decision_accum >= CM_DECISION_INTERVAL * 0.5:
 		cm_decision_accum = 0.0
-		for s in hostiles:
-			_ai_respond(s)
-		_auto_cm_respond()
-		for s in hostiles:
-			_ai_wedge(s)
-		for s in friendlies:
-			if str(s.get("auto_wedge", "manual")) != "manual":
-				_auto_wedge_ship(s, str(s["auto_wedge"]))
+		if _cm_side_toggle:
+			for s in hostiles:
+				_ai_respond(s)
+			for s in hostiles:
+				_ai_wedge(s)
+		else:
+			_auto_cm_respond()
+			for s in friendlies:
+				if str(s.get("auto_wedge", "manual")) != "manual":
+					_auto_wedge_ship(s, str(s["auto_wedge"]))
+		_cm_side_toggle = not _cm_side_toggle
 	if _p_on:
 		var _pt_dc: int = Time.get_ticks_usec()
 		_prof_add_sim("def_caches_cm_ai", _pt_dc - _p_t)
@@ -6873,7 +6898,7 @@ func _pivot_rate_rad(s: Dictionary, include_overthrust: bool = true) -> float:
 	return ShipMotionType.pivot_rate_rad(_pivot_rating(s), cls, hboxes, helm_g, tired, ot_turn * grav_turn * helm_oc_turn)
 
 
-func _step_ship(s: Dictionary, dt: float) -> void:
+func _step_ship(s: Dictionary, dt: float, check_ambush: bool = true, has_occ: bool = true, has_gw: bool = true) -> void:
 	# Build 411 (Packet 12): Clear hyper-arrival Translation Shock after 10 s.
 	var shock_until: float = float(s.get("translation_shock_until", -1.0))
 	if shock_until > 0.0 and game_time >= shock_until:
@@ -6885,7 +6910,7 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	var quiet_factor := _drive_factor(s)
 	var eng_g := _grade(s, "ENG")
 	var ot_factor := EngineeringOpsType.overthrust_factor(s, eng_g) if quiet_factor >= 0.99 else 1.0
-	var gw: Dictionary = terrain_ops.gravity_well_at(Vector2(s["pos"])) if terrain_ops != null else {"active": false}
+	var gw: Dictionary = terrain_ops.gravity_well_at(Vector2(s["pos"])) if (has_gw and terrain_ops != null) else {"active": false}
 	var in_grav_well: bool = bool(gw.get("active", false))
 	var turn_rate: float = _pivot_rate_rad(s, true)
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
@@ -6923,7 +6948,7 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 			_log("[color=#80f0ff]GRAVITY ASSIST: %s slingshots around %s (+35%% free Δv & turn, zero impeller spike).[/color]" % [_shown_name(s), str(gw.get("name", "moon"))])
 	s["pos"] += s["vel"] * dt
 	# Build 411 (Packet 12): Hard-cover safety push so zero ships ever clip through solid moons/rocks.
-	if terrain_ops != null and not terrain_ops.get_occluders().is_empty():
+	if has_occ and terrain_ops != null:
 		var cur_p: Vector2 = Vector2(s["pos"])
 		for occ in terrain_ops.get_occluders():
 			var oc: Vector2 = Vector2(occ["pos"])
@@ -6938,9 +6963,10 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 				var vn: float = sv.dot(nrm)
 				if vn < 0.0:
 					s["vel"] = sv - nrm * vn
-	# Build 411 (Packet 12): Terrain Ambush (-2 MQL for 10s when unmasking from behind a solid LOS occluder).
-	if terrain_ops != null and not terrain_ops.get_occluders().is_empty():
-		var foe_a: Dictionary = _nearest_enemy(s)
+	# Build 411 / Build 423: Terrain Ambush (-2 MQL for 10s when unmasking), checked at 5 Hz via spatial grid.
+	if has_occ and check_ambush and terrain_ops != null:
+		var opp_grid_a: SpatialGrid = spatial_grid_friendly if _is_hostile(s) else spatial_grid_hostile
+		var foe_a: Dictionary = opp_grid_a.nearest(Vector2(s["pos"]), 160.0)
 		if not foe_a.is_empty():
 			var occ_now: bool = bool(terrain_ops.is_los_blocked(Vector2(s["pos"]), Vector2(foe_a["pos"]))) or (scenario_rt != null and bool(scenario_rt.is_terrain_los_blocked(Vector2(s["pos"]), Vector2(foe_a["pos"]))))
 			if bool(s.get("was_terrain_occluded", false)) and not occ_now:

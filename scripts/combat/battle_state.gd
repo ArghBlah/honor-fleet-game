@@ -95,6 +95,9 @@ static func reset_host(g: Control) -> void:
 	g.trail_timer = 0.0
 	g.missile_trail_timer = 0.0
 	g.fading_missile_trails.clear()
+	if g.sim_store != null:
+		g.sim_store.reset()
+	g._sim_interp_alpha = 1.0
 	if g.vector_vfx != null:
 		g.vector_vfx.reset()
 
@@ -219,6 +222,10 @@ static func init_fleet_subsystems(g: Control) -> void:
 	g.trails = {}
 	for s in g.fleet:
 		g.trails[str(s["id"])] = []
+	if g.sim_store != null:
+		g.sim_store.reset()
+		g.sim_store.sync_ship_registry(g.fleet, Callable(g, "_ship_tons"))
+		g._sim_interp_alpha = 1.0
 
 
 static func rebuild_spatial_grids(g: Control) -> void:
@@ -787,6 +794,11 @@ static func from_dict(g: Control, data: Dictionary) -> Dictionary:
 		g.pause_reason = "Battle loaded"
 
 	rebuild_spatial_grids(g)
+	if g.sim_store != null:
+		g.sim_store.reset()
+		g.sim_store.sync_ship_registry(g.fleet, Callable(g, "_ship_tons"))
+		g.sim_store.snap_prev_to_current(g.fleet, g.missiles, g.cms, g.pod_ops)
+		g._sim_interp_alpha = 1.0
 	init_terrain_for_battle(g)
 	if g.cycle_event_log != null:
 		g.cycle_event_log.begin(g.turn, g.game_time, g._battle_snapshot(), g.CYCLE_SECONDS)
