@@ -270,7 +270,80 @@
 
 ---
 
-## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
+- **Builds 342–419 — 3D Warships, Narrative Expansion, Officer Morale/Mutiny & 20-Packet AAA Production Plan** *(Completed — Build 419)*
+  - Shipped full real-time 3D `.glb` warship coverage (`52/52` hulls + shared escape pod, trim sheet, BVHTree AO, Space IBL, 3D breakup), `154/154` oil-on-linen portraits, `36/36` widescreen event plates, officer morale/espionage/tactical mutiny & Naval Tribunals, `FactionVoice` localization, data-driven 4X balance JSONs, `TacticalAudioOrchestrator` + `TacticalSimLoop` + `GalaxyCanvasRenderer` extractions, `99` combat SFX WAVs, `44` event-matched neural VHF radio voice WAVs, and `46` mastered soundtrack tracks (`20/20` AAA Production Plan packets complete; detailed logs live in `PROJECT_NOTES.md` and `STATUS.md`).
 
-1. **Major Portrait Roster Expansion (`74 → 150+` Portraits)**
-   - At least double the `320×400` WEBP chiaroscuro portrait roster across all empires (`manticore`, `haven`, `andermani`, `silesia`, `solarian`, `polities`, `civilians`, `pirates`) so fleet COs, admirals, and political actors stay varied throughout long campaigns.
+---
+
+## Active Milestone — 48v48 Performance & Engine Architecture Overhaul (Build 420+)
+
+> **Status:** Approved (Path A selected, Path B escape hatch defined). **Live execution checklist lives in [`STATUS.md`](../STATUS.md).**
+
+### Plain-English Summary
+Godot 4.8 does **not** need to be replaced. A live 48v48 battle chugs on a fanless MacBook Air M3 (8 GB unified RAM) because of **four compounding architectural bottlenecks** hidden by headless tests: thousands of individual 2D contrail draw calls, bypassed GPU missile instancing, heavy 14-surface 3D ship meshes rendered with real-time shadows in a 4× MSAA HDR viewport, and nested `Dictionary` simulation loops running at `40 Hz`. Fixing these inside Godot 4.8 preserves all 419 builds of game features while delivering locked 60 FPS at `1920×1080` with thermal headroom to spare.
+
+### Hard Targets (Non-Negotiable)
+- **Baseline Hardware Floor:** Apple MacBook Air **M3 with 8 GB unified RAM** (fanless, thermal-throttled, Metal backend).
+- **Resolution & Frame Rate:** **1920×1080 locked 60 FPS** (`<= 16.67 ms` total; target **`<= 11.0 ms` avg / `<= 14.5 ms` p99** so 1% lows never stutter, including during pan/zoom and heavy combat).
+- **Peak On-Screen Scale:** **48 vs 48 warships (~100 ships)** plus hundreds of missiles, countermissiles, LACs, pods, PD beams, contrails, explosions, and UI telemetry.
+- **Visual Contract:** Crisp real-time 3D `.glb` warships, lighting, beams, and combat effects up close; automatic simplification to 2D sprites, tactical icons, or formation clusters when zoomed out or in heavy swarms.
+
+### Stage 1: Verified Bottleneck Audit (Build 419)
+- **Why Headless Tests Hid the Wall:** Build 419's headless 48v48 result (`avg_frame_ms = 11.26`, `perf_sim_ms = 13.79` in 10s WeGo; `8.87` / `12.84` in Continuous) ran with `0 ms` GPU/Metal/draw-submission cost—yet `perf_sim_ms = 13.79 ms` is a **single `40 Hz` tick** (`83%` of the entire `16.67 ms` frame budget before drawing a pixel).
+- **CPU Simulation (`~12.8–13.8 ms`/tick):**
+  - `SIM_STEP = 0.025` (`40 Hz`) in `scripts/playtest.gd` / `scripts/combat/tactical_sim_loop.gd` doubles physics cost without render interpolation.
+  - Per-tick Dictionary-to-`Packed*Array` marshaling and thread barriers defeat `ParallelSimKernels` (`scripts/combat/salvo_ops.gd`, `scripts/combat/sensor_contact_ops.gd`, `scripts/combat/parallel_sim_kernels.gd`), while ships/beams/terrain/AI/formations/pods/LACs/snapshots stay single-threaded on nested `Dictionary` lookups.
+  - Duplicate `_nearest_enemy()` + `terrain_ops.is_los_blocked()` calls (`scripts/playtest.gd`), `SpatialGrid` rebuilding `Dictionary<Vector2i, Array>` every tick (`scripts/combat/spatial_grid.gd`), up to `7,680` live trail Dictionaries (`96 × 80`) with repeated `.slice()` copies, and simultaneous 5 Hz/4 Hz spikes (`_auto_cm_respond`, `_queued_leakers`, `_update_contacts`, `_battle_snapshot`).
+- **CPU Render Submission (`~10–25+ ms`/frame est.):**
+  - `_draw_hdr_ship_contrails()` (`scripts/ui/vector_vfx.gd`) loops `96 × 80` segments per frame, allocating `Packed*Array`s and issuing up to **`~15,360` individual `draw_polygon` + `draw_line` calls**.
+  - `OrdnanceSpriteLibrary.draw_missile()` / `draw_pod()` (`scripts/ui/ordnance_sprite_library.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/combat/pod_ops.gd`) bypass `TitanicMultiMeshLayer.add_missile_body()` and emit **`~2,400–4,000` unbatched commands** (`3× draw_set_transform()` per sub-missile breaking 2D batching).
+  - `Ship3DLayer` (`scripts/ui/ship_3d_layer.gd`) updates up to `96+` separate `Node3D` hierarchies, builds/joins 12-field signature strings every frame even during `"exec"`, and makes `~500–900` `set_shader_parameter()` calls/frame.
+  - Stacked `draw_multiline_colors()` trail passes, per-frame `O(N²)` greedy AABB label de-collision (`scripts/ui/map_overlay_config.gd`), and `3× draw_string()` outlines on floating damage text.
+- **GPU & Apple Silicon Metal (`~12–28+ ms`/frame est.):**
+  - All 53 `.glb` models average `3,096` tris (max `6,478` on `podnought.glb`) split across **14 separate material primitives/surfaces per ship**.
+  - `KeyStarLight.shadow_enabled = true` doubles opaque 3D draw calls, plus a 14-surface 3D-noise `material_overlay` damage pass and 4 unshared VFX quads per ship → **`~3,500–4,400` 3D draw calls/frame** in a full-res `RGBA16F` `4× MSAA` `Ship3DSubViewport`.
+  - No pixel-size 3D cutoff inside `TIER_MODELS` (`zoom_meter >= 50` in `scripts/ui/tactical_lod_cluster.gd`), causing severe 2×2 quad overdraw on small hulls.
+  - `project.godot` leaves `allow_hidpi` at default `true` (`2×–4×` extra HDR pixels on Retina/4K).
+  - `ShockwaveBackBuffer` (`BackBufferCopy` in `COPY_MODE_VIEWPORT`) forces mid-frame HDR resolves; `smoke_puff.gdshader` and `explosion_fireball.gdshader` evaluate 3-octave `fbm3` procedural noise with `discard`.
+- **Memory & Thermal Pressure (8 GB Unified RAM, Fanless M3):** macOS uses `~3.5–4.5 GB`, leaving `~3.5–4.5 GB` for the entire game. Current HDR/MSAA/shadow/backdrop/backbuffer targets + duplicated `Node3D`/material pools create excessive unified-memory bandwidth. Fanless M3 throttles clocks `20–30%` under sustained load, requiring `<= 11.0 ms` avg and `<= 1.0–1.1 GB` steady `RAM + VRAM`.
+
+### Stage 2–3: Architecture Decision Record
+- **Selected — Path A (Deep Rearchitecture Inside Godot 4.8):** GPU-driven instanced rendering + 4-stage LOD + Data-Oriented SoA `20 Hz` interpolated simulation. Preserves **100%** of all 419 builds (`~140k` LoC across 168+ files), single-language AI maintainability (`python3 tools/check_build.py`, zero `.dylib` compile/segfault friction), and high confidence (`85–90%`) of locked 60 FPS at `1×–2×` speed (`~8–11 ms` avg).
+- **Rejected — Path C (Full Engine Migration: Unity DOTS / Bevy / C++ Metal):** Rewriting `~140k` LoC of working 4X grand strategy, UI, audio, save/load, and tactical rules (6–18+ months, extreme regression risk) is unnecessary for ~100-ship scale once GPU batching is fixed.
+- **Runner-Up & Hard Pivot Trigger — Path B (Hybrid Godot 4.8 + Native Core):** Keep all 4X/UI/audio/assets in Godot 4.8 and compile the isolated `TacticalSimStore` math kernels into a small native **C++ (`godot-cpp`)** or **Rust (`gdext`)** `.dylib` (`0.2–0.7 ms`/tick, `150v150+` headroom). *Note:* C# requires switching from standard Godot `4.8.stable` to `.NET` + GC/marshaling tuning.
+  - **Pivot to Path B *if and only if*, after Phases 1–3, the live 48v48 M3 Air benchmark measures:**
+    1. `cpu_sim_total_ms` **p95 > `3.5 ms`/frame** at `1×` or `2×` combat speed, **OR**
+    2. `cpu_sim_total_ms` **> `8.0 ms`/frame** at `4×` speed, **OR**
+    3. Peak battle scale target expands to **`100v100+` warships**.
+
+### Stage 4: Target Architecture & Frame Budget (`1920×1080`, M3 Air 8 GB)
+- **Simulation (Data-Oriented SoA + `20 Hz` Interpolated Tick):**
+  - Change `SIM_STEP` `0.025 → 0.05` (`20 Hz`, exact `200` steps per `10.0 s` WeGo cycle) with `prev→cur` `lerp` visual interpolation at 60 FPS across both `10s WeGo` and `Continuous Pause-and-Order`.
+  - Introduce `TacticalSimStore` (`scripts/combat/tactical_sim_store.gd`): cold `Dictionary` metadata kept for UI/saves/4X compatibility; hot kinematics mirrored in contiguous `Packed*Array` columns for ships (`<= 128`), salvos (`<= 512`), CMs (`<= 512`), plus zero-allocation circular `TrailRingBuffer`s (no trail Dictionaries, no `.slice()`).
+  - Replace `SpatialGrid` internals with zero-allocation flat linked-index grid (`SpatialGridFast`); cache per-tick nearest-enemy + LOS occlusion per ship.
+  - Stagger 5 Hz AI, auto-CM, and sensor updates across 4 round-robin ship buckets; convert `_battle_snapshot()` to lightweight SoA array copies (lazy Dictionary serialization for Replay Viewer).
+  - Bind `WorkerThreadPool` kernels directly to `TacticalSimStore` arrays (zero Dictionary marshaling; RNG/damage/logs/audio stay sequential and deterministic on the main thread).
+- **Rendering (GPU-Driven + 4-Stage Seamless LOD + Metal Hygiene):**
+  - **Tier 1A — Hero 3D (`draw_length_px >= 36 px` + in frustum):** 1-surface `.glb`s rendered via `MultiMeshInstance3D` + single unified hull/damage/flash/stealth shader (`INSTANCE_CUSTOM`), shared `MultiMeshInstance3D` wedges/plumes, `_key_light.shadow_enabled = false`, `<= 1920×1080` `Ship3DSubViewport`, default `MSAA_2X`, signature strings skipped during `"exec"`. (`0.00 ms` when 0 ships qualify!)
+  - **Tier 1B — 2D Warship Sprites (`14–36 px`):** Packed sprite atlas via `MultiMeshInstance2D` (`INSTANCE_CUSTOM` tint/damage/flash).
+  - **Tier 2 — Tactical Class Icons (`< 14 px` or `zoom_meter < 50`):** Icon atlas via `MultiMeshInstance2D` (heading + hull arc in shader).
+  - **Tier 3 — Formation Clusters (`zoom_meter < 40`):** Existing `TacticalLodCluster` badges.
+  - **Ordnance & Trails:** Pack `assets/ordnance/*.webp` into one `1024×1024` atlas rendered in **1 `MultiMeshInstance2D`** via bulk `RenderingServer.multimesh_set_buffer()`; replace contrail/missile/CM trail loops with **2 dynamic `ArrayMesh` ribbon layers** built straight from `TrailRingBuffer`s.
+  - **VFX, Labels & HiDPI:** Replace `BackBufferCopy` shockwaves with additive Fresnel rings; replace `fbm3` loops in `smoke_puff.gdshader` / `explosion_fireball.gdshader` with a `256×256` tileable noise texture; cap 48v48 `"exec"` labels (`<= 16` ships, `<= 8` salvos) and run `layout_non_overlapping_labels()` at `10 Hz` with cached string widths; add explicit HiDPI / `1080p` render-scale cap in `GameSettings` / `SettingsOverlay`.
+
+| Subsystem | Today (Est. Live 48v48) | Target Avg | Target p99 | Key Enabler |
+|---|---:|---:|---:|---|
+| **CPU Simulation** | `13.8–20.0 ms` | **`<= 1.8 ms`** (`~3.5 ms` on tick) | `<= 4.0 ms` | `20 Hz` + interp, SoA, flat grid, 4-bucket stagger |
+| **CPU Render Submission** | `12.0–25.0 ms` | **`<= 2.2 ms`** | `<= 3.0 ms` | Ribbon `ArrayMesh`, Ordnance `MultiMesh`, 10 Hz labels |
+| **GPU — 3D Warships** | `8.0–18.0 ms` | **`<= 1.8 ms`** close / **`0.0 ms`** far | `<= 2.5 ms` | 1-surface `.glb`s, `MultiMeshInstance3D`, no shadows, `2× MSAA` |
+| **GPU — 2D + VFX + Bloom + UI** | `6.0–12.0 ms` | **`<= 4.2 ms`** | `<= 5.0 ms` | 1080p HDR cap, noise-LUT shaders, no `BackBufferCopy`, `< 120` DCs |
+| **TOTAL FRAME TIME** | **`40–75+ ms`** | **`<= 10.0–11.0 ms`** | **`<= 14.5 ms`** | **~34% thermal headroom** (fanless M3 Air) |
+| **Memory (`RAM + VRAM`)** | `~1.2–1.8 GB` | **`<= 900 MB`** steady | `< 1.1 GB` peak | Shared materials, trimmed pools, ring buffers |
+
+### Stage 5: Phased Execution Plan & Hard Pass/Fail Gates
+1. **Phase 0 — Live Metal 48v48 Profiling Harness (`tools/perf_harness_48v48.gd`):** Windowed `1920×1080` deterministic stress battle (`CAM_CLOSE` / `CAM_MID` / `CAM_OVERVIEW`, `1×` & `4×`, `10s WeGo` + `Continuous`) + opt-in sub-timers in `playtest.gd` / `tactical_map_draw_ops.gd`. Captures `frame_total_ms`, `cpu_sim_total_ms`, `cpu_draw_total_ms`, `gpu_main_ms`, `gpu_ship3d_ms`, draw calls, primitives, RAM, and VRAM to CSV/JSON. *Pivot rule:* If baseline reveals an unexpected #1 hotspot, re-order Phases 1–3 accordingly.
+2. **Phase 1 — Kill ~18,000 Immediate-Mode 2D Draw Calls:** 2 GPU `ArrayMesh` ribbon layers, packed ordnance atlas `MultiMeshInstance2D` bulk upload, zero-copy additive shockwaves, `256×256` noise-LUT smoke/fireball shaders, and `10 Hz` cached/capped labels. *Gate:* `draw_calls_2d <= 90`, `cpu_draw_total_ms <= 3.5 ms` (`>= 60%` drop), `gpu_main_ms` drops `>= 35%`, `ui_audit --shots review_pack` visual parity. *Stop rule:* If `cpu_draw_total_ms > 4.0 ms`, profile remaining `draw_map()` sub-timers before Phase 2.
+3. **Phase 2 — 3D Warship Pipeline Overhaul & 4-Tier LOD:** Re-export all 53 `.glb` models as **1 mesh / 1 surface**, refactor `ship_3d_layer.gd` to `MultiMeshInstance3D` + unified `INSTANCE_CUSTOM` shader (`shadow_enabled = false`, `<= 1080p` SubViewport, `2× MSAA`, no `"exec"` sig strings), enforce `>= 36 px` 3D LOD / `14–36 px` 2D sprite `MultiMesh` / `< 14 px` icon `MultiMesh` / `< 40` cluster badges, disable 3D viewport when 0 ships qualify, and add HiDPI/1080p render-scale cap. *Gate:* `draw_calls_3d <= 35` close / `0` mid+overview, `gpu_ship3d_ms <= 2.2 ms` close / `0.00 ms` overview, combined GPU `<= 6.0 ms`, close-up visual parity. *Stop rule:* If `gpu_ship3d_ms > 2.5 ms` close, add `0.75×` internal 3D viewport scale or adaptive MSAA off above 16 visible 3D hulls.
+4. **Phase 3 — Data-Oriented SoA Simulation + `20 Hz` Interpolated Tick:** Add `TacticalSimStore` + `TrailRingBuffer`, move `SIM_STEP` `0.025 → 0.05` with 60 FPS interpolation, replace `SpatialGrid` internals with flat linked-index grid, wire `ParallelSimKernels` directly to SoA arrays, stagger 5 Hz AI/CM/sensor ticks across 4 buckets, and convert `_battle_snapshot()` to SoA array copies. *Gate:* `cpu_sim_total_ms <= 2.0 ms` avg (`p95 <= 3.5 ms` at `1×–2×`), total `frame_total_ms <= 11.0 ms` avg / `p99 <= 15.5 ms` across all 3 views in both `10s WeGo` and `Continuous`, 4X carryover & save/load intact, `check_build.py` 4/4 PASS. *Pivot rule:* If gate fails, trigger Conditional Phase 5.
+5. **Phase 4 — Memory Hardening & 3-Minute Fanless M3 Thermal Soak:** Audit 48v48 + `4X → Battle → 4X` memory, verify `0` RID/ObjectDB exit leaks, paused idle budget (`0 ms` backdrop/3D), and CoreAudio stability under dense explosions. *Gate:* Final-minute avg `<= 12.0 ms`, 1% low `>= 58 FPS`, `RAM + VRAM <= 1.1 GB`, clean `10s WeGo`, `Continuous`, and 4X campaign.
+6. **Conditional Phase 5 — Hybrid Native Battle Core (Path B, *Only If Phase 3 Gate Triggers*):** Compile `TacticalSimStore` math kernels into a single small C++ (`godot-cpp`) or Rust (`gdext`) `.dylib` plugin for Godot 4.8. *Gate:* `cpu_sim_total_ms <= 0.6 ms/frame` even at `4×`, unlocking `100v100+` headroom.
