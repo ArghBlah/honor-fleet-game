@@ -206,14 +206,16 @@ func _run_stage(
 	frame_count: int,
 	main_vp_rid: RID,
 	ship3d_vp_rid: RID,
-	ship3d_layer: Variant
+	ship3d_vp: Viewport,
+	ship3d_layer: Variant,
+	cam_pos_val: Vector2 = Vector2.ZERO
 ) -> Dictionary:
 	GameSettingsType.set_tactical_flow_mode(flow_mode, false)
 	var vvfx: Variant = playtest.get("vector_vfx")
 	if vvfx != null:
 		vvfx.call("set_bloom_enabled", bloom_on)
 	playtest.set("cam_follow", false)
-	playtest.set("cam_pos", Vector2.ZERO)
+	playtest.set("cam_pos", cam_pos_val)
 	playtest.set("zoom", zoom_val)
 	playtest.set("_zoom_target", -1.0)
 	playtest.set("sim_speed", speed_val)
@@ -272,7 +274,8 @@ func _run_stage(
 		total_sim_steps += s_steps
 
 		var g_main: float = RenderingServer.viewport_get_measured_render_time_gpu(main_vp_rid)
-		var g_3d: float = RenderingServer.viewport_get_measured_render_time_gpu(ship3d_vp_rid) if ship3d_vp_rid.is_valid() else 0.0
+		var g_3d_active: bool = ship3d_vp_rid.is_valid() and ship3d_vp != null and ship3d_vp.render_target_update_mode != SubViewport.UPDATE_DISABLED
+		var g_3d: float = RenderingServer.viewport_get_measured_render_time_gpu(ship3d_vp_rid) if g_3d_active else 0.0
 		var rs_cpu: float = RenderingServer.viewport_get_measured_render_time_cpu(main_vp_rid)
 		var dcs: float = Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 		var prims: float = Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
@@ -442,12 +445,12 @@ func _run_benchmark() -> void:
 	_csv_rows.append("stage,frame,frame_ms,cpu_sim_ms,sim_steps,cpu_draw_ms,gpu_main_ms,gpu_ship3d_ms,gpu_total_ms,rs_cpu_ms,draw_calls,primitives,ships_3d,salvos,cms,pods,ram_mb,vram_mb")
 
 	var stages: Array = []
-	stages.append(await _run_stage(playtest, "CAM_CLOSE_WEGO_1X", 11.0, 1.0, false, "wego", 150, main_vp_rid, ship3d_vp_rid, ship3d_layer))
-	stages.append(await _run_stage(playtest, "CAM_MID_WEGO_1X", 3.2, 1.0, false, "wego", 150, main_vp_rid, ship3d_vp_rid, ship3d_layer))
-	stages.append(await _run_stage(playtest, "CAM_OVERVIEW_WEGO_1X", 1.15, 1.0, false, "wego", 150, main_vp_rid, ship3d_vp_rid, ship3d_layer))
-	stages.append(await _run_stage(playtest, "CAM_MID_WEGO_4X", 3.2, 4.0, false, "wego", 120, main_vp_rid, ship3d_vp_rid, ship3d_layer))
-	stages.append(await _run_stage(playtest, "CAM_MID_HDR_ON_AB", 3.2, 1.0, true, "wego", 120, main_vp_rid, ship3d_vp_rid, ship3d_layer))
-	stages.append(await _run_stage(playtest, "CAM_MID_CONT_1X", 3.2, 1.0, false, "continuous", 120, main_vp_rid, ship3d_vp_rid, ship3d_layer))
+	stages.append(await _run_stage(playtest, "CAM_CLOSE_WEGO_1X", 11.0, 1.0, false, "wego", 150, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer, Vector2(-52.0, 0.0)))
+	stages.append(await _run_stage(playtest, "CAM_MID_WEGO_1X", 3.2, 1.0, false, "wego", 150, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer))
+	stages.append(await _run_stage(playtest, "CAM_OVERVIEW_WEGO_1X", 1.15, 1.0, false, "wego", 150, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer))
+	stages.append(await _run_stage(playtest, "CAM_MID_WEGO_4X", 3.2, 4.0, false, "wego", 120, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer))
+	stages.append(await _run_stage(playtest, "CAM_MID_HDR_ON_AB", 3.2, 1.0, true, "wego", 120, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer))
+	stages.append(await _run_stage(playtest, "CAM_MID_CONT_1X", 3.2, 1.0, false, "continuous", 120, main_vp_rid, ship3d_vp_rid, ship3d_vp, ship3d_layer))
 
 	# Restore non-persisted defaults cleanly
 	if vvfx != null:

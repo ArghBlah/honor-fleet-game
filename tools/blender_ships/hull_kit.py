@@ -879,12 +879,13 @@ def _fibonacci_hemisphere_dirs(n_rays=24):
     return dirs
 
 
-def apply_naval_trim_uvs_and_bake(ship_obj, uv_scale=3.6, ao_rays=24, ao_max_dist=0.14):
-    """Applies box-projected TEXCOORD_0 and bakes BVHTree crevice AO into COLOR_0 ('Col').
+def apply_naval_trim_uvs_and_bake(ship_obj, uv_scale=3.6, ao_rays=24, ao_max_dist=0.14, is_station=False):
+    """Applies box-projected TEXCOORD_0, packs PBR/emissive material data into COLOR_0 + TEXCOORD_1,
+    and bakes BVHTree crevice AO into COLOR_0.a so every ship exports as 1 mesh / 1 surface.
 
-    - Keeps emissive surfaces (impellers, bridge viewports, windows, nav lights) at AO = 1.0.
-    - Leaves existing materials intact without embedding giant PNGs inside every .glb;
-      Godot binds the single shared 1024x1024 trim sheet in Ship3DLayer.
+    - Opaque armor: COLOR_0 = (linear base_r, g, b, ao), UV2 (Godot) = (metallic, roughness).
+    - Emissive:     COLOR_0 = (linear emit_r, g, b, 1.0), UV2 (Godot) = (-emit_strength, 0.0).
+    - Note: Blender glTF exporter flips V (v_out = 1.0 - v_in), so UVMap2 stores (u, 1.0 - v).
     """
     mesh = ship_obj.data
     if not isinstance(mesh, bpy.types.Mesh) or len(mesh.polygons) == 0:
@@ -913,18 +914,53 @@ def apply_naval_trim_uvs_and_bake(ship_obj, uv_scale=3.6, ao_rays=24, ao_max_dis
                 co = verts[mesh.loops[li].vertex_index].co
                 uv_data[li].uv = (co.y * uv_scale, co.z * uv_scale)
 
+    # 1b. Read Principled BSDF properties from every material slot before collapsing to 1 surface
+    mat_infos = []
+    for mat in mesh.materials:
+        base_rgb = (0.72, 0.75, 0.80)
+        metallic = 0.35
+        roughness = 0.42
+        is_emit = False
+        emit_rgb = (0.0, 0.0, 0.0)
+        emit_strength = 0.0
+        if mat is not None:
+            mname = (mat.name or "").lower()
+            bsdf = None
+            if mat.use_nodes and mat.node_tree is not None:
+                bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            if bsdf is not None:
+                bc = bsdf.inputs["Base Color"].default_value
+                base_rgb = (float(bc[0]), float(bc[1]), float(bc[2]))
+                metallic = float(bsdf.inputs["Metallic"].default_value)
+                roughness = float(bsdf.inputs["Roughness"].default_value)
+                if "Emission Strength" in bsdf.inputs:
+                    emit_strength = float(bsdf.inputs["Emission Strength"].default_value)
+                if "Emission Color" in bsdf.inputs:
+                    ec = bsdf.inputs["Emission Color"].default_value
+                    emit_rgb = (float(ec[0]), float(ec[1]), float(ec[2]))
+                elif "Emission" in bsdf.inputs:
+                    ec = bsdf.inputs["Emission"].default_value
+                    emit_rgb = (float(ec[0]), float(ec[1]), float(ec[2]))
+            if "emit" in mname or emit_strength > 0.01:
+                is_emit = True
+                if max(emit_rgb) < 1e-4:
+                    emit_rgb = base_rgb
+                emit_strength = max(1.0, emit_strength)
+            elif is_station:
+                # Match Build 398 Ship3DLayer._calibrate_station_materials() directly in baked vertex data
+                lin_lum = 0.2126 * base_rgb[0] + 0.7152 * base_rgb[1] + 0.0722 * base_rgb[2]
+                if lin_lum > 0.50:
+                    base_rgb = (base_rgb[0] * 0.68, base_rgb[1] * 0.70, base_rgb[2] * 0.74)
+                    metallic = max(metallic, 0.45)
+                    roughness = max(roughness, 0.44)
+        mat_infos.append((base_rgb, metallic, roughness, is_emit, emit_rgb, emit_strength))
+
     # 2. Build BVHTree for fast deterministic crevice Ambient Occlusion raycasting
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bvh = BVHTree.FromBMesh(bm)
     bm.free()
-
-    # Precompute emissive material flags so lights/windows never get darkened by AO
-    is_emit_mat = []
-    for mat in mesh.materials:
-        mname = (mat.name if mat else "").lower()
-        is_emit_mat.append("emit" in mname)
 
     hemi_dirs = _fibonacci_hemisphere_dirs(ao_rays)
     eps = 0.0028
@@ -956,14 +992,26 @@ def apply_naval_trim_uvs_and_bake(ship_obj, uv_scale=3.6, ao_rays=24, ao_max_dis
     mesh.color_attributes.active_color = col_attr
     mesh.color_attributes.render_color_index = list(mesh.color_attributes).index(col_attr)
 
+    uv2_layer = mesh.uv_layers.get("UVMap2")
+    if uv2_layer is None:
+        uv2_layer = mesh.uv_layers.new(name="UVMap2")
+    uv2_data = uv2_layer.data
     col_data = col_attr.data
+
+    default_info = ((0.72, 0.75, 0.80), 0.35, 0.42, False, (0.0, 0.0, 0.0), 0.0)
     for poly in mesh.polygons:
         mi = poly.material_index
-        emit = is_emit_mat[mi] if 0 <= mi < len(is_emit_mat) else False
-        if emit:
+        base_rgb, metallic, roughness, is_emit, emit_rgb, emit_strength = (
+            mat_infos[mi] if 0 <= mi < len(mat_infos) else default_info
+        )
+        if is_emit:
+            uv2_val = (-max(1.0, emit_strength), 1.0)
+            col_val = (emit_rgb[0], emit_rgb[1], emit_rgb[2], 1.0)
             for li in poly.loop_indices:
-                col_data[li].color = (1.0, 1.0, 1.0, 1.0)
+                col_data[li].color = col_val
+                uv2_data[li].uv = uv2_val
             continue
+        uv2_val = (max(0.0, min(1.0, metallic)), 1.0 - max(0.0, min(1.0, roughness)))
         pn = poly.normal
         nk = (round(pn.x, 1), round(pn.y, 1), round(pn.z, 1))
         for li in poly.loop_indices:
@@ -973,7 +1021,11 @@ def apply_naval_trim_uvs_and_bake(ship_obj, uv_scale=3.6, ao_rays=24, ao_max_dis
             if ao is None:
                 ao = _compute_ao(verts[vi].co, pn)
                 ao_cache[key] = ao
-            col_data[li].color = (ao, ao, ao, 1.0)
+            col_data[li].color = (base_rgb[0], base_rgb[1], base_rgb[2], ao)
+            uv2_data[li].uv = uv2_val
+
+    # Keep UVMap active for default texcoord order; UVMap2 exports as TEXCOORD_1
+    mesh.uv_layers.active = uv_layer
 
 
 # ---------- Normalization, Paint-Ratio Audit & glTF Export ----------
@@ -1042,8 +1094,16 @@ def finalize_and_export_glb(filepath, ship_name="Ship"):
     mech_pct = 100.0 * mech_area / total_all
     tri_count = sum(len(p.vertices) - 2 for p in ship_obj.data.polygons)
 
-    # Apply box-projected trim UVs and bake BVHTree crevice AO into COLOR_0 ("Col")
-    apply_naval_trim_uvs_and_bake(ship_obj)
+    # Apply box-projected trim UVs, bake PBR/emissive data + BVHTree AO, and collapse to 1 surface
+    is_station = ("/stations/" in filepath.replace("\\", "/"))
+    apply_naval_trim_uvs_and_bake(ship_obj, is_station=is_station)
+
+    unified_mat = make_pbr_mat("UnifiedShipHull", "#FFFFFF", metallic=0.35, roughness=0.42)
+    ship_obj.data.materials.clear()
+    ship_obj.data.materials.append(unified_mat)
+    for poly in ship_obj.data.polygons:
+        poly.material_index = 0
+    ship_obj.data.update()
 
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     # Standard glTF 2.0 Y-up export (+X bow, +Y dorsal, -Z port / +Z starboard)

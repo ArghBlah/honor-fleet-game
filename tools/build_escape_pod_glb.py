@@ -259,54 +259,30 @@ def build_escape_pod() -> list[MeshBucket]:
 
 
 def export_glb(buckets: list[MeshBucket], out_path: Path) -> None:
+    # Phase 2 (Build 422): Collapse all 5 materials into 1 unified primitive using
+    # COLOR_0 (linear RGB + AO=1.0), TEXCOORD_0 (0,0), and TEXCOORD_1 (metallic, roughness)
+    # or (-emit_strength, 0.0) for the emissive distress beacon.
+    mat_specs = [
+        ((0.86, 0.89, 0.92), 0.32, 0.42, False, (0.0, 0.0, 0.0), 0.0),  # hull_ceramic
+        ((0.96, 0.36, 0.06), 0.12, 0.44, False, (0.0, 0.0, 0.0), 0.0),  # rescue_orange
+        ((0.20, 0.24, 0.29), 0.82, 0.34, False, (0.0, 0.0, 0.0), 0.0),  # dark_titanium
+        ((0.08, 0.24, 0.34), 0.90, 0.12, False, (0.0, 0.0, 0.0), 0.0),  # canopy_glass
+        ((1.00, 0.80, 0.32), 0.10, 0.25, True,  (1.0, 0.68, 0.20), 2.4),  # beacon_amber
+    ]
     materials = [
         {
-            "name": "hull_ceramic",
+            "name": "UnifiedEscapePod",
             "pbrMetallicRoughness": {
-                "baseColorFactor": [0.86, 0.89, 0.92, 1.0],
-                "metallicFactor": 0.32,
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "metallicFactor": 0.35,
                 "roughnessFactor": 0.42,
             },
-        },
-        {
-            "name": "rescue_orange",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.96, 0.36, 0.06, 1.0],
-                "metallicFactor": 0.12,
-                "roughnessFactor": 0.44,
-            },
-        },
-        {
-            "name": "dark_titanium",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.20, 0.24, 0.29, 1.0],
-                "metallicFactor": 0.82,
-                "roughnessFactor": 0.34,
-            },
-        },
-        {
-            "name": "canopy_glass",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.08, 0.24, 0.34, 1.0],
-                "metallicFactor": 0.90,
-                "roughnessFactor": 0.12,
-            },
-        },
-        {
-            "name": "beacon_amber",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [1.0, 0.80, 0.32, 1.0],
-                "metallicFactor": 0.10,
-                "roughnessFactor": 0.25,
-            },
-            "emissiveFactor": [1.0, 0.68, 0.20],
         },
     ]
 
     bin_buf = bytearray()
     buffer_views: list[dict] = []
     accessors: list[dict] = []
-    primitives: list[dict] = []
 
     def append_bytes(data: bytes, target: int) -> int:
         while len(bin_buf) % 4 != 0:
@@ -322,17 +298,29 @@ def export_glb(buckets: list[MeshBucket], out_path: Path) -> None:
         })
         return bv_idx
 
+    pos_bytes = bytearray()
+    norm_bytes = bytearray()
+    uv0_bytes = bytearray()
+    uv1_bytes = bytearray()
+    col_bytes = bytearray()
+    idx_bytes = bytearray()
+    min_v = [float("inf")] * 3
+    max_v = [float("-inf")] * 3
+    v_count = 0
     total_tris = 0
+
     for b in buckets:
         if not b.indices:
             continue
-        total_tris += len(b.indices) // 3
-        pos_bytes = bytearray()
-        norm_bytes = bytearray()
-        min_v = [float("inf")] * 3
-        max_v = [float("-inf")] * 3
+        base_rgb, metallic, roughness, is_emit, emit_rgb, emit_str = mat_specs[b.mat_idx]
+        rgba = (emit_rgb[0], emit_rgb[1], emit_rgb[2], 1.0) if is_emit else (base_rgb[0], base_rgb[1], base_rgb[2], 1.0)
+        uv1 = (-emit_str, 0.0) if is_emit else (metallic, roughness)
+        v_base = v_count
         for p in b.positions:
             pos_bytes.extend(struct.pack("<3f", p[0], p[1], p[2]))
+            uv0_bytes.extend(struct.pack("<2f", 0.0, 0.0))
+            uv1_bytes.extend(struct.pack("<2f", uv1[0], uv1[1]))
+            col_bytes.extend(struct.pack("<4f", rgba[0], rgba[1], rgba[2], rgba[3]))
             for k in range(3):
                 if p[k] < min_v[k]:
                     min_v[k] = p[k]
@@ -340,46 +328,74 @@ def export_glb(buckets: list[MeshBucket], out_path: Path) -> None:
                     max_v[k] = p[k]
         for n in b.normals:
             norm_bytes.extend(struct.pack("<3f", n[0], n[1], n[2]))
-        idx_bytes = bytearray()
         for idx in b.indices:
-            idx_bytes.extend(struct.pack("<H", idx))
+            idx_bytes.extend(struct.pack("<H", v_base + idx))
+        v_count += len(b.positions)
+        total_tris += len(b.indices) // 3
 
-        pos_bv = append_bytes(bytes(pos_bytes), 34962)
-        norm_bv = append_bytes(bytes(norm_bytes), 34962)
-        idx_bv = append_bytes(bytes(idx_bytes), 34963)
+    pos_bv = append_bytes(bytes(pos_bytes), 34962)
+    norm_bv = append_bytes(bytes(norm_bytes), 34962)
+    uv0_bv = append_bytes(bytes(uv0_bytes), 34962)
+    uv1_bv = append_bytes(bytes(uv1_bytes), 34962)
+    col_bv = append_bytes(bytes(col_bytes), 34962)
+    idx_bv = append_bytes(bytes(idx_bytes), 34963)
 
-        pos_acc = len(accessors)
-        accessors.append({
-            "bufferView": pos_bv,
-            "componentType": 5126,
-            "count": len(b.positions),
-            "type": "VEC3",
-            "min": [round(v, 6) for v in min_v],
-            "max": [round(v, 6) for v in max_v],
-        })
-        norm_acc = len(accessors)
-        accessors.append({
-            "bufferView": norm_bv,
-            "componentType": 5126,
-            "count": len(b.normals),
-            "type": "VEC3",
-        })
-        idx_acc = len(accessors)
-        accessors.append({
-            "bufferView": idx_bv,
-            "componentType": 5123,
-            "count": len(b.indices),
-            "type": "SCALAR",
-        })
+    pos_acc = len(accessors)
+    accessors.append({
+        "bufferView": pos_bv,
+        "componentType": 5126,
+        "count": v_count,
+        "type": "VEC3",
+        "min": [round(v, 6) for v in min_v],
+        "max": [round(v, 6) for v in max_v],
+    })
+    norm_acc = len(accessors)
+    accessors.append({
+        "bufferView": norm_bv,
+        "componentType": 5126,
+        "count": v_count,
+        "type": "VEC3",
+    })
+    uv0_acc = len(accessors)
+    accessors.append({
+        "bufferView": uv0_bv,
+        "componentType": 5126,
+        "count": v_count,
+        "type": "VEC2",
+    })
+    uv1_acc = len(accessors)
+    accessors.append({
+        "bufferView": uv1_bv,
+        "componentType": 5126,
+        "count": v_count,
+        "type": "VEC2",
+    })
+    col_acc = len(accessors)
+    accessors.append({
+        "bufferView": col_bv,
+        "componentType": 5126,
+        "count": v_count,
+        "type": "VEC4",
+    })
+    idx_acc = len(accessors)
+    accessors.append({
+        "bufferView": idx_bv,
+        "componentType": 5123,
+        "count": total_tris * 3,
+        "type": "SCALAR",
+    })
 
-        primitives.append({
-            "attributes": {
-                "POSITION": pos_acc,
-                "NORMAL": norm_acc,
-            },
-            "indices": idx_acc,
-            "material": b.mat_idx,
-        })
+    primitives = [{
+        "attributes": {
+            "POSITION": pos_acc,
+            "NORMAL": norm_acc,
+            "TEXCOORD_0": uv0_acc,
+            "TEXCOORD_1": uv1_acc,
+            "COLOR_0": col_acc,
+        },
+        "indices": idx_acc,
+        "material": 0,
+    }]
 
     while len(bin_buf) % 4 != 0:
         bin_buf.append(0)
@@ -407,7 +423,7 @@ def export_glb(buckets: list[MeshBucket], out_path: Path) -> None:
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(header + json_chunk + bin_chunk)
-    print(f"Wrote {out_path} ({total_len:,} bytes, {total_tris} triangles, {len(primitives)} materials)")
+    print(f"Wrote {out_path} ({total_len:,} bytes, {total_tris} triangles, {len(primitives)} primitive)")
 
 
 if __name__ == "__main__":

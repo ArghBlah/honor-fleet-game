@@ -2035,8 +2035,8 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		pd_e["neon_total_us"] = int(pd_e.get("neon_total_us", 0)) + (_prof_t_end - _prof_t_start)
 
 
-# Build 399 / Build 421 (Phase 1): Single batched indexed-triangle ribbon for all stern engine contrails.
-# Zero per-ship temp arrays, zero draw_polygon()/draw_line() spam, zero triangulation failures!
+# Build 399 / Build 421 / Build 422 (Phase 2): Single pre-sized indexed-triangle ribbon for all stern contrails.
+# Zero dynamic appends, zero per-ship temp arrays, zero triangulation failures, zoom-aware stride!
 func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, hdr_boost: float) -> void:
 	if g == null or px < 1.5:
 		return
@@ -2049,10 +2049,16 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 	var inv_vis_life: float = 1.0 / vis_life
 	var core_hdr: float = minf(2.0, hdr_boost * 1.12)
 	var base_w_scale: float = clampf(px * 0.22, 1.4, 5.2)
-	_ct_pts.clear()
-	_ct_cols.clear()
-	_ct_idx.clear()
-	var v_base: int = 0
+	var ct_stride: int = 1 if px >= 6.0 else (2 if px >= 2.8 else 3)
+	var min_len_sq: float = 0.25 if px >= 6.0 else 2.25
+	var draw_core_hair: bool = (px >= 4.5)
+	var v_cap: int = maxi(1024, _ct_pts.size())
+	if _ct_pts.size() < v_cap:
+		_ct_pts.resize(v_cap)
+		_ct_cols.resize(v_cap)
+		_ct_idx.resize((v_cap >> 2) * 6)
+	var v_cnt: int = 0
+	var i_cnt: int = 0
 	for s_raw in (g.fleet as Array):
 		var s: Dictionary = s_raw as Dictionary
 		if bool(g._is_hostile(s)) and not bool(g._detected_ship(s)):
@@ -2075,23 +2081,23 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 		var inv_tot: float = 1.0 / float(maxi(1, total - 1))
 		var prev_w_pt := Vector2.INF
 		var prev_w_m: float = 1.0
-		var prev_t_s: float = -1.0
 		var prev_dark: bool = true
 		var prev_s := Vector2.ZERO
 		var prev_f: float = 0.0
-		var tons_s: float = 0.0
 		var live_stern := Vector2.ZERO
 		var live_wm: float = 1.0
 		var live_pst: String = "drive"
 		if add_live:
-			tons_s = float(g._ship_tons(s))
+			var tons_s: float = float(g._ship_tons(s))
 			var world_hl: float = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.28) * 0.42, 0.28, 1.35)
 			live_stern = Vector2(s["pos"]) - Vector2.from_angle(float(s["facing"])) * world_hl
 			var is_ot_s: bool = bool(s.get("overthrust", false))
 			var is_c_s: bool = bool(s.get("coast", false)) or float(s.get("plan_thrust", 0.0)) <= 0.04
 			live_pst = "overthrust" if is_ot_s else ("coast" if is_c_s else "drive")
 			live_wm = clampf(pow(maxf(1.0, tons_s) / 100000.0, 0.22), 0.72, 1.85) * (1.45 if is_ot_s else (0.58 if is_c_s else 1.0))
-		for i in range(total):
+		var i: int = 0
+		var first_iter: bool = true
+		while i < total:
 			var wp := Vector2.INF
 			var wm: float = 1.0
 			var ps: String = "drive"
@@ -2118,66 +2124,77 @@ func _draw_hdr_ship_contrails(canvas: CanvasItem, mid_world: Vector2, mid_screen
 			var t_frac: float = float(i) * inv_tot
 			var age_f: float = clampf(1.0 - (now_t - pt_t) * inv_vis_life, 0.0, 1.0) if pt_t >= 0.0 else (t_frac if is_alive_s else 0.0)
 			var cur_f: float = minf(t_frac, age_f)
-			if i > 0 and not prev_dark and not cur_dark and (prev_f > 0.005 or cur_f > 0.005):
+			if not first_iter and not prev_dark and not cur_dark and (prev_f > 0.005 or cur_f > 0.005):
 				if prev_w_pt.distance_squared_to(wp) <= 1600.0 and (view.has_point(prev_s) or view.has_point(cur_s)):
 					var dx: float = cur_s.x - prev_s.x
 					var dy: float = cur_s.y - prev_s.y
 					var len_sq: float = dx * dx + dy * dy
-					if len_sq >= 0.25:
+					if len_sq >= min_len_sq:
 						var f0_sq: float = prev_f * prev_f
 						var f1_sq: float = cur_f * cur_f
 						var w0: float = base_w_scale * prev_w_m * (f0_sq * sqrt(prev_f))
 						var w1: float = base_w_scale * wm * (f1_sq * sqrt(cur_f))
 						if w0 >= 0.08 or w1 >= 0.08:
+							if v_cnt + 8 > v_cap:
+								v_cap *= 2
+								_ct_pts.resize(v_cap)
+								_ct_cols.resize(v_cap)
+								_ct_idx.resize((v_cap >> 2) * 6)
 							var inv_l: float = 1.0 / sqrt(len_sq)
 							var nx: float = -dy * inv_l
 							var ny: float = dx * inv_l
 							var glow_rgb: Color = ot_rgb if ps == "overthrust" else (coast_rgb if ps == "coast" else ship_c)
 							var a_mult: float = 0.54 if ps == "overthrust" else (0.16 if ps == "coast" else 0.34)
-							var a0: float = a_mult * (f0_sq * prev_f)
-							var a1: float = a_mult * (f1_sq * cur_f)
-							var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a0)
-							var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a1)
-							_ct_pts.append(Vector2(prev_s.x + nx * w0, prev_s.y + ny * w0))
-							_ct_pts.append(Vector2(cur_s.x + nx * w1, cur_s.y + ny * w1))
-							_ct_pts.append(Vector2(cur_s.x - nx * w1, cur_s.y - ny * w1))
-							_ct_pts.append(Vector2(prev_s.x - nx * w0, prev_s.y - ny * w0))
-							_ct_cols.append(c0)
-							_ct_cols.append(c1)
-							_ct_cols.append(c1)
-							_ct_cols.append(c0)
-							_ct_idx.append(v_base)
-							_ct_idx.append(v_base + 1)
-							_ct_idx.append(v_base + 2)
-							_ct_idx.append(v_base)
-							_ct_idx.append(v_base + 2)
-							_ct_idx.append(v_base + 3)
-							v_base += 4
-							if cur_f > 0.05 and w1 >= 0.35:
+							var c0 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * (f0_sq * prev_f))
+							var c1 := Color(glow_rgb.r * hdr_boost, glow_rgb.g * hdr_boost, glow_rgb.b * hdr_boost, a_mult * (f1_sq * cur_f))
+							_ct_pts[v_cnt] = Vector2(prev_s.x + nx * w0, prev_s.y + ny * w0)
+							_ct_pts[v_cnt + 1] = Vector2(cur_s.x + nx * w1, cur_s.y + ny * w1)
+							_ct_pts[v_cnt + 2] = Vector2(cur_s.x - nx * w1, cur_s.y - ny * w1)
+							_ct_pts[v_cnt + 3] = Vector2(prev_s.x - nx * w0, prev_s.y - ny * w0)
+							_ct_cols[v_cnt] = c0
+							_ct_cols[v_cnt + 1] = c1
+							_ct_cols[v_cnt + 2] = c1
+							_ct_cols[v_cnt + 3] = c0
+							_ct_idx[i_cnt] = v_cnt
+							_ct_idx[i_cnt + 1] = v_cnt + 1
+							_ct_idx[i_cnt + 2] = v_cnt + 2
+							_ct_idx[i_cnt + 3] = v_cnt
+							_ct_idx[i_cnt + 4] = v_cnt + 2
+							_ct_idx[i_cnt + 5] = v_cnt + 3
+							v_cnt += 4
+							i_cnt += 6
+							if draw_core_hair and cur_f > 0.05 and w1 >= 1.2:
 								var cw: float = clampf(w1 * 0.12, 0.25, 1.1)
 								var core_a: float = (0.78 if ps == "overthrust" else (0.22 if ps == "coast" else 0.52)) * (f1_sq * cur_f)
 								var core_c := Color(minf(3.0, glow_rgb.r * core_hdr + 0.35), minf(3.0, glow_rgb.g * core_hdr + 0.35), minf(3.0, glow_rgb.b * core_hdr + 0.35), core_a)
 								var core_c0 := Color(core_c.r, core_c.g, core_c.b, core_a * (prev_f / maxf(0.01, cur_f)))
-								_ct_pts.append(Vector2(prev_s.x + nx * cw, prev_s.y + ny * cw))
-								_ct_pts.append(Vector2(cur_s.x + nx * cw, cur_s.y + ny * cw))
-								_ct_pts.append(Vector2(cur_s.x - nx * cw, cur_s.y - ny * cw))
-								_ct_pts.append(Vector2(prev_s.x - nx * cw, prev_s.y - ny * cw))
-								_ct_cols.append(core_c0)
-								_ct_cols.append(core_c)
-								_ct_cols.append(core_c)
-								_ct_cols.append(core_c0)
-								_ct_idx.append(v_base)
-								_ct_idx.append(v_base + 1)
-								_ct_idx.append(v_base + 2)
-								_ct_idx.append(v_base)
-								_ct_idx.append(v_base + 2)
-								_ct_idx.append(v_base + 3)
-								v_base += 4
+								_ct_pts[v_cnt] = Vector2(prev_s.x + nx * cw, prev_s.y + ny * cw)
+								_ct_pts[v_cnt + 1] = Vector2(cur_s.x + nx * cw, cur_s.y + ny * cw)
+								_ct_pts[v_cnt + 2] = Vector2(cur_s.x - nx * cw, cur_s.y - ny * cw)
+								_ct_pts[v_cnt + 3] = Vector2(prev_s.x - nx * cw, prev_s.y - ny * cw)
+								_ct_cols[v_cnt] = core_c0
+								_ct_cols[v_cnt + 1] = core_c
+								_ct_cols[v_cnt + 2] = core_c
+								_ct_cols[v_cnt + 3] = core_c0
+								_ct_idx[i_cnt] = v_cnt
+								_ct_idx[i_cnt + 1] = v_cnt + 1
+								_ct_idx[i_cnt + 2] = v_cnt + 2
+								_ct_idx[i_cnt + 3] = v_cnt
+								_ct_idx[i_cnt + 4] = v_cnt + 2
+								_ct_idx[i_cnt + 5] = v_cnt + 3
+								v_cnt += 4
+								i_cnt += 6
+			first_iter = false
 			prev_w_pt = wp
 			prev_w_m = wm
-			prev_t_s = pt_t
 			prev_dark = cur_dark
 			prev_s = cur_s
 			prev_f = cur_f
-	if not _ct_idx.is_empty():
+			if i == total - 1:
+				break
+			i = mini(total - 1, i + ct_stride)
+	if i_cnt > 0:
+		_ct_pts.resize(v_cnt)
+		_ct_cols.resize(v_cnt)
+		_ct_idx.resize(i_cnt)
 		RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), _ct_idx, _ct_pts, _ct_cols)

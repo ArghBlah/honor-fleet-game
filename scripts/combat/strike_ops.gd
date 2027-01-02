@@ -14,6 +14,8 @@ var enemy_pending_demand: Dictionary = {}
 var last_enemy_demand_t: float = -1000.0
 var enemy_demand_dialog: ConfirmationDialog = null
 var _enemy_demand_prev_state: String = ""
+var _morale_loss_frame: int = -1
+var _morale_loss_frac: float = 0.0
 
 
 func _init(host: Control) -> void:
@@ -512,18 +514,21 @@ func _on_enemy_demand_custom(action: StringName) -> void:
 	g.queue_redraw()
 
 
-# Build 413 (Packet 14): Enemy morale / resolve indicator once classed (id_stage >= ID_CLASSED).
+# Build 413 (Packet 14) / Build 422: Enemy morale / resolve indicator (loss fraction cached per frame).
 func enemy_morale_state(s: Dictionary) -> Dictionary:
-	var start_n: int = maxi(1, (g.hostiles as Array).size())
-	var able: int = 0
-	for e_raw in g.hostiles:
-		var e: Dictionary = e_raw as Dictionary
-		if bool(e.get("alive", false)) and str(g._disabled_reason(e)) == "":
-			able += 1
-	var loss_frac: float = clampf(float(start_n - able) / float(start_n), 0.0, 1.0)
+	var cur_f: int = Engine.get_process_frames()
+	if cur_f != _morale_loss_frame:
+		_morale_loss_frame = cur_f
+		var start_n: int = maxi(1, (g.hostiles as Array).size())
+		var able: int = 0
+		for e_raw in g.hostiles:
+			var e: Dictionary = e_raw as Dictionary
+			if bool(e.get("alive", false)) and str(g._disabled_reason(e)) == "":
+				able += 1
+		_morale_loss_frac = clampf(float(start_n - able) / float(start_n), 0.0, 1.0)
 	var imp_frac: float = float(g._remaining_impeller_fraction(s))
 	var drive_shock: float = 35.0 if imp_frac <= 0.05 else (18.0 if imp_frac < 0.50 else 0.0)
-	var shock: float = clampf(float(g.hostile_morale_shock) + loss_frac * 38.0 + drive_shock, 0.0, 100.0)
+	var shock: float = clampf(float(g.hostile_morale_shock) + _morale_loss_frac * 38.0 + drive_shock, 0.0, 100.0)
 	if shock >= 68.0:
 		return {"label": "BROKEN", "shock": shock, "color": Color(1.0, 0.38, 0.38)}
 	if shock >= 44.0:

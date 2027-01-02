@@ -22,6 +22,7 @@ const INITIAL_SMOKE_CAP := 512
 const INITIAL_FIREBALL_CAP := 192
 const INITIAL_SIDEWALL_CAP := 128
 const INITIAL_SHOCKWAVE_CAP := 16
+const INITIAL_ICON_CAP := 128
 
 const STRIDE_12 := 12  # TRANSFORM_2D (8) + Color (4)
 const STRIDE_16 := 16  # TRANSFORM_2D (8) + Color (4) + CustomData (4)
@@ -33,6 +34,7 @@ const SIDEWALL_RIPPLE_SHADER = preload("res://shaders/sidewall_ripple.gdshader")
 const MISSILE_BODY_SHADER = preload("res://shaders/missile_body.gdshader")
 const ORDNANCE_ATLAS_SHADER = preload("res://shaders/ordnance_atlas.gdshader")
 const SHOCKWAVE_RING_SHADER = preload("res://shaders/shockwave_ring.gdshader")
+const TACTICAL_ICON_SHADER = preload("res://shaders/tactical_icon.gdshader")
 const OrdnanceSpriteLibraryType = preload("res://scripts/ui/ordnance_sprite_library.gd")
 
 var smoke_mm_node: MultiMeshInstance2D = null
@@ -44,6 +46,7 @@ var missile_mm_node: MultiMeshInstance2D = null
 var sidewall_mm_node: MultiMeshInstance2D = null
 var fireball_mm_node: MultiMeshInstance2D = null
 var shockwave_mm_node: MultiMeshInstance2D = null
+var icon_mm_node: MultiMeshInstance2D = null
 
 var _smoke_mm: MultiMesh = null
 var _impeller_mm: MultiMesh = null
@@ -54,6 +57,7 @@ var _missile_mm: MultiMesh = null
 var _sidewall_mm: MultiMesh = null
 var _fireball_mm: MultiMesh = null
 var _shockwave_mm: MultiMesh = null
+var _icon_mm: MultiMesh = null
 
 var _smoke_buf := PackedFloat32Array()
 var _impeller_buf := PackedFloat32Array()
@@ -64,6 +68,7 @@ var _missile_buf := PackedFloat32Array()
 var _sidewall_buf := PackedFloat32Array()
 var _fireball_buf := PackedFloat32Array()
 var _shockwave_buf := PackedFloat32Array()
+var _icon_buf := PackedFloat32Array()
 
 var _glow_mat: ShaderMaterial = null
 var _smoke_mat: ShaderMaterial = null
@@ -73,6 +78,7 @@ var _missile_mat: ShaderMaterial = null
 var _sidewall_mat: ShaderMaterial = null
 var _fireball_mat: ShaderMaterial = null
 var _shockwave_mat: ShaderMaterial = null
+var _icon_mat: ShaderMaterial = null
 var _noise_tex: ImageTexture = null
 
 var _smoke_count: int = 0
@@ -84,6 +90,7 @@ var _missile_count: int = 0
 var _sidewall_count: int = 0
 var _fireball_count: int = 0
 var _shockwave_count: int = 0
+var _icon_count: int = 0
 
 
 func _init() -> void:
@@ -102,6 +109,7 @@ func _exit_tree() -> void:
 	_sidewall_mat = null
 	_fireball_mat = null
 	_shockwave_mat = null
+	_icon_mat = null
 
 
 static func _periodic_hash(ix: int, iy: int, period: int, seed_off: int) -> float:
@@ -209,6 +217,9 @@ void fragment() {
 	_shockwave_mat = ShaderMaterial.new()
 	_shockwave_mat.shader = SHOCKWAVE_RING_SHADER
 
+	_icon_mat = ShaderMaterial.new()
+	_icon_mat.shader = TACTICAL_ICON_SHADER
+
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2.0, 2.0)
 
@@ -293,62 +304,14 @@ void fragment() {
 	shockwave_mm_node.z_index = 0
 	add_child(shockwave_mm_node)
 
-
-func _ensure_buf_cap(mm: MultiMesh, buf: PackedFloat32Array, needed_idx: int, stride: int) -> void:
-	if needed_idx < mm.instance_count:
-		return
-	var new_cap: int = maxi(mm.instance_count * 2, needed_idx + 64)
-	mm.instance_count = new_cap
-	buf.resize(new_cap * stride)
-
-
-func _write_mm12(
-	buf: PackedFloat32Array,
-	idx: int,
-	xx: float, yx: float, xy: float, yy: float,
-	ox: float, oy: float,
-	col: Color
-) -> void:
-	var b: int = idx * STRIDE_12
-	buf[b] = xx
-	buf[b + 1] = yx
-	buf[b + 2] = 0.0
-	buf[b + 3] = ox
-	buf[b + 4] = xy
-	buf[b + 5] = yy
-	buf[b + 6] = 0.0
-	buf[b + 7] = oy
-	buf[b + 8] = col.r
-	buf[b + 9] = col.g
-	buf[b + 10] = col.b
-	buf[b + 11] = col.a
-
-
-func _write_mm16(
-	buf: PackedFloat32Array,
-	idx: int,
-	xx: float, yx: float, xy: float, yy: float,
-	ox: float, oy: float,
-	col: Color,
-	cx: float, cy: float, cz: float, cw: float
-) -> void:
-	var b: int = idx * STRIDE_16
-	buf[b] = xx
-	buf[b + 1] = yx
-	buf[b + 2] = 0.0
-	buf[b + 3] = ox
-	buf[b + 4] = xy
-	buf[b + 5] = yy
-	buf[b + 6] = 0.0
-	buf[b + 7] = oy
-	buf[b + 8] = col.r
-	buf[b + 9] = col.g
-	buf[b + 10] = col.b
-	buf[b + 11] = col.a
-	buf[b + 12] = cx
-	buf[b + 13] = cy
-	buf[b + 14] = cz
-	buf[b + 15] = cw
+	_icon_mm = _make_mm(quad, INITIAL_ICON_CAP, true)
+	_icon_buf.resize(INITIAL_ICON_CAP * STRIDE_16)
+	icon_mm_node = MultiMeshInstance2D.new()
+	icon_mm_node.name = "TitanicTacticalIconMM"
+	icon_mm_node.multimesh = _icon_mm
+	icon_mm_node.material = _icon_mat
+	icon_mm_node.z_index = 0
+	add_child(icon_mm_node)
 
 
 func has_ordnance_atlas() -> bool:
@@ -365,6 +328,7 @@ func begin_frame() -> void:
 	_sidewall_count = 0
 	_fireball_count = 0
 	_shockwave_count = 0
+	_icon_count = 0
 
 
 func add_ordnance(
@@ -380,24 +344,33 @@ func add_ordnance(
 ) -> void:
 	if _ordnance_mm == null or length_px <= 1.0:
 		return
-	_ensure_buf_cap(_ordnance_mm, _ordnance_buf, _ordnance_count, STRIDE_16)
-	# Expand quad aft when powered so the thruster plume fits in [0..0.38] without shrinking the sprite
+	if _ordnance_count >= _ordnance_mm.instance_count:
+		var nc: int = maxi(_ordnance_mm.instance_count * 2, _ordnance_count + 64)
+		_ordnance_mm.instance_count = nc
+		_ordnance_buf.resize(nc * STRIDE_16)
 	var is_pod: bool = (kind_idx == OrdnanceSpriteLibraryType.KIND_POD)
 	var quad_half_w: float = (length_px * 0.56) if is_pod else (length_px * 0.80)
 	var quad_half_h: float = maxf(2.5, (width_px * 0.62) if is_pod else (width_px * 0.72))
 	var c: float = cos(dir_angle)
 	var s: float = sin(dir_angle)
 	var shift_back: float = 0.0 if is_pod else (length_px * 0.28)
-	var ox: float = screen_pos.x - c * shift_back
-	var oy: float = screen_pos.y - s * shift_back
-	_write_mm16(
-		_ordnance_buf, _ordnance_count,
-		c * quad_half_w, -s * quad_half_h,
-		s * quad_half_w, c * quad_half_h,
-		ox, oy,
-		tint_col,
-		float(kind_idx), 1.0 if powered else 0.0, anim_phase, maxf(0.5, hdr_boost)
-	)
+	var b: int = _ordnance_count * STRIDE_16
+	_ordnance_buf[b] = c * quad_half_w
+	_ordnance_buf[b + 1] = -s * quad_half_h
+	_ordnance_buf[b + 2] = 0.0
+	_ordnance_buf[b + 3] = screen_pos.x - c * shift_back
+	_ordnance_buf[b + 4] = s * quad_half_w
+	_ordnance_buf[b + 5] = c * quad_half_h
+	_ordnance_buf[b + 6] = 0.0
+	_ordnance_buf[b + 7] = screen_pos.y - s * shift_back
+	_ordnance_buf[b + 8] = tint_col.r
+	_ordnance_buf[b + 9] = tint_col.g
+	_ordnance_buf[b + 10] = tint_col.b
+	_ordnance_buf[b + 11] = tint_col.a
+	_ordnance_buf[b + 12] = float(kind_idx)
+	_ordnance_buf[b + 13] = 1.0 if powered else 0.0
+	_ordnance_buf[b + 14] = anim_phase
+	_ordnance_buf[b + 15] = maxf(0.5, hdr_boost)
 	_ordnance_count += 1
 
 
@@ -411,15 +384,28 @@ func add_shockwave_ring(
 ) -> void:
 	if _shockwave_mm == null or radius_px <= 4.0:
 		return
-	_ensure_buf_cap(_shockwave_mm, _shockwave_buf, _shockwave_count, STRIDE_16)
+	if _shockwave_count >= _shockwave_mm.instance_count:
+		var nc: int = maxi(_shockwave_mm.instance_count * 2, _shockwave_count + 16)
+		_shockwave_mm.instance_count = nc
+		_shockwave_buf.resize(nc * STRIDE_16)
 	var r: float = maxf(4.0, radius_px)
-	_write_mm16(
-		_shockwave_buf, _shockwave_count,
-		r, 0.0, 0.0, r,
-		screen_pos.x, screen_pos.y,
-		col,
-		clampf(thickness_norm, 0.05, 0.48), clampf(strength, 0.0, 1.5), maxf(0.5, hdr_boost), 0.0
-	)
+	var b: int = _shockwave_count * STRIDE_16
+	_shockwave_buf[b] = r
+	_shockwave_buf[b + 1] = 0.0
+	_shockwave_buf[b + 2] = 0.0
+	_shockwave_buf[b + 3] = screen_pos.x
+	_shockwave_buf[b + 4] = 0.0
+	_shockwave_buf[b + 5] = r
+	_shockwave_buf[b + 6] = 0.0
+	_shockwave_buf[b + 7] = screen_pos.y
+	_shockwave_buf[b + 8] = col.r
+	_shockwave_buf[b + 9] = col.g
+	_shockwave_buf[b + 10] = col.b
+	_shockwave_buf[b + 11] = col.a
+	_shockwave_buf[b + 12] = clampf(thickness_norm, 0.05, 0.48)
+	_shockwave_buf[b + 13] = clampf(strength, 0.0, 1.5)
+	_shockwave_buf[b + 14] = maxf(0.5, hdr_boost)
+	_shockwave_buf[b + 15] = 0.0
 	_shockwave_count += 1
 
 
@@ -436,18 +422,31 @@ func add_missile_body(
 ) -> void:
 	if _missile_mm == null or length_px <= 1.0:
 		return
-	_ensure_buf_cap(_missile_mm, _missile_buf, _missile_count, STRIDE_16)
+	if _missile_count >= _missile_mm.instance_count:
+		var nc: int = maxi(_missile_mm.instance_count * 2, _missile_count + 64)
+		_missile_mm.instance_count = nc
+		_missile_buf.resize(nc * STRIDE_16)
 	var rx: float = maxf(4.0, length_px * 0.5)
 	var ry: float = maxf(2.5, width_px * 0.5)
 	var c: float = cos(dir_angle)
 	var s: float = sin(dir_angle)
-	_write_mm16(
-		_missile_buf, _missile_count,
-		c * rx, -s * ry, s * rx, c * ry,
-		screen_pos.x, screen_pos.y,
-		band_color,
-		1.0 if powered else 0.0, anim_phase, variant, maxf(0.5, hdr_boost)
-	)
+	var b: int = _missile_count * STRIDE_16
+	_missile_buf[b] = c * rx
+	_missile_buf[b + 1] = -s * ry
+	_missile_buf[b + 2] = 0.0
+	_missile_buf[b + 3] = screen_pos.x
+	_missile_buf[b + 4] = s * rx
+	_missile_buf[b + 5] = c * ry
+	_missile_buf[b + 6] = 0.0
+	_missile_buf[b + 7] = screen_pos.y
+	_missile_buf[b + 8] = band_color.r
+	_missile_buf[b + 9] = band_color.g
+	_missile_buf[b + 10] = band_color.b
+	_missile_buf[b + 11] = band_color.a
+	_missile_buf[b + 12] = 1.0 if powered else 0.0
+	_missile_buf[b + 13] = anim_phase
+	_missile_buf[b + 14] = variant
+	_missile_buf[b + 15] = maxf(0.5, hdr_boost)
 	_missile_count += 1
 
 
@@ -463,18 +462,31 @@ func add_impeller_wedge(
 ) -> void:
 	if _impeller_mm == null or half_len <= 1.0:
 		return
-	_ensure_buf_cap(_impeller_mm, _impeller_buf, _impeller_count, STRIDE_16)
+	if _impeller_count >= _impeller_mm.instance_count:
+		var nc: int = maxi(_impeller_mm.instance_count * 2, _impeller_count + 64)
+		_impeller_mm.instance_count = nc
+		_impeller_buf.resize(nc * STRIDE_16)
 	var rx: float = maxf(10.0, half_len * 1.50)
 	var ry: float = maxf(8.0, half_len * 1.28)
 	var c: float = cos(facing)
 	var s: float = sin(facing)
-	_write_mm16(
-		_impeller_buf, _impeller_count,
-		c * rx, -s * ry, s * rx, c * ry,
-		screen_pos.x, screen_pos.y,
-		color,
-		thrust_intensity, anim_phase, clampf(roll_stress, 0.0, 1.0), maxf(0.5, hdr_boost)
-	)
+	var b: int = _impeller_count * STRIDE_16
+	_impeller_buf[b] = c * rx
+	_impeller_buf[b + 1] = -s * ry
+	_impeller_buf[b + 2] = 0.0
+	_impeller_buf[b + 3] = screen_pos.x
+	_impeller_buf[b + 4] = s * rx
+	_impeller_buf[b + 5] = c * ry
+	_impeller_buf[b + 6] = 0.0
+	_impeller_buf[b + 7] = screen_pos.y
+	_impeller_buf[b + 8] = color.r
+	_impeller_buf[b + 9] = color.g
+	_impeller_buf[b + 10] = color.b
+	_impeller_buf[b + 11] = color.a
+	_impeller_buf[b + 12] = thrust_intensity
+	_impeller_buf[b + 13] = anim_phase
+	_impeller_buf[b + 14] = clampf(roll_stress, 0.0, 1.0)
+	_impeller_buf[b + 15] = maxf(0.5, hdr_boost)
 	_impeller_count += 1
 
 
@@ -490,44 +502,82 @@ func add_sidewall_ripple(
 ) -> void:
 	if _sidewall_mm == null or half_len <= 1.0:
 		return
-	_ensure_buf_cap(_sidewall_mm, _sidewall_buf, _sidewall_count, STRIDE_16)
+	if _sidewall_count >= _sidewall_mm.instance_count:
+		var nc: int = maxi(_sidewall_mm.instance_count * 2, _sidewall_count + 64)
+		_sidewall_mm.instance_count = nc
+		_sidewall_buf.resize(nc * STRIDE_16)
 	var rx: float = maxf(12.0, half_len * 1.58)
 	var ry: float = maxf(12.0, half_len * 1.48)
 	var c: float = cos(facing)
 	var s: float = sin(facing)
-	_write_mm16(
-		_sidewall_buf, _sidewall_count,
-		c * rx, -s * ry, s * rx, c * ry,
-		screen_pos.x, screen_pos.y,
-		color,
-		clampf(age_norm, 0.0, 1.0), clampf(strength, 0.1, 1.5), flank_mode, maxf(0.5, hdr_boost)
-	)
+	var b: int = _sidewall_count * STRIDE_16
+	_sidewall_buf[b] = c * rx
+	_sidewall_buf[b + 1] = -s * ry
+	_sidewall_buf[b + 2] = 0.0
+	_sidewall_buf[b + 3] = screen_pos.x
+	_sidewall_buf[b + 4] = s * rx
+	_sidewall_buf[b + 5] = c * ry
+	_sidewall_buf[b + 6] = 0.0
+	_sidewall_buf[b + 7] = screen_pos.y
+	_sidewall_buf[b + 8] = color.r
+	_sidewall_buf[b + 9] = color.g
+	_sidewall_buf[b + 10] = color.b
+	_sidewall_buf[b + 11] = color.a
+	_sidewall_buf[b + 12] = clampf(age_norm, 0.0, 1.0)
+	_sidewall_buf[b + 13] = clampf(strength, 0.1, 1.5)
+	_sidewall_buf[b + 14] = flank_mode
+	_sidewall_buf[b + 15] = maxf(0.5, hdr_boost)
 	_sidewall_count += 1
 
 
 func add_wedge_glow(screen_pos: Vector2, facing: float, half_len: float, color: Color) -> void:
 	if _wedge_mm == null:
 		return
-	_ensure_buf_cap(_wedge_mm, _wedge_buf, _wedge_count, STRIDE_12)
+	if _wedge_count >= _wedge_mm.instance_count:
+		var nc: int = maxi(_wedge_mm.instance_count * 2, _wedge_count + 64)
+		_wedge_mm.instance_count = nc
+		_wedge_buf.resize(nc * STRIDE_12)
 	var rx: float = maxf(6.0, half_len * 1.45)
 	var ry: float = maxf(4.0, half_len * 0.82)
 	var c: float = cos(facing)
 	var s: float = sin(facing)
-	_write_mm12(
-		_wedge_buf, _wedge_count,
-		c * rx, -s * ry, s * rx, c * ry,
-		screen_pos.x, screen_pos.y,
-		color
-	)
+	var b: int = _wedge_count * STRIDE_12
+	_wedge_buf[b] = c * rx
+	_wedge_buf[b + 1] = -s * ry
+	_wedge_buf[b + 2] = 0.0
+	_wedge_buf[b + 3] = screen_pos.x
+	_wedge_buf[b + 4] = s * rx
+	_wedge_buf[b + 5] = c * ry
+	_wedge_buf[b + 6] = 0.0
+	_wedge_buf[b + 7] = screen_pos.y
+	_wedge_buf[b + 8] = color.r
+	_wedge_buf[b + 9] = color.g
+	_wedge_buf[b + 10] = color.b
+	_wedge_buf[b + 11] = color.a
 	_wedge_count += 1
 
 
 func add_salvo_glow(screen_pos: Vector2, radius: float, color: Color) -> void:
 	if _salvo_mm == null:
 		return
-	_ensure_buf_cap(_salvo_mm, _salvo_buf, _salvo_count, STRIDE_12)
+	if _salvo_count >= _salvo_mm.instance_count:
+		var nc: int = maxi(_salvo_mm.instance_count * 2, _salvo_count + 64)
+		_salvo_mm.instance_count = nc
+		_salvo_buf.resize(nc * STRIDE_12)
 	var r: float = maxf(4.0, radius)
-	_write_mm12(_salvo_buf, _salvo_count, r, 0.0, 0.0, r, screen_pos.x, screen_pos.y, color)
+	var b: int = _salvo_count * STRIDE_12
+	_salvo_buf[b] = r
+	_salvo_buf[b + 1] = 0.0
+	_salvo_buf[b + 2] = 0.0
+	_salvo_buf[b + 3] = screen_pos.x
+	_salvo_buf[b + 4] = 0.0
+	_salvo_buf[b + 5] = r
+	_salvo_buf[b + 6] = 0.0
+	_salvo_buf[b + 7] = screen_pos.y
+	_salvo_buf[b + 8] = color.r
+	_salvo_buf[b + 9] = color.g
+	_salvo_buf[b + 10] = color.b
+	_salvo_buf[b + 11] = color.a
 	_salvo_count += 1
 
 
@@ -542,17 +592,30 @@ func add_smoke_puff(
 ) -> void:
 	if _smoke_mm == null or radius <= 1.0:
 		return
-	_ensure_buf_cap(_smoke_mm, _smoke_buf, _smoke_count, STRIDE_16)
+	if _smoke_count >= _smoke_mm.instance_count:
+		var nc: int = maxi(_smoke_mm.instance_count * 2, _smoke_count + 64)
+		_smoke_mm.instance_count = nc
+		_smoke_buf.resize(nc * STRIDE_16)
 	var r: float = maxf(2.0, radius)
 	var c: float = cos(rot) * r
 	var s: float = sin(rot) * r
-	_write_mm16(
-		_smoke_buf, _smoke_count,
-		c, -s, s, c,
-		screen_pos.x, screen_pos.y,
-		col,
-		clampf(age_norm, 0.0, 1.0), seed_val, clampf(ember_glow, 0.0, 1.0), 0.0
-	)
+	var b: int = _smoke_count * STRIDE_16
+	_smoke_buf[b] = c
+	_smoke_buf[b + 1] = -s
+	_smoke_buf[b + 2] = 0.0
+	_smoke_buf[b + 3] = screen_pos.x
+	_smoke_buf[b + 4] = s
+	_smoke_buf[b + 5] = c
+	_smoke_buf[b + 6] = 0.0
+	_smoke_buf[b + 7] = screen_pos.y
+	_smoke_buf[b + 8] = col.r
+	_smoke_buf[b + 9] = col.g
+	_smoke_buf[b + 10] = col.b
+	_smoke_buf[b + 11] = col.a
+	_smoke_buf[b + 12] = clampf(age_norm, 0.0, 1.0)
+	_smoke_buf[b + 13] = seed_val
+	_smoke_buf[b + 14] = clampf(ember_glow, 0.0, 1.0)
+	_smoke_buf[b + 15] = 0.0
 	_smoke_count += 1
 
 
@@ -568,17 +631,30 @@ func add_fireball(
 ) -> void:
 	if _fireball_mm == null or radius <= 1.0:
 		return
-	_ensure_buf_cap(_fireball_mm, _fireball_buf, _fireball_count, STRIDE_16)
+	if _fireball_count >= _fireball_mm.instance_count:
+		var nc: int = maxi(_fireball_mm.instance_count * 2, _fireball_count + 64)
+		_fireball_mm.instance_count = nc
+		_fireball_buf.resize(nc * STRIDE_16)
 	var r: float = maxf(2.0, radius)
 	var c: float = cos(rot) * r
 	var s: float = sin(rot) * r
-	_write_mm16(
-		_fireball_buf, _fireball_count,
-		c, -s, s, c,
-		screen_pos.x, screen_pos.y,
-		col,
-		clampf(age_norm, 0.0, 1.0), seed_val, maxf(0.5, hdr_boost), mode
-	)
+	var b: int = _fireball_count * STRIDE_16
+	_fireball_buf[b] = c
+	_fireball_buf[b + 1] = -s
+	_fireball_buf[b + 2] = 0.0
+	_fireball_buf[b + 3] = screen_pos.x
+	_fireball_buf[b + 4] = s
+	_fireball_buf[b + 5] = c
+	_fireball_buf[b + 6] = 0.0
+	_fireball_buf[b + 7] = screen_pos.y
+	_fireball_buf[b + 8] = col.r
+	_fireball_buf[b + 9] = col.g
+	_fireball_buf[b + 10] = col.b
+	_fireball_buf[b + 11] = col.a
+	_fireball_buf[b + 12] = clampf(age_norm, 0.0, 1.0)
+	_fireball_buf[b + 13] = seed_val
+	_fireball_buf[b + 14] = maxf(0.5, hdr_boost)
+	_fireball_buf[b + 15] = mode
 	_fireball_count += 1
 
 
@@ -594,6 +670,44 @@ func _flush_mm(mm: MultiMesh, node: MultiMeshInstance2D, buf: PackedFloat32Array
 		node.visible = false
 
 
+func add_tactical_icon(
+	screen_pos: Vector2,
+	facing: float,
+	col: Color,
+	shape_idx: int,
+	hull_frac: float,
+	show_tick: bool = true,
+	quad_half_px: float = 28.0
+) -> void:
+	if _icon_mm == null:
+		return
+	if _icon_count >= _icon_mm.instance_count:
+		var nc: int = maxi(_icon_mm.instance_count * 2, _icon_count + 64)
+		_icon_mm.instance_count = nc
+		_icon_buf.resize(nc * STRIDE_16)
+	var r: float = maxf(8.0, quad_half_px)
+	var c: float = cos(facing) * r
+	var s: float = sin(facing) * r
+	var b: int = _icon_count * STRIDE_16
+	_icon_buf[b] = c
+	_icon_buf[b + 1] = -s
+	_icon_buf[b + 2] = 0.0
+	_icon_buf[b + 3] = screen_pos.x
+	_icon_buf[b + 4] = s
+	_icon_buf[b + 5] = c
+	_icon_buf[b + 6] = 0.0
+	_icon_buf[b + 7] = screen_pos.y
+	_icon_buf[b + 8] = col.r
+	_icon_buf[b + 9] = col.g
+	_icon_buf[b + 10] = col.b
+	_icon_buf[b + 11] = col.a
+	_icon_buf[b + 12] = float(shape_idx)
+	_icon_buf[b + 13] = clampf(hull_frac, 0.0, 1.0)
+	_icon_buf[b + 14] = r
+	_icon_buf[b + 15] = 1.0 if show_tick else 0.0
+	_icon_count += 1
+
+
 func commit_frame() -> void:
 	_flush_mm(_smoke_mm, smoke_mm_node, _smoke_buf, _smoke_count)
 	_flush_mm(_impeller_mm, impeller_mm_node, _impeller_buf, _impeller_count)
@@ -604,6 +718,7 @@ func commit_frame() -> void:
 	_flush_mm(_sidewall_mm, sidewall_mm_node, _sidewall_buf, _sidewall_count)
 	_flush_mm(_fireball_mm, fireball_mm_node, _fireball_buf, _fireball_count)
 	_flush_mm(_shockwave_mm, shockwave_mm_node, _shockwave_buf, _shockwave_count)
+	_flush_mm(_icon_mm, icon_mm_node, _icon_buf, _icon_count)
 
 
 func clear_all() -> void:
@@ -616,4 +731,5 @@ func clear_all() -> void:
 	_sidewall_count = 0
 	_fireball_count = 0
 	_shockwave_count = 0
+	_icon_count = 0
 	commit_frame()

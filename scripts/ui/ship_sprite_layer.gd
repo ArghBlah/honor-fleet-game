@@ -116,15 +116,18 @@ func add_ship(
 	var tc_c := Color(tint_col.r, tint_col.g, tint_col.b, alpha_c)
 
 	var sh: Sprite2D = _shadow_sprites[idx]
-	sh.texture = tex
-	sh.region_enabled = use_region
-	if use_region:
-		sh.region_rect = region_rect
-	sh.position = center + shadow_off
-	sh.rotation = facing
-	sh.scale = sp_scale
-	sh.modulate = Color(0.0, 0.012, 0.022, 0.44 * alpha_c)
-	sh.visible = true
+	if half_len >= 12.0:
+		sh.texture = tex
+		sh.region_enabled = use_region
+		if use_region:
+			sh.region_rect = region_rect
+		sh.position = center + shadow_off
+		sh.rotation = facing
+		sh.scale = sp_scale
+		sh.modulate = Color(0.0, 0.012, 0.022, 0.44 * alpha_c)
+		sh.visible = true
+	else:
+		sh.visible = false
 
 	var sp: Sprite2D = _hull_sprites[idx]
 	sp.texture = tex
@@ -156,6 +159,9 @@ func add_ship(
 
 
 func commit_frame() -> void:
+	var has_any: bool = _used > 0
+	_hulls_root.visible = has_any
+	_shadows_root.visible = has_any
 	for i in range(_used, _hull_sprites.size()):
 		if _hull_sprites[i].visible:
 			_hull_sprites[i].visible = false
