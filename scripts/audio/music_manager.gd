@@ -14,6 +14,8 @@ signal playback_state_changed(is_playing: bool)
 const MUSIC_DIR := "res://assets/music"
 const SUITES_DIR := "res://assets/music/suites"
 const SUITE_STEM_ORDER := ["stalk", "engaged", "climax"]
+# Procedural placeholder suites disabled from active playback until replaced with Suno/Lyria tracks.
+const DISABLED_PLACEHOLDER_SUITES := ["hyper_ambush", "manticore_defense"]
 const BATTLE_BRIDGE_PATH := "res://assets/audio/stingers/battle_bridge.mp3"
 const CONTEXT_ORDER := ["intro", "4x", "battle"]
 const CONTEXT_LABELS := {
@@ -440,7 +442,7 @@ func scan_tracks() -> Array[Dictionary]:
 		sdir.list_dir_begin()
 		var sname: String = sdir.get_next()
 		while sname != "":
-			if sdir.current_is_dir() and not sname.begins_with("."):
+			if sdir.current_is_dir() and not sname.begins_with(".") and not DISABLED_PLACEHOLDER_SUITES.has(sname.to_lower()):
 				var stem_paths: Array[String] = []
 				var all_ok: bool = true
 				for st_name in SUITE_STEM_ORDER:
